@@ -56,6 +56,9 @@ RSpec.describe RoomingContext, type: :model do
     let(:main_room) { main_stay.rooms.create!(capacity: 2) }
     let(:post_room) { post_event.rooms.create!(capacity: 2) }
 
+    # The night after is list-only, so a room there needs a place on its list.
+    before { post_event.roster_entries.create!(participant_event: participant_event) }
+
     it "let one person hold a room in each stay" do
       main_assignment = RoomAssignment.create!(room: main_room, participant_event: participant_event)
       post_assignment = RoomAssignment.create!(room: post_room, participant_event: participant_event)

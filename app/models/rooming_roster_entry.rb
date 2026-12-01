@@ -46,6 +46,9 @@ class RoomingRosterEntry < ApplicationRecord
   end
 
   def release_room
-    RoomAssignment.where(rooming_context_id: rooming_context_id, participant_event_id: participant_event_id).destroy_all
+    RoomAssignment.where(rooming_context_id: rooming_context_id, participant_event_id: participant_event_id).includes(:room).find_each do |assignment|
+      assignment.destroy!
+      assignment.room.refresh_flags!
+    end
   end
 end

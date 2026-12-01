@@ -7,7 +7,7 @@ module Admin
     before_action :authorize_rooming!
     before_action :set_rooming_context
     before_action :set_rooming_plan
-    before_action :require_unlocked!, only: %i[manual_assign auto_assign move_assignment create_room update_room destroy_room add_staff remove_staff toggle_exempt reorder_rooms]
+    before_action :require_unlocked!, only: %i[create_setup manual_assign auto_assign move_assignment create_room update_room destroy_room add_staff remove_staff toggle_exempt reorder_rooms]
 
     def show
       redirect_to latest_wizard_step_path
@@ -83,6 +83,11 @@ module Admin
       kind = params[:kind]
       rank = params[:rank]
 
+      unless kind.in?(%w[preference exclusion]) && participant_event != target_pe
+        head :unprocessable_entity
+        return
+      end
+
       if kind == "preference"
         RoommatePreference.find_or_create_by!(
           participant_event: participant_event,
@@ -115,13 +120,10 @@ module Admin
     end
 
     def unlink_preference
-      kind = params[:kind]
-
-      if kind == "preference"
-        RoommatePreference.find(params[:link_id]).destroy
-      else
-        RoommateExclusion.find(params[:link_id]).destroy
-      end
+      # Only links between this event's registrations: the id comes from the
+      # browser, so an unscoped find would reach any event's links.
+      model = params[:kind] == "preference" ? RoommatePreference : RoommateExclusion
+      model.where(participant_event_id: @event.participant_events.select(:id)).find(params[:link_id]).destroy!
 
       head :ok
     end
@@ -148,29 +150,17 @@ module Admin
 
     def move_assignment
       participant_event = @event.participant_events.find(params[:participant_event_id])
-      room_id = params[:room_id]
+      placement = Rooming::Placement.new(@rooming_context, added_by: current_user)
 
-      assignment_in_context(participant_event)&.destroy
+      result = if params[:room_id].present?
+        placement.place(participant_event, @rooming_context.rooms.find(params[:room_id]))
+      else
+        placement.remove(participant_event)
+      end
 
-      if room_id.present?
-        room = @rooming_context.rooms.find(room_id)
-
-        if room.has_staff?
-          render json: { error: "Cannot assign participants to rooms with staff" }, status: :unprocessable_entity
-          return
-        end
-
-        if !room.can_add_participants?
-          render json: { error: "Room is full" }, status: :unprocessable_entity
-          return
-        end
-
-        flags = calculate_assignment_flags(participant_event, room)
-        RoomAssignment.create!(
-          room: room,
-          participant_event: participant_event,
-          flags: flags
-        )
+      unless result.ok?
+        render json: { error: result.error }, status: :unprocessable_entity
+        return
       end
 
       load_assignments_data
@@ -205,7 +195,10 @@ module Admin
 
     def update_room
       room = @rooming_context.rooms.find(params[:room_id])
-      room.update!(room_params)
+      unless room.update(room_params)
+        render json: { error: room.errors.full_messages.to_sentence }, status: :unprocessable_entity
+        return
+      end
 
       load_assignments_data
 
@@ -229,19 +222,23 @@ module Admin
         return
       end
 
-      if room.has_participants?
-        render json: { error: "Cannot add staff to room with participants" }, status: :unprocessable_entity
-        return
+      # The stay's lock is the one placements take, so a participant dropped
+      # in at the same moment can't end up sharing with staff or overfilling.
+      error = @rooming_context.with_lock do
+        room.reload
+        if room.has_participants?
+          "Cannot add staff to room with participants"
+        elsif room.remaining_capacity <= 0
+          "Room is full"
+        elsif !room.update(staff_names: (room.staff_names_list << staff_name).join(", "))
+          room.errors.full_messages.to_sentence
+        end
       end
 
-      if !room.can_add_staff? && room.staff_names.blank?
-        render json: { error: "Room is full" }, status: :unprocessable_entity
+      if error
+        render json: { error: error }, status: :unprocessable_entity
         return
       end
-
-      current_staff = room.staff_names_list
-      current_staff << staff_name
-      room.update!(staff_names: current_staff.join(", "))
 
       load_assignments_data
 
@@ -280,11 +277,7 @@ module Admin
     def destroy_room
       room = @rooming_context.rooms.find(params[:room_id])
 
-      room.room_assignments.each do |assignment|
-        assignment.destroy
-      end
-
-      room.destroy
+      room.destroy!
 
       respond_to do |format|
         format.turbo_stream do
@@ -316,8 +309,12 @@ module Admin
     def toggle_exempt
       participant_event = @event.participant_events.find(params[:participant_event_id])
       accommodation = participant_event.accommodation
+      if accommodation.nil?
+        head :unprocessable_entity
+        return
+      end
 
-      assignment_in_context(participant_event)&.destroy if accommodation.rooming_exempt == false
+      Rooming::Placement.new(@rooming_context).remove(participant_event) unless accommodation.rooming_exempt?
 
       accommodation.update!(rooming_exempt: !accommodation.rooming_exempt)
 
@@ -400,16 +397,17 @@ module Admin
         notice: "Add a stay first: who you're putting up, and when."
     end
 
+    # Two first visits at once would both try to create the plan. Whichever
+    # loses (to the unique index, or to the uniqueness validation if the
+    # other committed first) reads the winner's.
     def set_rooming_plan
       @rooming_plan = @rooming_context.rooming_plan || @rooming_context.create_rooming_plan!(
         event: @event,
         created_by_user: current_user,
         room_capacity: 2
       )
-    end
-
-    def assignment_in_context(participant_event)
-      participant_event.room_assignments.find_by(rooming_context: @rooming_context)
+    rescue ActiveRecord::RecordNotUnique, ActiveRecord::RecordInvalid
+      @rooming_plan = RoomingPlan.find_by!(rooming_context: @rooming_context)
     end
 
     def room_params
@@ -491,25 +489,6 @@ module Admin
       stats
     end
 
-    def calculate_assignment_flags(participant_event, room)
-      flags = {}
-
-      if participant_event.accommodation&.trans_or_nb?
-        flags["trans_nb_pairing"] = true
-      end
-
-      existing_occupants = room.participant_events.where.not(id: participant_event.id)
-      if existing_occupants.any?
-        ages = existing_occupants.map(&:age_on_event).compact + [ participant_event.age_on_event ].compact
-        if ages.size >= 2
-          gap = ages.max - ages.min
-          flags["age_gap"] = gap if gap > 2
-        end
-      end
-
-      flags
-    end
-
     def find_suggested_siblings
       participants = @event.participants.includes(:sibling_groups).to_a
 
@@ -551,7 +530,7 @@ module Admin
       {
         total_rooms: rooms.size,
         assigned_participants: @rooming_context.room_assignments.count,
-        unassigned_participants: @rooming_context.participant_events.where.not(id: @rooming_context.room_assignments.select(:participant_event_id)).count,
+        unassigned_participants: @rooming_context.assignable_participant_events.where.not(id: @rooming_context.room_assignments.select(:participant_event_id)).count,
         rooms_needing_acknowledgment: @rooming_context.room_assignments.needing_acknowledgment.select(:room_id).distinct.count,
         rooms_with_age_gap: rooms.select { |r| r.age_gap > 2 }.count
       }
