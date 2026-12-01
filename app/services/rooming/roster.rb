@@ -22,20 +22,31 @@ module Rooming
     # already recorded alone, so a re-sent shop webhook can't wipe a reason an
     # organizer set.
     def add(participant_event, source:, option: nil, external_reference: nil, notes: nil)
-      entry = @rooming_context.roster_entries.find_or_initialize_by(participant_event: participant_event)
-      created = entry.new_record?
+      attempts = 0
+      begin
+        attempts += 1
+        # A savepoint, so losing the race below doesn't abort a caller's
+        # surrounding transaction (Postgres refuses every statement after a
+        # failed one until it rolls back).
+        RoomingRosterEntry.transaction(requires_new: true) do
+          entry = @rooming_context.roster_entries.find_or_initialize_by(participant_event: participant_event)
+          created = entry.new_record?
 
-      entry.source = source if created
-      entry.added_by_user ||= @added_by
-      entry.eligibility_option = option if option
-      entry.external_reference = external_reference if external_reference.present?
-      entry.notes = notes if notes.present?
-      entry.save!
+          entry.source = source if created
+          entry.added_by_user ||= @added_by
+          entry.eligibility_option = option if option
+          entry.external_reference = external_reference if external_reference.present?
+          entry.notes = notes if notes.present?
+          entry.save!
 
-      [ entry, created ]
-    rescue ActiveRecord::RecordNotUnique
-      # Two requests for the same person raced; the other one created it.
-      retry
+          [ entry, created ]
+        end
+      rescue ActiveRecord::RecordNotUnique
+        # Two requests for the same person raced; the other one created it,
+        # so the second try finds and updates it.
+        raise if attempts > 1
+        retry
+      end
     end
 
     def add_participant_events(participant_events, source:, option: nil)

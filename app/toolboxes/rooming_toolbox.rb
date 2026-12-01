@@ -137,7 +137,7 @@ class RoomingToolbox < ApplicationToolbox
     require_rooming!
     pe = current_event.participant_events.find(params[:participant_event_id])
     @assignment = stay_assignment(pe)
-    @assignment&.destroy!
+    Rooming::Placement.new(current_stay).remove(pe)
     render json: { unassigned: true, participant_event_id: pe.id, stay: serialize_stay(current_stay) }
   end
 
@@ -221,21 +221,12 @@ class RoomingToolbox < ApplicationToolbox
     halt error: "Pass a room_id or room_name."
   end
 
-  # Mirror the wizard's move_assignment: clear any existing assignment in this
-  # stay, enforce staff/capacity rules, then create with the same flags. In a
-  # list-only stay, someone given a room joins the list, or removing them from
-  # the list later wouldn't free the room. Returns [ok, error].
+  # The same placement the wizard's drag and drop uses (Rooming::Placement):
+  # checks the room before moving anyone, joins a list-only stay's list, and
+  # re-derives both rooms' flags. Returns [ok, error].
   def place(participant_event, room)
-    stay_assignment(participant_event)&.destroy!
-    room.reload
-    return [ false, "#{room.display_name} is a staff room." ] if room.has_staff?
-    return [ false, "#{room.display_name} is full." ] unless room.can_add_participants?
-
-    if current_stay.eligible_only?
-      Rooming::Roster.new(current_stay, added_by: current_user).add(participant_event, source: :manual)
-    end
-    RoomAssignment.create!(room: room, participant_event: participant_event, flags: assignment_flags(participant_event, room))
-    [ true, nil ]
+    result = Rooming::Placement.new(current_stay, added_by: current_user).place(participant_event, room)
+    [ result.ok?, result.error ]
   end
 
   def process_bulk_entry(entry, create_missing)
@@ -262,17 +253,6 @@ class RoomingToolbox < ApplicationToolbox
       ok ? assigned += 1 : failed << { room: label, participant_event_id: pe_id, error: error }
     end
     { room: label, room_id: room.id, assigned: assigned, failed: failed }
-  end
-
-  def assignment_flags(participant_event, room)
-    flags = {}
-    flags["trans_nb_pairing"] = true if participant_event.accommodation&.trans_or_nb?
-    others = room.participant_events.where.not(id: participant_event.id)
-    if others.any?
-      ages = (others.map(&:age_on_event).compact + [ participant_event.age_on_event ].compact)
-      flags["age_gap"] = ages.max - ages.min if ages.size >= 2 && (ages.max - ages.min) > 2
-    end
-    flags
   end
 
   # Registrations still without a room in this stay: everyone registered for a

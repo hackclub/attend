@@ -13,6 +13,9 @@ class RoomAssignment < ApplicationRecord
 
   validates :participant_event_id, uniqueness: { scope: :rooming_context_id, message: "is already assigned to a room for this stay" }
   validate :room_not_full, on: :create
+  validate :room_takes_participants, on: :create
+  validate :same_event_as_room, on: :create
+  validate :on_the_stays_list, on: :create
 
   # Copied from the room so "one room per person per stay" can be a unique
   # index rather than a check that races.
@@ -43,6 +46,30 @@ class RoomAssignment < ApplicationRecord
   end
 
   private
+
+  def room_takes_participants
+    return unless room
+
+    errors.add(:room, "is for staff only") if room.staff_only?
+    errors.add(:room, "has staff in it") if room.has_staff?
+  end
+
+  def same_event_as_room
+    return unless room && participant_event
+
+    errors.add(:participant_event, "isn't registered for this event") if participant_event.event_id != room.event_id
+  end
+
+  # Being on an eligible-only stay's list is what puts someone in it; a room
+  # without that would outlive their removal from the list.
+  def on_the_stays_list
+    stay = room&.rooming_context
+    return unless stay&.eligible_only? && participant_event
+
+    unless stay.roster_entries.exists?(participant_event_id: participant_event.id)
+      errors.add(:participant_event, "isn't on #{stay.name}'s list")
+    end
+  end
 
   def room_not_full
     return unless room

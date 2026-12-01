@@ -13,6 +13,7 @@ class Room < ApplicationRecord
   validates :capacity, presence: true, numericality: { greater_than: 0 }
   validates :name, uniqueness: { scope: :rooming_context_id, allow_nil: true }
   validate :rooming_context_matches_event
+  validate :fits_its_occupants, on: :update
 
   before_validation { self.event ||= rooming_context&.event }
 
@@ -91,7 +92,26 @@ class Room < ApplicationRecord
   end
 
   def can_add_participants?
-    !has_staff? && remaining_capacity > 0
+    !staff_only? && !has_staff? && remaining_capacity > 0
+  end
+
+  # Re-derives the safeguarding flags on everyone in the room from who's in
+  # it now, so a move in or out never leaves a stale age-gap or a missing
+  # trans/nb pairing behind. Other flags (the auto-assigner's sibling note)
+  # are kept.
+  def refresh_flags!
+    assignments = room_assignments.includes(participant_event: [ :accommodation, :participant ]).to_a
+    event_date = event.local_start_date || Date.current
+    ages = assignments.filter_map { |ra| ra.participant_event.participant.age_on(event_date) }
+    gap = ages.size >= 2 ? ages.max - ages.min : 0
+    trans_nb = assignments.any? { |ra| ra.participant_event.accommodation&.trans_or_nb? }
+
+    assignments.each do |assignment|
+      flags = assignment.flags.except("age_gap", "trans_nb_pairing")
+      flags["age_gap"] = gap if gap > 2
+      flags["trans_nb_pairing"] = true if trans_nb
+      assignment.update!(flags: flags) if flags != assignment.flags
+    end
   end
 
   private
@@ -100,6 +120,18 @@ class Room < ApplicationRecord
     return unless rooming_context && event_id
 
     errors.add(:rooming_context, "belongs to a different event") if rooming_context.event_id != event_id
+  end
+
+  # Counted in SQL: a room's loaded assignments can be stale by the time an
+  # edit is saved. Staff and participants don't share a room, and nobody is
+  # assigned to a staff-only one.
+  def fits_its_occupants
+    assigned = room_assignments.count
+    occupancy = assigned + staff_count
+
+    errors.add(:capacity, "can't be less than the #{occupancy} already in the room") if capacity && capacity < occupancy
+    errors.add(:staff_names, "can't be added to a room with participants in it") if assigned.positive? && staff_names.present?
+    errors.add(:staff_only, "can't be set on a room with participants in it") if assigned.positive? && staff_only?
   end
 
   def occupant_ages

@@ -269,4 +269,78 @@ RSpec.describe "Admin::RoomingWizard", type: :request do
       expect(arrived?("Lunching")).to be(false)
     end
   end
+
+  describe "hardening" do
+    let(:stay) { event.main_rooming_context }
+
+    def camper
+      create(:participant_event, event: event, status: "complete").tap { |pe| pe.create_accommodation!(gender_identity: "female") }
+    end
+
+    it "won't delete another event's roommate links" do
+      other_event = create(:event)
+      mine = create(:participant_event, event: other_event)
+      theirs = create(:participant_event, event: other_event)
+      link = RoommatePreference.create!(participant_event: mine, preferred_participant_event: theirs, rank: 1)
+
+      delete unlink_preference_admin_event_rooming_wizard_path(event.slug), params: { link_id: link.id, kind: "preference" }
+
+      # The admin turns a missing record into a redirect back with an alert.
+      expect(response).not_to have_http_status(:ok)
+      expect(RoommatePreference.exists?(link.id)).to be(true)
+    end
+
+    it "refuses a roommate link from someone to themselves" do
+      person = camper
+
+      post link_preference_admin_event_rooming_wizard_path(event.slug),
+        params: { participant_event_id: person.id, target_participant_event_id: person.id, kind: "preference" }
+
+      expect(response).to have_http_status(:unprocessable_entity)
+    end
+
+    it "keeps someone's room when the room they're dragged to is full" do
+      current = stay.rooms.create!(name: "A", capacity: 2)
+      full = stay.rooms.create!(name: "B", capacity: 1)
+      mover = camper
+      RoomAssignment.create!(room: current, participant_event: mover)
+      RoomAssignment.create!(room: full, participant_event: camper)
+
+      post move_assignment_admin_event_rooming_wizard_path(event.slug),
+        params: { participant_event_id: mover.id, room_id: full.id }, as: :json
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(response.parsed_body["error"]).to eq("B is full.")
+      expect(RoomAssignment.find_by(participant_event: mover).room).to eq(current)
+    end
+
+    it "won't add staff past a room's capacity" do
+      room = stay.rooms.create!(capacity: 2, staff_names: "Staff One, Staff Two")
+
+      post add_staff_admin_event_rooming_wizard_path(event.slug), params: { room_id: room.id, staff_name: "Staff Three" }
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(room.reload.staff_count).to eq(2)
+    end
+
+    it "won't shrink a room below the people in it" do
+      room = stay.rooms.create!(capacity: 2)
+      2.times { RoomAssignment.create!(room: room, participant_event: camper) }
+
+      patch update_room_admin_event_rooming_wizard_path(event.slug), params: { room_id: room.id, capacity: 1 }
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(room.reload.capacity).to eq(2)
+    end
+
+    it "won't redo room setup while rooming is locked" do
+      room = stay.rooms.create!(capacity: 2)
+      rooming_plan.update!(locked: true)
+
+      post setup_admin_event_rooming_wizard_path(event.slug), params: { room_configurations: [ { capacity: 3, count: 1 } ] }
+
+      expect(Room.exists?(room.id)).to be(true)
+      expect(stay.rooms.count).to eq(1)
+    end
+  end
 end

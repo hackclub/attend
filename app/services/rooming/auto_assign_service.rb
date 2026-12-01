@@ -14,8 +14,11 @@ module Rooming
 
     def call
       ActiveRecord::Base.transaction do
-        clear_non_staff_assignments
+        # One run per stay at a time, and none alongside a drag-and-drop
+        # placement (Rooming::Placement takes the same lock).
+        @rooming_context.lock!
         load_participants
+        clear_non_staff_assignments
         build_context
 
         auto_pair_siblings
@@ -30,15 +33,23 @@ module Rooming
 
     private
 
+    # A full run clears the whole stay, so beds held by people who've since
+    # withdrawn, been exempted or come off the list are freed too. A run for
+    # one group clears only that group's members; everyone else keeps the
+    # room they have. Assignments marked as a staff override are kept either
+    # way, and those people sit this run out.
     def clear_non_staff_assignments
-      @rooming_context.room_assignments
-        .where(staff_override: false)
-        .destroy_all
+      cleared = @rooming_context.room_assignments.where(staff_override: false)
+      cleared = cleared.where(participant_event_id: GroupMembership.where(group_id: @group.id).select(:participant_event_id)) if @group
+      cleared.destroy_all
+
+      kept = @rooming_context.room_assignments.where(participant_event_id: @participant_events.map(&:id)).pluck(:participant_event_id).to_set
+      @participant_events.reject! { |pe| kept.include?(pe.id) }
     end
 
     def load_participants
       scope = @rooming_context.assignable_participant_events
-        .includes(:participant, :accommodation, :roommate_preferences, :roommate_exclusions)
+        .includes(:roommate_preferences, :roommate_exclusions, :accommodation, participant: :sibling_groups)
 
       scope = scope.where(id: GroupMembership.where(group_id: @group.id).select(:participant_event_id)) if @group
 
@@ -57,7 +68,7 @@ module Rooming
           @exclusions[pe.id].add(excl.excluded_participant_event_id)
         end
 
-        pe.roommate_preferences.order(:rank).each do |pref|
+        pe.roommate_preferences.sort_by { |pref| [ pref.rank ? 0 : 1, pref.rank.to_i ] }.each do |pref|
           @preferences[pe.id] << pref.preferred_participant_event_id
         end
 
@@ -67,7 +78,7 @@ module Rooming
           is_18: pe.participant.age_on(@event_date) == 18,
           gender_bucket: pe.accommodation&.gender_bucket,
           allowed_genders: pe.accommodation&.allowed_roommate_gender_buckets || [],
-          sibling_ids: pe.participant.siblings.pluck(:id),
+          sibling_group_ids: pe.participant.sibling_groups.map(&:id),
           trans_or_nb: pe.accommodation&.trans_or_nb?
         }
       end
@@ -201,8 +212,10 @@ module Rooming
               room_compatible_with_participant?(room, @participant_data[candidate.id])
           end
 
+          # Nearest in age; someone without a date of birth goes last.
           candidate = remaining_candidates.min_by do |c|
-            (@participant_data[c.id][:age] - (pe_data[:age] || 0)).abs
+            age = @participant_data[c.id][:age]
+            age && pe_data[:age] ? (age - pe_data[:age]).abs : Float::INFINITY
           end
 
           break unless candidate
@@ -216,7 +229,7 @@ module Rooming
       return false if @exclusions[data_a[:pe].id].include?(data_b[:pe].id)
       return false if @exclusions[data_b[:pe].id].include?(data_a[:pe].id)
 
-      are_siblings = data_a[:pe].participant.sibling_of?(data_b[:pe].participant)
+      are_siblings = data_a[:sibling_group_ids].intersect?(data_b[:sibling_group_ids])
 
       if (data_a[:is_18] || data_b[:is_18]) && !(data_a[:is_18] && data_b[:is_18])
         return false unless are_siblings
@@ -247,9 +260,13 @@ module Rooming
       end
     end
 
+    # A room with space for all of them whose occupants are compatible with
+    # each of them, so a pair never lands beside someone the gender and age
+    # rules would have kept apart.
     def find_or_create_room_for_group(participants)
       room = @rooming_context.rooms.participant_rooms.includes(:room_assignments).find do |r|
-        r.can_add_participants? && r.remaining_capacity >= participants.size
+        r.can_add_participants? && r.remaining_capacity >= participants.size &&
+          participants.all? { |pe| room_compatible_with_participant?(r, @participant_data[pe.id]) }
       end
 
       room || @rooming_context.rooms.create!(capacity: @room_capacity)
@@ -291,27 +308,10 @@ module Rooming
       end
     end
 
+    # The same derivation a drag-and-drop move uses, over every room, so
+    # occupants this run didn't move (a kept override, another group) count.
     def flag_special_pairings
-      @rooming_context.rooms.includes(room_assignments: { participant_event: [ :participant, :accommodation ] }).each do |room|
-        next if room.room_assignments.empty?
-
-        ages = room.room_assignments.map { |ra| @participant_data[ra.participant_event_id]&.[](:age) }.compact
-
-        if ages.size >= 2
-          gap = ages.max - ages.min
-          if gap > 2
-            room.room_assignments.each do |ra|
-              ra.update!(flags: ra.flags.merge("age_gap" => gap))
-            end
-          end
-        end
-
-        if room.room_assignments.any? { |ra| @participant_data[ra.participant_event_id]&.[](:trans_or_nb) }
-          room.room_assignments.each do |ra|
-            ra.update!(flags: ra.flags.merge("trans_nb_pairing" => true))
-          end
-        end
-      end
+      @rooming_context.rooms.each(&:refresh_flags!)
     end
   end
 end
