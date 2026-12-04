@@ -65,7 +65,8 @@ module Privacy
       [ "IncidentParticipant", :participant_event_id ]
     ].freeze
 
-    USER_RECORDS = %w[TrainingEnrollment TrainingBadgeAward TrainingCourseInvitation TrainingDisclosure EventVolunteer].freeze
+    USER_RECORDS = %w[TrainingEnrollment TrainingBadgeAward TrainingCourseInvitation TrainingDisclosure EventVolunteer
+                      StaffProfile TrainingProfile BackgroundCheck].freeze
 
     DOCUSEAL_REASON = "signed waivers and documents stay in DocuSeal as liability records; " \
                       "Attend's copy of the signing status and its link to them are removed".freeze
@@ -294,7 +295,7 @@ module Privacy
     def row_phones(row)
       return [ row.phone ] unless row.is_a?(User)
 
-      [ row.phone_number, row.training_profile&.phone_number ]
+      [ row.phone_number, row.staff_profile&.phone_number ]
     end
 
     # Removes the erased rows' addresses and numbers from a person that
@@ -571,6 +572,7 @@ module Privacy
         people.visa_letter_applications + people.visa_letter_invitations
       REGISTRATION_RECORDS.each { |model, column| ids.concat(model.constantize.where(column => pes).pluck(:id)) }
       USER_RECORDS.each { |model| ids.concat(model.constantize.where(user_id: people.users).pluck(:id)) }
+      ids.concat(StaffEmergencyContact.where(staff_profile_id: StaffProfile.where(user_id: people.users).select(:id)).pluck(:id))
       ids.concat(TravelLeg.where(travel_id: Travel.where(participant_event_id: pes).select(:id)).pluck(:id))
       ids.concat(SiblingMembership.where(participant_id: people.participants).pluck(:id))
       ids.concat(TicketMessage.where(ticket_id: people.tickets).pluck(:id))

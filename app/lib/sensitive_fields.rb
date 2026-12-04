@@ -58,6 +58,17 @@ module SensitiveFields
 
     *build("User", :pii, :phone, %w[phone_number]),
 
+    *build("StaffProfile", :pii, :name, %w[full_name]),
+    *build("StaffProfile", :pii, :phone, %w[phone_number]),
+    *build("StaffProfile", :pii, :address, ADDRESS_COLUMNS + %w[country]),
+    *build("StaffProfile", :pii, :relationship, %w[connection_detail]),
+    *build("StaffProfile", :medical, :health,
+      %w[health_response allergies medical_conditions medications dietary_requirements health_notes]),
+    *build("StaffEmergencyContact", :pii, :name, %w[name]),
+    *build("StaffEmergencyContact", :pii, :phone, %w[phone]),
+    *build("StaffEmergencyContact", :pii, :email, %w[email]),
+    *build("StaffEmergencyContact", :pii, :relationship, %w[relationship]),
+
     *build("Medical", :medical, :health,
       %w[allergies allergy_severity medical_conditions medications emergency_action_plan
          additional_notes has_anaphylaxis_risk requires_refrigeration]),

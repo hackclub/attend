@@ -95,7 +95,9 @@ class ApplicationController < ActionController::Base
       return
     end
 
-    return if self.class.module_parent == Training || devise_controller? || is_a?(BadgeVerificationsController)
+    # The staff profile is asked for on the way into training.
+    return if self.class.module_parent == Training || devise_controller? ||
+      is_a?(BadgeVerificationsController) || is_a?(StaffProfilesController)
 
     redirect_to training_path
   end

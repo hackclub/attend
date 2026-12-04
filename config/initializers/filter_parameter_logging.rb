@@ -9,6 +9,7 @@ Rails.application.config.filter_parameters += [
 
   # Contact information
   :phone, :phone_number, :address, :slack_id,
+  /\Acity\z/, :postal_code, :connection_detail,
 
   # Dates
   :date_of_birth, :birthdate,
@@ -21,6 +22,7 @@ Rails.application.config.filter_parameters += [
   :intolerances, :life_threatening_allergies,
   :has_anaphylaxis_risk, :requires_refrigeration, :additional_notes,
   :diet_type, :cross_contamination_risk,
+  :dietary_requirements, :health_response, :health_notes,
 
   # Accessibility & neurodivergence
   :mobility_needs, :sensory_needs, :communication_needs, :other_needs,

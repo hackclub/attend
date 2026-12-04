@@ -2,7 +2,7 @@ module Admin
   # The Hack Club Safety Team's review of criminal-record declarations.
   # Global admins only; opening one is audit-logged, and so is each review.
   class TrainingDisclosuresController < BaseController
-    include AdminTrainingAuthoring
+    include AdminPeopleAccess
 
     FILTERS = %w[pending reviewed all].freeze
 
@@ -26,16 +26,16 @@ module Admin
       @disclosure = TrainingDisclosure.find(params[:id])
       outcome = params[:outcome].to_s
       unless %w[cleared upheld].include?(outcome) && @disclosure.answered_yes?
-        redirect_to admin_training_disclosure_path(@disclosure), alert: "Choose whether to clear or uphold it."
+        redirect_to admin_people_declaration_path(@disclosure), alert: "Choose whether to clear or uphold it."
         return
       end
 
       @disclosure.review!(outcome: outcome, by: current_user, note: params[:note])
       @record = @disclosure
-      redirect_to admin_training_disclosures_path,
+      redirect_to admin_people_declarations_path,
         notice: outcome == "cleared" ? "Cleared. They can carry on with their training." : "Upheld. They stay ineligible to work events."
     rescue ActiveRecord::RecordInvalid => e
-      redirect_to admin_training_disclosure_path(@disclosure), alert: e.record.errors.full_messages.to_sentence
+      redirect_to admin_people_declaration_path(@disclosure), alert: e.record.errors.full_messages.to_sentence
     end
   end
 end

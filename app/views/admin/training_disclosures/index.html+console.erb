@@ -1,4 +1,4 @@
-<% content_for :breadcrumbs, cs_breadcrumbs([ "Training", admin_training_path ], [ "Safety reviews", nil ]) %>
+<% content_for :breadcrumbs, cs_breadcrumbs([ "People", admin_people_path ], [ "Safety reviews", nil ]) %>
 
 <div class="cs-stack">
   <div class="cs-header">
@@ -8,10 +8,12 @@
     </div>
     <div class="cs-actions">
       <% Admin::TrainingDisclosuresController::FILTERS.each do |filter| %>
-        <%= link_to filter.titleize, admin_training_disclosures_path(status: filter), class: "cs-btn #{"cs-btn-primary" if filter == @filter}", "aria-current": (filter == @filter ? "true" : nil) %>
+        <%= link_to filter.titleize, admin_people_declarations_path(status: filter), class: "cs-btn #{"cs-btn-primary" if filter == @filter}", "aria-current": (filter == @filter ? "true" : nil) %>
       <% end %>
     </div>
   </div>
+
+  <%= render "admin/people/tabs", current_tab: :declarations %>
 
   <section class="cs-container">
     <% if @disclosures.empty? %>
@@ -31,7 +33,7 @@
             <% @disclosures.each do |disclosure| %>
               <tr>
                 <td>
-                  <%= link_to disclosure.user.display_name_or_fallback, admin_training_disclosure_path(disclosure), class: "cs-link" %>
+                  <%= link_to disclosure.user.display_name_or_fallback, admin_people_declaration_path(disclosure), class: "cs-link" %>
                   <div class="cs-small cs-secondary"><%= disclosure.user.email %></div>
                 </td>
                 <td><%= disclosure.course&.title || tag.span("Deleted course", class: "cs-muted") %></td>

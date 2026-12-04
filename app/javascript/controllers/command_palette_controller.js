@@ -125,6 +125,7 @@ export default class extends Controller {
     if (isGlobalAdmin) {
       items.push(
         { type: "navigation", label: "Users", url: "/admin/users", icon: "users", category: "Administration" },
+        { type: "navigation", label: "People", url: "/admin/people", icon: "staff", category: "Administration" },
         { type: "navigation", label: "Audit Log", url: "/admin/audit_logs", icon: "log", category: "Administration" }
       )
     }

@@ -8,15 +8,19 @@ module Admin
 
     def index
       @event_role_assignments = current_event.event_role_assignments
-        .includes(user: :training_profile)
+        .includes(user: :staff_profile)
         .order("users.email")
-      @volunteers = current_event.event_volunteers.includes(user: :training_profile).order("users.email")
+      @volunteers = current_event.event_volunteers.includes(user: :staff_profile).order("users.email")
       # Who's ineligible stays with the people who manage staff.
       @training_status = TrainingStatus.for_event(current_event, include_ineligible: can_manage_staff?)
       # Series owners and organizers work every event in the series without a
       # role on each, so they're listed separately for their training.
-      @series_team = User.includes(:training_profile).where(id: TrainingStatus.series_member_ids(current_event))
+      @series_team = User.includes(:staff_profile).where(id: TrainingStatus.series_member_ids(current_event))
         .where.not(id: @event_role_assignments.map(&:user_id)).order(:email)
+      # Background checks are for global admins alone.
+      if current_user.global_admin?
+        @background_checks = BackgroundCheck.latest_for(@event_role_assignments.map(&:user_id) + @volunteers.map(&:user_id) + @series_team.map(&:id))
+      end
     end
 
     def new

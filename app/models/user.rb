@@ -84,6 +84,9 @@ class User < ApplicationRecord
   has_many :training_badge_awards, dependent: :destroy
   has_many :training_course_invitations, dependent: :destroy
   has_many :training_disclosures, dependent: :destroy
+  has_one :staff_profile, dependent: :destroy
+  has_many :background_checks, dependent: :destroy
+  # Replaced by staff_profile; the table goes in a follow-up release.
   has_one :training_profile, dependent: :destroy
   # The database nullifies these when a user goes; the privacy hub erases
   # them along with the user.
@@ -592,8 +595,15 @@ class User < ApplicationRecord
     id if id.match?(/\A[UW][A-Z0-9]+\z/)
   end
 
+  # Whether this person still has to fill in, or finish, their staff profile.
+  def staff_profile_incomplete?
+    !staff_profile&.complete?
+  end
+
+  # The number on the staff profile comes first: it's the one this person
+  # was asked for, and the one they keep up to date.
   def phone
-    phone_number.presence || oidc_claims&.dig("phone_number")
+    staff_profile&.phone_number.presence || phone_number.presence || oidc_claims&.dig("phone_number")
   end
 
   def display_name_or_fallback

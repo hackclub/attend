@@ -25,6 +25,7 @@
             <tr>
               <th scope="col">User</th>
               <th scope="col" class="cs-inline-edit-col">Role</th>
+              <% if can_manage_staff? %><th scope="col">Staff profile</th><% end %>
               <th scope="col">Training</th>
               <th scope="col">Added</th>
               <th scope="col"><span class="sr-only">Actions</span></th>
@@ -34,11 +35,12 @@
             <% @event_role_assignments.each do |assignment| %>
               <tr>
                 <td class="whitespace-nowrap">
-                  <div><%= assignment.user.display_name_or_fallback %></div>
+                  <div><%= current_user.global_admin? ? link_to(assignment.user.display_name_or_fallback, admin_person_path(assignment.user), class: "cs-link") : assignment.user.display_name_or_fallback %></div>
                   <div class="cs-small cs-secondary"><%= assignment.user.email %></div>
-                  <%= render "admin/event_staff/training_details", user: assignment.user %>
+                  <%= render "admin/event_staff/training_details", user: assignment.user, background_checks: @background_checks %>
                 </td>
                 <%= render "admin/event_staff/role_cell", assignment: assignment %>
+                <% if can_manage_staff? %><td class="whitespace-nowrap"><%= staff_profile_flag(assignment.user.staff_profile) %></td><% end %>
                 <td class="whitespace-nowrap"><%= training_status_flag(@training_status.for(assignment.user_id)) %></td>
                 <td class="whitespace-nowrap"><%= cs_relative_time(assignment.created_at) %></td>
                 <td class="whitespace-nowrap text-right">
@@ -79,6 +81,7 @@
           <thead>
             <tr>
               <th scope="col">Person</th>
+              <% if can_manage_staff? %><th scope="col">Staff profile</th><% end %>
               <th scope="col">Training</th>
             </tr>
           </thead>
@@ -86,10 +89,11 @@
             <% @series_team.each do |user| %>
               <tr>
                 <td class="whitespace-nowrap">
-                  <div><%= user.display_name_or_fallback %></div>
+                  <div><%= current_user.global_admin? ? link_to(user.display_name_or_fallback, admin_person_path(user), class: "cs-link") : user.display_name_or_fallback %></div>
                   <div class="cs-small cs-secondary"><%= user.email %></div>
-                  <%= render "admin/event_staff/training_details", user: user %>
+                  <%= render "admin/event_staff/training_details", user: user, background_checks: @background_checks %>
                 </td>
+                <% if can_manage_staff? %><td class="whitespace-nowrap"><%= staff_profile_flag(user.staff_profile) %></td><% end %>
                 <td class="whitespace-nowrap"><%= training_status_flag(@training_status.for(user.id)) %></td>
               </tr>
             <% end %>
@@ -118,6 +122,7 @@
           <thead>
             <tr>
               <th scope="col">Volunteer</th>
+              <% if can_manage_staff? %><th scope="col">Staff profile</th><% end %>
               <th scope="col">Training</th>
               <th scope="col">Added</th>
               <th scope="col"><span class="sr-only">Actions</span></th>
@@ -127,10 +132,11 @@
             <% @volunteers.each do |volunteer| %>
               <tr>
                 <td class="whitespace-nowrap">
-                  <div><%= volunteer.user.display_name_or_fallback %></div>
+                  <div><%= current_user.global_admin? ? link_to(volunteer.user.display_name_or_fallback, admin_person_path(volunteer.user), class: "cs-link") : volunteer.user.display_name_or_fallback %></div>
                   <div class="cs-small cs-secondary"><%= volunteer.user.email %></div>
-                  <%= render "admin/event_staff/training_details", user: volunteer.user %>
+                  <%= render "admin/event_staff/training_details", user: volunteer.user, background_checks: @background_checks %>
                 </td>
+                <% if can_manage_staff? %><td class="whitespace-nowrap"><%= staff_profile_flag(volunteer.user.staff_profile) %></td><% end %>
                 <td class="whitespace-nowrap"><%= training_status_flag(@training_status.for(volunteer.user_id)) %></td>
                 <td class="whitespace-nowrap"><%= cs_relative_time(volunteer.created_at) %></td>
                 <td class="whitespace-nowrap text-right">

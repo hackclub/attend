@@ -10,7 +10,7 @@ RSpec.describe "Training declarations", type: :request do
   let(:first_lesson) { course.lessons.first }
 
   before do
-    create(:training_profile, user: learner)
+    create(:staff_profile, user: learner)
     sign_in learner
   end
 

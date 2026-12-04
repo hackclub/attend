@@ -367,10 +367,10 @@ module Identity
     # ---- Writing -----------------------------------------------------------
 
     def attach_users
-      each_batch(:user, User.includes(:training_profile)) do |user, attachment|
+      each_batch(:user, User.includes(:staff_profile)) do |user, attachment|
         add_email(attachment.person_id, user.email, source: "user", verified: attachment.verified, user_id: user.id)
         add_phone(attachment.person_id, source: "user") { user.phone_number }
-        add_phone(attachment.person_id, source: "training_profile") { user.training_profile&.phone_number }
+        add_phone(attachment.person_id, source: "staff_profile") { user.staff_profile&.phone_number }
       end
     end
 

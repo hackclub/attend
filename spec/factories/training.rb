@@ -62,6 +62,39 @@ FactoryBot.define do
     user
   end
 
+  factory :staff_profile do
+    user
+    full_name { "Example Volunteer" }
+    connection_type { "parent_guardian" }
+    connection_detail { "Parent of Example Participant" }
+    phone_number { "+12025550143" }
+    address_line_1 { "1 Example Street" }
+    city { "Exampleton" }
+    state { "VT" }
+    postal_code { "05401" }
+    country { "United States" }
+    health_response { "nothing_to_add" }
+    emergency_contacts do
+      [ association(:staff_emergency_contact, strategy: :build, staff_profile: instance) ]
+    end
+
+    # As carried over from the old training details: contact details only.
+    trait :contact_only do
+      health_response { nil }
+      emergency_contacts { [] }
+      to_create { |profile| profile.save!(validate: false) }
+    end
+  end
+
+  factory :staff_emergency_contact do
+    staff_profile
+    name { "Example Contact" }
+    relationship { "Partner" }
+    phone { "+12025550163" }
+    priority { 1 }
+  end
+
+  # Replaced by staff_profile; kept while the table still exists.
   factory :training_profile do
     user
     full_name { "Example Volunteer" }
@@ -73,5 +106,15 @@ FactoryBot.define do
     state { "VT" }
     postal_code { "05401" }
     country { "United States" }
+  end
+end
+
+FactoryBot.define do
+  factory :background_check do
+    user
+    provider { "checkr" }
+    status { "clear" }
+    completed_on { Date.current - 30 }
+    expires_on { Date.current + 700 }
   end
 end

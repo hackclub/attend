@@ -5,36 +5,17 @@
     <div>
       <h2 class="cs-h2">Training <span class="cs-counter">(<%= awards.size %>)</span></h2>
     </div>
-    <div class="cs-actions"><%= link_to "Training admin", admin_training_path, class: "cs-btn" %></div>
+    <div class="cs-actions">
+      <% unless controller_name == "people" %><%= link_to "Staff profile", admin_person_path(user), class: "cs-btn" %><% end %>
+      <%= link_to "Training admin", admin_training_path, class: "cs-btn" %>
+    </div>
   </div>
   <% if (disclosure = local_assigns[:disclosure]) %>
     <div class="cs-container-body border-b border-(--cs-border-divider-secondary)">
       <p class="flex flex-wrap items-center gap-2">
         Safety review: <%= render "admin/training/disclosure_status", disclosure: disclosure %>
-        <%= link_to "Open declaration", admin_training_disclosure_path(disclosure), class: "cs-link" %>
+        <%= link_to "Open declaration", admin_people_declaration_path(disclosure), class: "cs-link" %>
       </p>
-    </div>
-  <% end %>
-  <% if (profile = user.training_profile) %>
-    <div class="cs-container-body border-b border-(--cs-border-divider-secondary)">
-      <dl class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div>
-          <dt class="cs-small cs-secondary">Full name</dt>
-          <dd><%= profile.full_name %></dd>
-        </div>
-        <div>
-          <dt class="cs-small cs-secondary">Connection to the event</dt>
-          <dd><%= profile.connection_label %>: <%= profile.connection_detail %></dd>
-        </div>
-        <div>
-          <dt class="cs-small cs-secondary">Phone</dt>
-          <dd><%= link_to profile.phone_display, "tel:#{profile.phone_number}", class: "cs-link" %></dd>
-        </div>
-        <div>
-          <dt class="cs-small cs-secondary">Mailing address</dt>
-          <dd><%= safe_join(profile.address_lines, tag.br) %></dd>
-        </div>
-      </dl>
     </div>
   <% end %>
   <% if awards.empty? && enrollments.empty? && local_assigns[:disclosure].nil? %>

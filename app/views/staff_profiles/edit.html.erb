@@ -1,0 +1,192 @@
+<% content_for :title, "Your details – Attend" %>
+<% first_time = !@profile.complete? %>
+<% required = tag.span("*", class: "portal-required", aria: { hidden: true }) %>
+<% contacts = @profile.emergency_contacts.reject(&:marked_for_destruction?).first(StaffProfile::MAX_EMERGENCY_CONTACTS) %>
+<% contacts << @profile.emergency_contacts.build(priority: contacts.size + 1) while contacts.size < StaffProfile::MAX_EMERGENCY_CONTACTS %>
+
+<div class="w-full max-w-2xl mx-auto">
+  <%= form_with model: @profile, url: staff_profile_path, method: :patch, scope: :staff_profile,
+        class: "portal-card p-6 sm:p-8 space-y-8", data: { turbo: false, controller: "phone-input" } do |f| %>
+    <div>
+      <h1 class="portal-title text-2xl mb-2"><%= first_time ? "Before you start" : "Your details" %></h1>
+      <p class="portal-hint text-sm">
+        Everyone who works at a Hack Club event gives us these, so we know who's there, how to reach them,
+        and how to look after them if something goes wrong.
+      </p>
+      <% if @prefilled_from_hack_club %>
+        <p class="portal-hint text-sm mt-2">We've filled in what your Hack Club account has. Please check it's right.</p>
+      <% elsif @profile.persisted? && first_time %>
+        <p class="portal-hint text-sm mt-2">We've kept the details you gave before. We now ask for an emergency contact and health information too.</p>
+      <% end %>
+      <p class="portal-hint text-sm mt-2">Fields marked with <span class="portal-required" aria-hidden="true">*</span> are required.</p>
+    </div>
+
+    <% if @profile.errors.any? %>
+      <div class="portal-note portal-note-warn" role="alert">
+        <div class="text-sm portal-body">
+          <p class="font-semibold mb-1">Please fix these and try again:</p>
+          <ul class="list-disc pl-5">
+            <% @profile.errors.full_messages.each do |message| %>
+              <li><%= message %></li>
+            <% end %>
+          </ul>
+        </div>
+      </div>
+    <% end %>
+
+    <section class="space-y-5" aria-labelledby="staff-profile-about">
+      <div>
+        <h2 id="staff-profile-about" class="portal-heading text-lg">About you</h2>
+        <p class="portal-hint text-sm mt-1">Hack Club and the organizers of events you work can see how you're connected and your phone number.</p>
+      </div>
+
+      <div>
+        <%= f.label :full_name, safe_join([ "Full name", required ], " "), class: "portal-label" %>
+        <%= f.text_field :full_name, class: "portal-input", required: true, autocomplete: "name", maxlength: 200 %>
+      </div>
+
+      <div>
+        <span class="portal-label">Email</span>
+        <p class="portal-body"><%= current_user.email %></p>
+        <p class="portal-hint text-sm mt-1">The address you signed in with.</p>
+      </div>
+
+      <div>
+        <%= f.label :connection_type, safe_join([ "You're there as", required ], " "), class: "portal-label" %>
+        <%= f.select :connection_type, StaffProfile::CONNECTION_TYPES.invert, { include_blank: "Choose one" }, class: "portal-select", required: true %>
+      </div>
+      <div>
+        <%= f.label :connection_detail, safe_join([ "Tell us more", required ], " "), class: "portal-label" %>
+        <%= f.text_field :connection_detail, class: "portal-input", required: true, maxlength: 500,
+              aria: { describedby: "connection-detail-hint" } %>
+        <p id="connection-detail-hint" class="portal-hint text-sm mt-1">
+          Whose parent or guardian you are, which school you teach at, or which event you're helping run.
+        </p>
+      </div>
+
+      <div>
+        <%= f.label :phone_number, safe_join([ "Phone number", required ], " "), class: "portal-label" %>
+        <%= f.telephone_field :phone_number, class: "portal-input", required: true, autocomplete: "tel" %>
+      </div>
+    </section>
+
+    <section class="space-y-4 border-t border-(--border-soft) pt-6" aria-labelledby="staff-profile-private">
+      <div>
+        <h2 id="staff-profile-private" class="portal-heading text-lg">Kept private</h2>
+        <p class="portal-hint text-sm mt-1">
+          Only Hack Club's global admins and Safety Team can see your address, emergency contacts and health information.
+          Event organizers can't.
+        </p>
+      </div>
+
+      <fieldset class="space-y-4" data-controller="address-autocomplete" data-address-autocomplete-fill-components-value="true">
+        <legend class="portal-heading text-base mb-1">Mailing address</legend>
+        <div>
+          <%= f.label :address_line_1, safe_join([ "Address line 1", required ], " "), class: "portal-label" %>
+          <%= f.text_field :address_line_1, class: "portal-input", required: true, autocomplete: "address-line1", data: { address_autocomplete_target: "input" } %>
+        </div>
+        <div>
+          <%= f.label :address_line_2, "Address line 2", class: "portal-label" %>
+          <%= f.text_field :address_line_2, class: "portal-input", autocomplete: "address-line2" %>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <%= f.label :city, safe_join([ "City", required ], " "), class: "portal-label" %>
+            <%= f.text_field :city, class: "portal-input", required: true, autocomplete: "address-level2", data: { address_autocomplete_target: "city" } %>
+          </div>
+          <div>
+            <%= f.label :state, "State / province / region", class: "portal-label" %>
+            <%= f.text_field :state, class: "portal-input", autocomplete: "address-level1", data: { address_autocomplete_target: "state" } %>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <%= f.label :postal_code, "Postal / ZIP code", class: "portal-label" %>
+            <%= f.text_field :postal_code, class: "portal-input", autocomplete: "postal-code", data: { address_autocomplete_target: "postalCode" } %>
+          </div>
+          <div>
+            <%= f.label :country, safe_join([ "Country", required ], " "), class: "portal-label" %>
+            <%= f.select :country, country_options_for_select(@profile.country, placeholder: false), { include_blank: "Select country" }, class: "portal-select", required: true, autocomplete: "country-name", data: { address_autocomplete_target: "country" } %>
+          </div>
+        </div>
+      </fieldset>
+
+      <% contacts.each_with_index do |contact, index| %>
+        <% primary = index.zero? %>
+        <%= f.fields_for :emergency_contacts, contact, child_index: index do |ec| %>
+          <fieldset class="space-y-4 pt-2">
+            <legend class="portal-heading text-base mb-1"><%= primary ? "Emergency contact" : "Second emergency contact (optional)" %></legend>
+            <% if primary %>
+              <p class="portal-hint text-sm">Someone we can call if something happens to you at an event. Not someone who'll be there with you.</p>
+            <% end %>
+            <%= ec.hidden_field :priority, value: index + 1 %>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <%= ec.label :name, safe_join([ "Their full name", (required if primary) ].compact, " "), class: "portal-label" %>
+                <%= ec.text_field :name, class: "portal-input", required: primary, maxlength: 200 %>
+              </div>
+              <div>
+                <%= ec.label :relationship, "Their relationship to you", class: "portal-label" %>
+                <%= ec.text_field :relationship, class: "portal-input", maxlength: 200, placeholder: "Partner, parent, friend" %>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <%= ec.label :phone, safe_join([ "Their phone number", (required if primary) ].compact, " "), class: "portal-label" %>
+                <%= ec.telephone_field :phone, class: "portal-input", required: primary %>
+              </div>
+              <div>
+                <%= ec.label :email, "Their email", class: "portal-label" %>
+                <%= ec.email_field :email, class: "portal-input" %>
+              </div>
+            </div>
+          </fieldset>
+        <% end %>
+      <% end %>
+
+      <fieldset class="space-y-4 pt-2" data-controller="staff-health">
+        <legend class="portal-heading text-base mb-1">Health information <%= required %></legend>
+        <p class="portal-hint text-sm">
+          Anything a first responder would need to know: allergies, conditions, medication you carry.
+          It's only used to look after you in an emergency.
+        </p>
+        <div class="space-y-2">
+          <label class="portal-check-row">
+            <%= f.radio_button :health_response, "nothing_to_add", class: "portal-check", required: true, data: { action: "staff-health#toggle", staff_health_target: "choice" } %>
+            <span class="portal-body">Nothing to tell you</span>
+          </label>
+          <label class="portal-check-row">
+            <%= f.radio_button :health_response, "details", class: "portal-check", required: true, data: { action: "staff-health#toggle", staff_health_target: "choice" } %>
+            <span class="portal-body">There's something you should know</span>
+          </label>
+        </div>
+        <div class="space-y-4" data-staff-health-target="details">
+          <div>
+            <%= f.label :allergies, "Allergies", class: "portal-label" %>
+            <%= f.text_area :allergies, class: "portal-textarea", rows: 2, maxlength: 2000 %>
+          </div>
+          <div>
+            <%= f.label :medical_conditions, "Medical conditions", class: "portal-label" %>
+            <%= f.text_area :medical_conditions, class: "portal-textarea", rows: 2, maxlength: 2000 %>
+          </div>
+          <div>
+            <%= f.label :medications, "Medication", class: "portal-label" %>
+            <%= f.text_area :medications, class: "portal-textarea", rows: 2, maxlength: 2000 %>
+          </div>
+          <div>
+            <%= f.label :dietary_requirements, "Dietary requirements", class: "portal-label" %>
+            <%= f.text_area :dietary_requirements, class: "portal-textarea", rows: 2, maxlength: 2000 %>
+          </div>
+          <div>
+            <%= f.label :health_notes, "Anything else", class: "portal-label" %>
+            <%= f.text_area :health_notes, class: "portal-textarea", rows: 2, maxlength: 2000 %>
+          </div>
+        </div>
+      </fieldset>
+    </section>
+
+    <div class="pt-2 flex justify-end">
+      <%= f.button first_time ? "Save and continue" : "Save details", type: "submit", class: "portal-btn portal-btn-primary w-full sm:w-auto" %>
+    </div>
+  <% end %>
+</div>

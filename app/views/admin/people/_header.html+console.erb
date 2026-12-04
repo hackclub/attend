@@ -1,0 +1,19 @@
+<%# The top of every page about one person. Locals: person, current_tab %>
+<% content_for :breadcrumbs, cs_breadcrumbs([ "People", admin_people_path ], [ person.display_name_or_fallback, nil ]) %>
+<div class="cs-header">
+  <div class="cs-header-text">
+    <h1 class="cs-h1"><%= person.display_name_or_fallback %></h1>
+    <p class="cs-description"><%= person.email %></p>
+  </div>
+  <div class="cs-actions">
+    <%= link_to "User record", admin_user_path(person), class: "cs-btn cs-btn-full" %>
+  </div>
+</div>
+
+<nav class="cs-tabs" aria-label="<%= person.display_name_or_fallback %>">
+  <%= link_to "Staff profile", admin_person_path(person), class: "cs-tab", "aria-current": cs_current(current_tab == :profile) %>
+  <%= link_to "Background checks", admin_person_background_checks_path(person), class: "cs-tab", "aria-current": cs_current(current_tab == :background_checks) %>
+  <%= link_to "Declarations", declarations_admin_person_path(person), class: "cs-tab", "aria-current": cs_current(current_tab == :declarations) %>
+  <%= link_to "Training", training_admin_person_path(person), class: "cs-tab", "aria-current": cs_current(current_tab == :training) %>
+  <%= link_to "Roles", roles_admin_person_path(person), class: "cs-tab", "aria-current": cs_current(current_tab == :roles) %>
+</nav>

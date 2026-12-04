@@ -1,0 +1,12 @@
+<% content_for :breadcrumbs, cs_breadcrumbs([ "People", admin_people_path ], [ @person.display_name_or_fallback, admin_person_background_checks_path(@person) ], [ "Edit check", nil ]) %>
+
+<div class="cs-stack max-w-3xl">
+  <div class="cs-header">
+    <div class="cs-header-text">
+      <h1 class="cs-h1">Edit background check</h1>
+      <p class="cs-description">For <%= @person.display_name_or_fallback %> (<%= @person.email %>).</p>
+    </div>
+  </div>
+
+  <%= render "form", person: @person, check: @check, submit_label: "Save changes" %>
+</div>

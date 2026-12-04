@@ -1,0 +1,101 @@
+<div class="cs-stack">
+  <%= render "admin/people/header", person: @person, current_tab: :profile %>
+
+  <% if @profile.nil? %>
+    <section class="cs-container">
+      <div class="cs-empty">
+        <p class="cs-empty-title">No staff profile yet</p>
+        <p>They're asked for one at <%= link_to edit_staff_profile_url, edit_staff_profile_url, class: "cs-link" %>.</p>
+      </div>
+    </section>
+  <% else %>
+    <% unless @profile.complete? %>
+      <div class="cs-alert cs-alert-warning">
+        <%= cs_status_icon(:warning) %>
+        <div>
+          <p class="cs-alert-title">This profile isn't complete</p>
+          <p>These are the details they gave before training. They haven't added an emergency contact or health information yet.</p>
+        </div>
+      </div>
+    <% end %>
+
+    <section class="cs-container">
+      <div class="cs-container-header">
+        <div>
+          <h2 class="cs-h2">About them</h2>
+          <p class="cs-container-description">Viewing this profile is recorded in the audit log. Last updated <%= cs_relative_time(@profile.updated_at, inline: true) %>.</p>
+        </div>
+      </div>
+      <div class="cs-container-body">
+        <dl class="cs-kv cs-kv-2">
+          <div>
+            <dt class="cs-kv-label">Full name</dt>
+            <dd class="cs-kv-value"><%= @profile.full_name %></dd>
+          </div>
+          <div>
+            <dt class="cs-kv-label">Connection to the event</dt>
+            <dd class="cs-kv-value"><%= @profile.connection_label %>: <%= @profile.connection_detail %></dd>
+          </div>
+          <div>
+            <dt class="cs-kv-label">Phone</dt>
+            <dd class="cs-kv-value"><%= link_to @profile.phone_display, "tel:#{@profile.phone_number}", class: "cs-link" %></dd>
+          </div>
+          <div>
+            <dt class="cs-kv-label">Mailing address</dt>
+            <dd class="cs-kv-value"><%= safe_join(@profile.address_lines, tag.br) %></dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="cs-container">
+      <div class="cs-container-header cs-container-header-divided"><h2 class="cs-h2">Emergency contacts <span class="cs-counter">(<%= @profile.emergency_contacts.size %>)</span></h2></div>
+      <% if @profile.emergency_contacts.empty? %>
+        <div class="cs-empty"><p class="cs-empty-title">None given</p></div>
+      <% else %>
+        <div class="cs-table-wrap">
+          <table class="cs-table">
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col">Relationship</th>
+                <th scope="col">Phone</th>
+                <th scope="col">Email</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% @profile.emergency_contacts.each do |contact| %>
+                <tr>
+                  <td><%= contact.name %></td>
+                  <td><%= contact.relationship.presence || tag.span("Not given", class: "cs-muted") %></td>
+                  <td class="whitespace-nowrap"><%= link_to contact.phone_display, "tel:#{contact.phone}", class: "cs-link" %></td>
+                  <td><%= contact.email.present? ? mail_to(contact.email, class: "cs-link") : tag.span("Not given", class: "cs-muted") %></td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      <% end %>
+    </section>
+
+    <section class="cs-container">
+      <div class="cs-container-header"><h2 class="cs-h2">Health information</h2></div>
+      <div class="cs-container-body">
+        <% if @profile.health_response.nil? %>
+          <p class="cs-muted">Not answered yet.</p>
+        <% elsif @profile.health_nothing_to_add? %>
+          <p>They said there's nothing to tell us.</p>
+        <% else %>
+          <dl class="cs-kv cs-kv-2">
+            <% @profile.health_details.each do |label, value| %>
+              <div>
+                <dt class="cs-kv-label"><%= label %></dt>
+                <dd class="cs-kv-value whitespace-pre-line"><%= value %></dd>
+              </div>
+            <% end %>
+          </dl>
+        <% end %>
+      </div>
+    </section>
+  <% end %>
+</div>
