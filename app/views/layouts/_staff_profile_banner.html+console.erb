@@ -1,0 +1,12 @@
+<%# The signed-in member of staff hasn't filled in their staff profile
+    (StaffProfile). Sits at the top of every admin page until they do. %>
+<div class="cs-alert cs-alert-warning mb-5" role="alert" data-testid="staff-profile-banner">
+  <%= cs_status_icon(:warning) %>
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 w-full">
+    <div>
+      <p class="cs-alert-title">Your staff profile isn't complete</p>
+      <p>Everyone who works an event gives us their contact details, an emergency contact and health information. It takes a few minutes.</p>
+    </div>
+    <%= link_to "Fill it in", edit_staff_profile_path, class: "cs-btn self-start sm:self-auto whitespace-nowrap" %>
+  </div>
+</div>

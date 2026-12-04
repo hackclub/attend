@@ -630,6 +630,7 @@ Rails.application.routes.draw do
       post :update_twilio_verify
       post :toggle_whatsapp
       post :toggle_waiver_sending
+      post :toggle_staff_profile_required
       post :toggle_support_sms
       post :update_support_sms_numbers
       post :update_support_email_addresses

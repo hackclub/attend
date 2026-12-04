@@ -91,6 +91,14 @@ module Admin
         notice: "Waiver sending #{new_state ? 'paused' : 'resumed. Processing backlog of paused waivers.'}."
     end
 
+    def toggle_staff_profile_required
+      new_state = !Setting.staff_profile_required?
+      Setting.staff_profile_required = new_state
+
+      redirect_to admin_settings_path,
+        notice: new_state ? "Staff profiles are now required to use the admin console and to train." : "Staff profiles are no longer required."
+    end
+
     def toggle_support_sms
       new_state = !Setting.support_sms_notifications_enabled?
 
@@ -186,6 +194,7 @@ module Admin
       @twilio_verify_whatsapp = Setting.twilio_verify_whatsapp?
       @whatsapp_enabled = Setting.whatsapp_enabled?
       @waiver_sending_paused = Setting.waiver_sending_paused?
+      @staff_profile_required = Setting.staff_profile_required?
       @support_sms_notifications_enabled = Setting.support_sms_notifications_enabled?
       @support_sms_notification_numbers = Setting.support_sms_notification_number_list
       @support_email_notification_addresses = Setting.support_email_notification_address_list

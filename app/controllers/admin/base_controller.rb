@@ -3,6 +3,7 @@ module Admin
     before_action :authenticate_user!
     before_action :set_admin_ui_variant
     before_action :authorize_admin_access
+    before_action :require_staff_profile
     before_action :set_current_event_from_session
     before_action :switch_event_if_needed
     before_action :ensure_can_access_current_event, if: -> { current_event.present? }
@@ -142,6 +143,30 @@ module Admin
         request.headers["Sec-Purpose"].to_s.include?("prefetch") ||
         request.headers["Purpose"].to_s.include?("prefetch")
     end
+
+    # Once staff profiles are required (Setting.staff_profile_required?),
+    # nobody uses the admin console until theirs is complete. Global admins
+    # are exempt, so the people who turn this on can't lock themselves out,
+    # and so is an admin impersonating someone: the profile isn't theirs to
+    # fill in.
+    def require_staff_profile
+      return unless staff_profile_needed?
+
+      session[StaffProfilesController::RETURN_TO_KEY] = request.fullpath if request.get? || request.head?
+      redirect_to edit_staff_profile_path, alert: "Fill in your staff profile to carry on in the admin console."
+    end
+
+    def staff_profile_needed?
+      return false if current_user.global_admin? || impersonating?
+
+      Setting.staff_profile_required? && current_user.staff_profile_incomplete?
+    end
+
+    # Before it's required, staff are only asked: a banner on every page.
+    def show_staff_profile_banner?
+      !current_user.global_admin? && !impersonating? && current_user.staff_profile_incomplete?
+    end
+    helper_method :show_staff_profile_banner?
 
     def require_event_selected
       unless current_event

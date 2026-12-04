@@ -12,6 +12,7 @@ class Setting < ApplicationRecord
   TWILIO_VERIFY_WHATSAPP = "twilio_verify_whatsapp".freeze
   WHATSAPP_ENABLED = "whatsapp_enabled".freeze
   WAIVER_SENDING_PAUSED = "waiver_sending_paused".freeze
+  STAFF_PROFILE_REQUIRED = "staff_profile_required".freeze
   INCIDENT_REPORTS_SLACK_CHANNEL_ID = "incident_reports_slack_channel_id".freeze
   INCIDENT_REPORTS_RESPONDER_USER_IDS = "incident_reports_responder_user_ids".freeze
   INCIDENT_REPORTS_CUSTOM_EVENTS = "incident_reports_custom_events".freeze
@@ -92,6 +93,17 @@ class Setting < ApplicationRecord
 
     def waiver_sending_paused=(enabled)
       set(WAIVER_SENDING_PAUSED, enabled.to_s)
+    end
+
+    # Whether a complete staff profile (StaffProfile) is needed to use the
+    # admin console and to train. Off until staff have been told, so turning
+    # it on is a decision and not a side effect of a deploy.
+    def staff_profile_required?
+      get(STAFF_PROFILE_REQUIRED) == "true"
+    end
+
+    def staff_profile_required=(enabled)
+      set(STAFF_PROFILE_REQUIRED, enabled.to_s)
     end
 
     def incident_reports_slack_channel_id

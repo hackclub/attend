@@ -40,6 +40,22 @@
           <% end %>
         </div>
       </div>
+
+      <div class="<%= row_divider %> flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h3 class="cs-setting-title">Require staff profiles</h3>
+          <p class="cs-setting-description">When required, event staff and series teams can't use the admin console, and nobody can train, until their staff profile is complete: contact details, an emergency contact and health information. Until then they're only reminded. Global admins are never blocked.</p>
+        </div>
+        <div class="flex items-center gap-4 shrink-0">
+          <%= @staff_profile_required ? cs_status(:success, "Required") : cs_status(:stopped, "Not required") %>
+          <%= button_to toggle_staff_profile_required_admin_settings_path,
+                method: :post,
+                class: "cs-btn",
+                data: { turbo_confirm: @staff_profile_required ? "Stop requiring staff profiles? Staff with an incomplete profile will get back into the admin console." : "Require staff profiles? Staff with an incomplete profile will be sent to fill it in before they can use the admin console." } do %>
+            <%= @staff_profile_required ? 'Stop requiring' : 'Require' %>
+          <% end %>
+        </div>
+      </div>
     </div>
   </section>
 </div>

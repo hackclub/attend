@@ -595,6 +595,11 @@ class User < ApplicationRecord
     id if id.match?(/\A[UW][A-Z0-9]+\z/)
   end
 
+  # Whether this person still has to fill in, or finish, their staff profile.
+  def staff_profile_incomplete?
+    !staff_profile&.complete?
+  end
+
   # The number on the staff profile comes first: it's the one this person
   # was asked for, and the one they keep up to date.
   def phone

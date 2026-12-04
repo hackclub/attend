@@ -114,6 +114,7 @@ class AuditLog < ApplicationRecord
     add_check_in_point: "add_check_in_point",
     toggle_twilio: "toggle_twilio",
     toggle_waiver_sending: "toggle_waiver_sending",
+    toggle_staff_profile_required: "toggle_staff_profile_required",
     update_twilio_from_number: "update_twilio_from_number",
     update_twilio_verify: "update_twilio_verify",
     toggle_whatsapp: "toggle_whatsapp",

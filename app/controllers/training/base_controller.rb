@@ -20,7 +20,10 @@ module Training
     # Everyone fills in their staff profile (StaffProfile) before they see
     # any course, and comes back to where they were.
     def require_staff_profile
-      return if current_user.staff_profile
+      profile = current_user.staff_profile
+      # Until profiles are required, the contact details asked for before
+      # are enough to train; after, the whole profile is.
+      return if profile && (profile.complete? || !Setting.staff_profile_required?)
 
       session[:staff_profile_return_to] = request.fullpath if request.get? || request.head?
       redirect_to edit_staff_profile_path
