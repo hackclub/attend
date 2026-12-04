@@ -539,6 +539,7 @@ Rails.application.routes.draw do
       resources :declarations, controller: "training_disclosures", only: [ :index, :show, :update ]
     end
     resources :people, only: [ :index, :show ] do
+      resources :background_checks, only: [ :index, :new, :create, :edit, :update ], path: "background-checks"
       member do
         get :declarations
         get :training

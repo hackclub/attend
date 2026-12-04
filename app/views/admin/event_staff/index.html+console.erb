@@ -37,7 +37,7 @@
                 <td class="whitespace-nowrap">
                   <div><%= current_user.global_admin? ? link_to(assignment.user.display_name_or_fallback, admin_person_path(assignment.user), class: "cs-link") : assignment.user.display_name_or_fallback %></div>
                   <div class="cs-small cs-secondary"><%= assignment.user.email %></div>
-                  <%= render "admin/event_staff/training_details", user: assignment.user %>
+                  <%= render "admin/event_staff/training_details", user: assignment.user, background_checks: @background_checks %>
                 </td>
                 <%= render "admin/event_staff/role_cell", assignment: assignment %>
                 <% if can_manage_staff? %><td class="whitespace-nowrap"><%= staff_profile_flag(assignment.user.staff_profile) %></td><% end %>
@@ -91,7 +91,7 @@
                 <td class="whitespace-nowrap">
                   <div><%= current_user.global_admin? ? link_to(user.display_name_or_fallback, admin_person_path(user), class: "cs-link") : user.display_name_or_fallback %></div>
                   <div class="cs-small cs-secondary"><%= user.email %></div>
-                  <%= render "admin/event_staff/training_details", user: user %>
+                  <%= render "admin/event_staff/training_details", user: user, background_checks: @background_checks %>
                 </td>
                 <% if can_manage_staff? %><td class="whitespace-nowrap"><%= staff_profile_flag(user.staff_profile) %></td><% end %>
                 <td class="whitespace-nowrap"><%= training_status_flag(@training_status.for(user.id)) %></td>
@@ -134,7 +134,7 @@
                 <td class="whitespace-nowrap">
                   <div><%= current_user.global_admin? ? link_to(volunteer.user.display_name_or_fallback, admin_person_path(volunteer.user), class: "cs-link") : volunteer.user.display_name_or_fallback %></div>
                   <div class="cs-small cs-secondary"><%= volunteer.user.email %></div>
-                  <%= render "admin/event_staff/training_details", user: volunteer.user %>
+                  <%= render "admin/event_staff/training_details", user: volunteer.user, background_checks: @background_checks %>
                 </td>
                 <% if can_manage_staff? %><td class="whitespace-nowrap"><%= staff_profile_flag(volunteer.user.staff_profile) %></td><% end %>
                 <td class="whitespace-nowrap"><%= training_status_flag(@training_status.for(volunteer.user_id)) %></td>

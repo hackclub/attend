@@ -108,3 +108,13 @@ FactoryBot.define do
     country { "United States" }
   end
 end
+
+FactoryBot.define do
+  factory :background_check do
+    user
+    provider { "checkr" }
+    status { "clear" }
+    completed_on { Date.current - 30 }
+    expires_on { Date.current + 700 }
+  end
+end

@@ -12,6 +12,7 @@
 
 <nav class="cs-tabs" aria-label="<%= person.display_name_or_fallback %>">
   <%= link_to "Staff profile", admin_person_path(person), class: "cs-tab", "aria-current": cs_current(current_tab == :profile) %>
+  <%= link_to "Background checks", admin_person_background_checks_path(person), class: "cs-tab", "aria-current": cs_current(current_tab == :background_checks) %>
   <%= link_to "Declarations", declarations_admin_person_path(person), class: "cs-tab", "aria-current": cs_current(current_tab == :declarations) %>
   <%= link_to "Training", training_admin_person_path(person), class: "cs-tab", "aria-current": cs_current(current_tab == :training) %>
   <%= link_to "Roles", roles_admin_person_path(person), class: "cs-tab", "aria-current": cs_current(current_tab == :roles) %>

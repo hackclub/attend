@@ -85,6 +85,7 @@ class User < ApplicationRecord
   has_many :training_course_invitations, dependent: :destroy
   has_many :training_disclosures, dependent: :destroy
   has_one :staff_profile, dependent: :destroy
+  has_many :background_checks, dependent: :destroy
   # Replaced by staff_profile; the table goes in a follow-up release.
   has_one :training_profile, dependent: :destroy
   # The database nullifies these when a user goes; the privacy hub erases

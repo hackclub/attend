@@ -8,3 +8,6 @@
     <div class="cs-small cs-secondary"><%= link_to profile.phone_display, "tel:#{profile.phone_number}", class: "cs-link" %></div>
   <% end %>
 <% end %>
+<% if current_user.global_admin? && local_assigns[:background_checks] %>
+  <div class="cs-small"><%= link_to background_check_flag(background_checks[user.id]), admin_person_background_checks_path(user), class: "cs-link" %></div>
+<% end %>

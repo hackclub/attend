@@ -1,5 +1,5 @@
 <% content_for :breadcrumbs, cs_breadcrumbs([ "People", nil ]) %>
-<% pagination_params = { search: params[:search].presence, profile: @profile_filter }.compact %>
+<% pagination_params = { search: params[:search].presence, profile: @profile_filter, check: @check_filter }.compact %>
 
 <div class="cs-stack">
   <div class="cs-header mb-0!">
@@ -18,6 +18,7 @@
         <%= f.search_field :search, value: params[:search], placeholder: "Find people by email or name", "aria-label": "Find people by email or name", class: "cs-input" %>
       </label>
       <%= f.select :profile, [ [ "Any profile", "" ] ] + Admin::PeopleController::PROFILE_FILTERS.invert.to_a, { selected: @profile_filter }, class: "cs-select w-auto!", "aria-label": "Staff profile" %>
+      <%= f.select :check, [ [ "Any background check", "" ] ] + Admin::PeopleController::CHECK_FILTERS.invert.to_a, { selected: @check_filter }, class: "cs-select w-auto!", "aria-label": "Background check" %>
       <%= f.button "Search", name: "commit", value: "Search", class: "cs-btn" %>
     <% end %>
 
@@ -31,6 +32,7 @@
               <th scope="col">Person</th>
               <th scope="col">Works as</th>
               <th scope="col">Staff profile</th>
+              <th scope="col">Background check</th>
               <th scope="col">Declaration</th>
               <th scope="col">Badges</th>
             </tr>
@@ -44,6 +46,7 @@
                 </td>
                 <td><%= person_roles_summary(person) %></td>
                 <td class="whitespace-nowrap"><%= staff_profile_flag(person.staff_profile) %></td>
+                <td class="whitespace-nowrap"><%= link_to background_check_flag(@background_checks[person.id]), admin_person_background_checks_path(person), class: "cs-link" %></td>
                 <td class="whitespace-nowrap">
                   <% if (disclosure = @disclosures[person.id]) %>
                     <%= link_to admin_people_declaration_path(disclosure), class: "cs-link" do %><%= render "admin/training/disclosure_status", disclosure: disclosure %><% end %>

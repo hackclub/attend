@@ -1,0 +1,62 @@
+<div class="cs-stack">
+  <%= render "admin/people/header", person: @person, current_tab: :background_checks %>
+
+  <section class="cs-container">
+    <div class="cs-container-header cs-container-header-divided">
+      <div>
+        <h2 class="cs-h2">Background checks <span class="cs-counter">(<%= @checks.size %>)</span></h2>
+        <p class="cs-container-description">Checks run with the provider and recorded here. They're a record for global admins, and don't change who can work an event.</p>
+      </div>
+      <div class="cs-actions"><%= link_to "Record a check", new_admin_person_background_check_path(@person), class: "cs-btn cs-btn-primary" %></div>
+    </div>
+    <% if @checks.empty? %>
+      <div class="cs-empty"><p class="cs-empty-title">No background checks on file</p></div>
+    <% else %>
+      <div class="cs-table-wrap">
+        <table class="cs-table">
+          <thead>
+            <tr>
+              <th scope="col">Status</th>
+              <th scope="col">Provider</th>
+              <th scope="col">Completed</th>
+              <th scope="col">Expires</th>
+              <th scope="col">Reference</th>
+              <th scope="col">Recorded by</th>
+              <th scope="col"><span class="sr-only">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <% @checks.each do |check| %>
+              <tr>
+                <td class="whitespace-nowrap"><%= background_check_flag(check) %></td>
+                <td>
+                  <%= check.provider_label %>
+                  <% if check.package.present? %><div class="cs-small cs-secondary"><%= check.package %></div><% end %>
+                </td>
+                <td class="whitespace-nowrap"><%= check.completed_on ? l(check.completed_on, format: :long) : tag.span("Not yet", class: "cs-muted") %></td>
+                <td class="whitespace-nowrap"><%= check.expires_on ? l(check.expires_on, format: :long) : tag.span("No expiry", class: "cs-muted") %></td>
+                <td>
+                  <% if check.external_reference.to_s.match?(%r{\Ahttps://}) %>
+                    <%= link_to "Open report", check.external_reference, class: "cs-link", target: "_blank", rel: "noopener noreferrer" %>
+                  <% else %>
+                    <%= check.external_reference.presence || tag.span("None", class: "cs-muted") %>
+                  <% end %>
+                </td>
+                <td class="whitespace-nowrap">
+                  <%= check.recorded_by&.display_name_or_fallback || "An admin" %>
+                  <div class="cs-small cs-secondary"><%= cs_relative_time(check.created_at, inline: true) %></div>
+                </td>
+                <td class="whitespace-nowrap text-right"><%= link_to "Edit", edit_admin_person_background_check_path(@person, check), class: "cs-link" %></td>
+              </tr>
+              <% if check.note.present? %>
+                <tr>
+                  <td colspan="7" class="cs-small whitespace-pre-line"><span class="cs-secondary">Note:</span> <%= check.note %></td>
+                </tr>
+              <% end %>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+    <% end %>
+  </section>
+</div>

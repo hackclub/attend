@@ -66,7 +66,7 @@ module Privacy
     ].freeze
 
     USER_RECORDS = %w[TrainingEnrollment TrainingBadgeAward TrainingCourseInvitation TrainingDisclosure EventVolunteer
-                      StaffProfile TrainingProfile].freeze
+                      StaffProfile TrainingProfile BackgroundCheck].freeze
 
     DOCUSEAL_REASON = "signed waivers and documents stay in DocuSeal as liability records; " \
                       "Attend's copy of the signing status and its link to them are removed".freeze

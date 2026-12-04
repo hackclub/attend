@@ -17,6 +17,10 @@ module Admin
       # role on each, so they're listed separately for their training.
       @series_team = User.includes(:staff_profile).where(id: TrainingStatus.series_member_ids(current_event))
         .where.not(id: @event_role_assignments.map(&:user_id)).order(:email)
+      # Background checks are for global admins alone.
+      if current_user.global_admin?
+        @background_checks = BackgroundCheck.latest_for(@event_role_assignments.map(&:user_id) + @volunteers.map(&:user_id) + @series_team.map(&:id))
+      end
     end
 
     def new

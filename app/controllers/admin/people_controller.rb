@@ -11,6 +11,10 @@ module Admin
       "incomplete" => "Profile incomplete",
       "none" => "No profile"
     }.freeze
+    CHECK_FILTERS = {
+      "none" => "No background check",
+      "expiring" => "Check expiring or expired"
+    }.freeze
     PER_PAGE = 50
 
     before_action :set_person, except: :index
@@ -20,6 +24,8 @@ module Admin
       scope = scope.where("users.email ILIKE :term OR users.name ILIKE :term", term: "%#{ActiveRecord::Base.sanitize_sql_like(params[:search])}%") if params[:search].present?
       @profile_filter = params[:profile].presence_in(PROFILE_FILTERS.keys)
       scope = filter_by_profile(scope, @profile_filter)
+      @check_filter = params[:check].presence_in(CHECK_FILTERS.keys)
+      scope = filter_by_check(scope, @check_filter)
 
       @total_count = scope.count
       @total_pages = [ (@total_count.to_f / PER_PAGE).ceil, 1 ].max
@@ -33,6 +39,7 @@ module Admin
       @badge_counts = TrainingBadgeAward.where(user_id: ids).group(:user_id).distinct.count(:training_badge_id)
       @disclosures = TrainingDisclosure.where(user_id: ids).where.not(review_status: "not_required")
         .newest_first.group_by(&:user_id).transform_values(&:first)
+      @background_checks = BackgroundCheck.latest_for(ids)
       @pending_declarations = TrainingDisclosure.review_pending.count
     end
 
@@ -71,6 +78,18 @@ module Admin
         .or(User.where(id: SeriesRoleAssignment.select(:user_id)))
         .or(User.where(id: EventVolunteer.select(:user_id)))
         .or(User.where(id: StaffProfile.select(:user_id)))
+    end
+
+    # "Expiring" goes by any clear check running out, which is close enough
+    # for a to-do list: the person's page shows which one is latest.
+    def filter_by_check(scope, filter)
+      case filter
+      when "none" then scope.where.not(id: BackgroundCheck.select(:user_id))
+      when "expiring"
+        scope.where(id: BackgroundCheck.where(status: "clear")
+          .where(expires_on: ..(Date.current + BackgroundCheck::EXPIRING_WITHIN)).select(:user_id))
+      else scope
+      end
     end
 
     def filter_by_profile(scope, filter)

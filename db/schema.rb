@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_04_120100) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_04_130000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -159,6 +159,22 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_120100) do
     t.index ["message_delivery_id"], name: "index_automated_sms_logs_on_message_delivery_id"
     t.index ["phone_number", "sent_at"], name: "index_automated_sms_logs_on_phone_number_and_sent_at"
     t.index ["twilio_sid"], name: "index_automated_sms_logs_on_twilio_sid", unique: true, where: "(twilio_sid IS NOT NULL)"
+  end
+
+  create_table "background_checks", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "user_id", null: false
+    t.uuid "recorded_by_id"
+    t.string "provider", default: "checkr", null: false
+    t.string "package"
+    t.string "status", null: false
+    t.date "completed_on"
+    t.date "expires_on"
+    t.string "external_reference"
+    t.text "note"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["recorded_by_id"], name: "index_background_checks_on_recorded_by_id"
+    t.index ["user_id"], name: "index_background_checks_on_user_id"
   end
 
   create_table "badge_redirects", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -1966,6 +1982,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_120100) do
   add_foreign_key "audit_logs", "events"
   add_foreign_key "audit_logs", "users", column: "actor_user_id"
   add_foreign_key "automated_sms_logs", "message_deliveries", on_delete: :nullify
+  add_foreign_key "background_checks", "users", column: "recorded_by_id", on_delete: :nullify
+  add_foreign_key "background_checks", "users", on_delete: :cascade
   add_foreign_key "badge_redirects", "users", on_delete: :nullify
   add_foreign_key "ban_emails", "bans"
   add_foreign_key "ban_slack_ids", "bans"
