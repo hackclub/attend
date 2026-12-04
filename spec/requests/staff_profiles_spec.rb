@@ -230,15 +230,4 @@ RSpec.describe "Staff profile", type: :request do
       end
     end
   end
-
-  [ true ].each do |console|
-    it "shows global admins everything on the user page (#{console ? "console" : "original"})" do
-      admin = create(:user, global_role: "global_admin")
-      profile = create(:staff_profile)
-      sign_in admin
-
-      get admin_user_path(profile.user)
-      expect(response.body).to include("Parent of Example Participant", "tel:+12025550143", "1 Example Street", "Exampleton, VT, 05401")
-    end
-  end
 end

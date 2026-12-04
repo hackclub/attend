@@ -1,4 +1,4 @@
-<% content_for :breadcrumbs, cs_breadcrumbs([ "Training", admin_training_path ], [ "Safety reviews", admin_training_disclosures_path ], [ @disclosure.user.display_name_or_fallback, nil ]) %>
+<% content_for :breadcrumbs, cs_breadcrumbs([ "People", admin_people_path ], [ "Safety reviews", admin_people_declarations_path ], [ @disclosure.user.display_name_or_fallback, nil ]) %>
 
 <div class="cs-stack">
   <div class="cs-header">
@@ -7,7 +7,7 @@
       <p class="cs-description">Viewing this declaration is recorded in the audit log.</p>
     </div>
     <div class="cs-actions">
-      <%= link_to "User record", admin_user_path(@disclosure.user), class: "cs-btn cs-btn-full" %>
+      <%= link_to "Their profile", admin_person_path(@disclosure.user), class: "cs-btn cs-btn-full" %>
     </div>
   </div>
 
@@ -49,7 +49,7 @@
   </section>
 
   <% if @disclosure.answered_yes? %>
-    <%= form_with url: admin_training_disclosure_path(@disclosure), method: :patch, class: "cs-stack" do %>
+    <%= form_with url: admin_people_declaration_path(@disclosure), method: :patch, class: "cs-stack" do %>
       <section class="cs-container">
         <div class="cs-container-header">
           <div>

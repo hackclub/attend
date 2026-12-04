@@ -533,6 +533,19 @@ Rails.application.routes.draw do
       end
     end
 
+    # Everyone who works events: staff profiles, declarations, training.
+    # Declarations first, so the word isn't read as a person's id.
+    scope "people", as: "people" do
+      resources :declarations, controller: "training_disclosures", only: [ :index, :show, :update ]
+    end
+    resources :people, only: [ :index, :show ] do
+      member do
+        get :declarations
+        get :training
+        get :roles
+      end
+    end
+
     # Authoring for staff training; the learner side is /training.
     get "training", to: "training_courses#index", as: :training
     scope "training", as: "training" do
@@ -547,7 +560,9 @@ Rails.application.routes.draw do
           end
         end
       end
-      resources :disclosures, controller: "training_disclosures", only: [ :index, :show, :update ]
+      # Safety reviews live under People now.
+      get "disclosures", to: redirect("/admin/people/declarations")
+      get "disclosures/:id", to: redirect("/admin/people/declarations/%{id}")
       resources :badges, controller: "training_badges", except: :index do
         resources :awards, controller: "training_badge_awards", only: [ :new, :create ] do
           patch :revoke, on: :member

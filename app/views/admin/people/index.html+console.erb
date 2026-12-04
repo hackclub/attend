@@ -1,0 +1,72 @@
+<% content_for :breadcrumbs, cs_breadcrumbs([ "People", nil ]) %>
+<% pagination_params = { search: params[:search].presence, profile: @profile_filter }.compact %>
+
+<div class="cs-stack">
+  <div class="cs-header mb-0!">
+    <div class="cs-header-text">
+      <h1 class="cs-h1">People <span class="cs-counter">(<%= @total_count %>)</span></h1>
+      <p class="cs-description">Everyone who works Hack Club events: staff, series teams and volunteers, and the profile each has filled in.</p>
+    </div>
+  </div>
+
+  <%= render "admin/people/tabs", current_tab: :people, pending_declarations: @pending_declarations %>
+
+  <section class="cs-container">
+    <%= form_with url: admin_people_path, method: :get, class: "cs-filter-bar", data: { turbo_frame: "_top" } do |f| %>
+      <label class="cs-search flex-1 min-w-[14rem]">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="5"/><path d="M11 11l3.5 3.5"/></svg>
+        <%= f.search_field :search, value: params[:search], placeholder: "Find people by email or name", "aria-label": "Find people by email or name", class: "cs-input" %>
+      </label>
+      <%= f.select :profile, [ [ "Any profile", "" ] ] + Admin::PeopleController::PROFILE_FILTERS.invert.to_a, { selected: @profile_filter }, class: "cs-select w-auto!", "aria-label": "Staff profile" %>
+      <%= f.button "Search", name: "commit", value: "Search", class: "cs-btn" %>
+    <% end %>
+
+    <% if @people.empty? %>
+      <div class="cs-empty border-t border-(--cs-border-divider-secondary)"><p class="cs-empty-title">Nobody matches</p></div>
+    <% else %>
+      <div class="cs-table-wrap border-t border-(--cs-border-divider-secondary)">
+        <table class="cs-table">
+          <thead>
+            <tr>
+              <th scope="col">Person</th>
+              <th scope="col">Works as</th>
+              <th scope="col">Staff profile</th>
+              <th scope="col">Declaration</th>
+              <th scope="col">Badges</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% @people.each do |person| %>
+              <tr>
+                <td class="whitespace-nowrap">
+                  <%= link_to person.display_name_or_fallback, admin_person_path(person), class: "cs-link cs-link-strong" %>
+                  <div class="cs-small cs-secondary"><%= person.email %></div>
+                </td>
+                <td><%= person_roles_summary(person) %></td>
+                <td class="whitespace-nowrap"><%= staff_profile_flag(person.staff_profile) %></td>
+                <td class="whitespace-nowrap">
+                  <% if (disclosure = @disclosures[person.id]) %>
+                    <%= link_to admin_people_declaration_path(disclosure), class: "cs-link" do %><%= render "admin/training/disclosure_status", disclosure: disclosure %><% end %>
+                  <% else %>
+                    <span class="cs-muted">None</span>
+                  <% end %>
+                </td>
+                <td class="whitespace-nowrap"><%= @badge_counts[person.id] || tag.span("0", class: "cs-muted") %></td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+      <% if @total_pages > 1 %>
+        <div class="cs-container-footer flex items-center justify-between gap-4">
+          <span>Page <%= @page %> of <%= @total_pages %></span>
+          <nav class="cs-pagination" aria-label="Pagination">
+            <% if @page > 1 %><%= link_to "Previous", admin_people_path(pagination_params.merge(page: @page - 1)) %><% end %>
+            <span aria-current="page"><%= @page %></span>
+            <% if @page < @total_pages %><%= link_to "Next", admin_people_path(pagination_params.merge(page: @page + 1)) %><% end %>
+          </nav>
+        </div>
+      <% end %>
+    <% end %>
+  </section>
+</div>

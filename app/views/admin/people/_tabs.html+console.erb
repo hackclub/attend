@@ -1,0 +1,6 @@
+<%# The People section's top-level tabs. Locals: current_tab %>
+<% pending = local_assigns[:pending_declarations] || TrainingDisclosure.review_pending.count %>
+<nav class="cs-tabs" aria-label="People">
+  <%= link_to "All people", admin_people_path, class: "cs-tab", "aria-current": cs_current(current_tab == :people) %>
+  <%= link_to pending.positive? ? "Safety reviews (#{pending})" : "Safety reviews", admin_people_declarations_path, class: "cs-tab", "aria-current": cs_current(current_tab == :declarations) %>
+</nav>

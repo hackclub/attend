@@ -109,6 +109,7 @@
 
     <% if current_user.global_admin? %>
       <%= nav_link.call("Users", admin_users_path, request.path.start_with?("/admin/users"), :users) %>
+      <%= nav_link.call("People", admin_people_path, request.path.start_with?("/admin/people"), :people) %>
       <%= nav_link.call("Training", admin_training_path, request.path.start_with?("/admin/training"), :training) %>
 
       <%= nav_link.call("Incidents", admin_incident_reports_path, request.path.start_with?("/admin/incidents"), :incident_reports) %>
