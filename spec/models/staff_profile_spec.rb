@@ -25,7 +25,10 @@ RSpec.describe StaffProfile do
       **described_class::HEALTH_FIELDS.index_with { |field| "Example #{field}" })
     raw = described_class.connection.select_one("SELECT * FROM staff_profiles").slice(*described_class::ENCRYPTED_FIELDS.map(&:to_s))
     expect(raw.values.compact.size).to eq(described_class::ENCRYPTED_FIELDS.size)
-    expect(raw.values.join).not_to include("Example", "Unit 3", "+1202", "VT", "05401", "United States")
+    # Every column holds an encryption envelope. Short values (a two-letter state) aren't
+    # matched against the ciphertext: base64 produces them by chance.
+    expect(raw.values).to all(start_with('{"p":'))
+    expect(raw.values.join).not_to include("Example", "Unit 3", "+1202", "05401", "United States")
 
     contact = StaffEmergencyContact.connection.select_one("SELECT name, relationship, phone FROM staff_emergency_contacts")
     expect(contact.values.join).not_to include("Example Contact", "Partner", "+12025550163")
