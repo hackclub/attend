@@ -6,7 +6,7 @@
       <h1 class="portal-title text-3xl mb-2">Training</h1>
       <p class="portal-hint">Courses everyone working at a Hack Club event needs to complete.</p>
     </div>
-    <%= link_to "Your details", edit_training_profile_path, class: "portal-btn portal-btn-secondary shrink-0 self-start" unless training_only_session? %>
+    <%= link_to "Your details", edit_staff_profile_path, class: "portal-btn portal-btn-secondary shrink-0 self-start" unless training_only_session? %>
   </div>
 
   <% @requirements.each do |event, status| %>

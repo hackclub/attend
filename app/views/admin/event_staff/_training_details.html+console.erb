@@ -1,6 +1,7 @@
 <%# How someone's connected to the event, from the details they gave before
-    training (TrainingProfile). Phone numbers stay with people who manage staff. %>
-<% profile = user.training_profile %>
+    staff profile (StaffProfile). Phone numbers stay with people who manage
+    staff; everything else on the profile stays with global admins. %>
+<% profile = user.staff_profile %>
 <% if profile %>
   <div class="cs-small cs-secondary whitespace-normal"><%= profile.connection_label %>: <%= profile.connection_detail %></div>
   <% if can_manage_staff? %>

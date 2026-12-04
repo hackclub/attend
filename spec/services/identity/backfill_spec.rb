@@ -35,12 +35,12 @@ RSpec.describe Identity::Backfill do
 
     it "copies phones that cannot be compared in SQL, from the account and its training details" do
       user = create(:user, phone_number: "+12025550111")
-      create(:training_profile, user:, phone_number: "(202) 555-0122")
+      create(:staff_profile, user:, phone_number: "(202) 555-0122")
 
       report = run
 
       expect(user.reload.person.phone_numbers.pluck(:number, :source))
-        .to contain_exactly([ "+12025550111", "user" ], [ "+12025550122", "training_profile" ])
+        .to contain_exactly([ "+12025550111", "user" ], [ "+12025550122", "staff_profile" ])
       expect(report[:phone_numbers][:mechanical][:created]).to eq(2)
     end
 

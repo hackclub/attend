@@ -31,6 +31,17 @@ en:
   hello: "Hello world"
   activerecord:
     attributes:
+      staff_profile:
+        connection_type: "How you're connected to the event"
+        connection_detail: "Tell us more"
+        address_line_1: "Address line 1"
+        health_response: "Health information"
+        medications: "Medication"
+        health_notes: "Anything else"
+        "emergency_contacts.name": "Emergency contact name"
+        "emergency_contacts.phone": "Emergency contact phone number"
+        "emergency_contacts.email": "Emergency contact email"
+        "emergency_contacts.relationship": "Emergency contact relationship"
       training_profile:
         connection_type: "How you're connected to the event"
         connection_detail: "Tell us more"

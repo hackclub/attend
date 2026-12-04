@@ -94,7 +94,7 @@ RSpec.describe Privacy::Eraser do
   end
 
   it "also takes the number copied from their training details off a person that outlives them" do
-    create(:training_profile, user:, phone_number: "+12025550177")
+    create(:staff_profile, user:, phone_number: "+12025550177")
     Identity::Backfill.new(apply: true).call
     person = participant.reload.person
     expect(PhoneNumber.where(person: person).map(&:number)).to include("+12025550177")

@@ -54,7 +54,7 @@ RSpec.describe "Badge verification", type: :request do
 
   describe "sharing, as the holder" do
     before do
-      create(:training_profile, user: holder)
+      create(:staff_profile, user: holder)
       sign_in holder
     end
 

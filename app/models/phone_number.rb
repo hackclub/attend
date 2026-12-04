@@ -8,7 +8,7 @@ class PhoneNumber < ApplicationRecord
 
   self.implicit_order_column = "created_at"
 
-  SOURCES = %w[user training_profile participant guardian].freeze
+  SOURCES = %w[user staff_profile participant guardian].freeze
 
   # Deterministic, like participants.phone and guardians.phone, so the same
   # number can be found again for one person.

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_23_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_04_120100) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -1463,6 +1463,42 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_23_120000) do
     t.index ["phone_number"], name: "index_sms_suppressions_on_phone_number", unique: true
   end
 
+  create_table "staff_emergency_contacts", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "staff_profile_id", null: false
+    t.text "name", null: false
+    t.text "relationship"
+    t.text "phone", null: false
+    t.text "email"
+    t.integer "priority", default: 1, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["staff_profile_id"], name: "index_staff_emergency_contacts_on_staff_profile_id"
+  end
+
+  create_table "staff_profiles", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "user_id", null: false
+    t.text "full_name", null: false
+    t.string "connection_type", null: false
+    t.text "connection_detail", null: false
+    t.text "phone_number", null: false
+    t.text "address_line_1", null: false
+    t.text "address_line_2"
+    t.text "city", null: false
+    t.text "state"
+    t.text "postal_code"
+    t.text "country", null: false
+    t.string "health_response"
+    t.text "allergies"
+    t.text "medical_conditions"
+    t.text "medications"
+    t.text "dietary_requirements"
+    t.text "health_notes"
+    t.datetime "completed_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["user_id"], name: "index_staff_profiles_on_user_id", unique: true
+  end
+
   create_table "ticket_messages", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.boolean "automated", default: false, null: false
     t.text "body", null: false
@@ -2061,6 +2097,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_23_120000) do
   add_foreign_key "slack_blasts", "events"
   add_foreign_key "slack_blasts", "users", column: "sent_by_user_id"
   add_foreign_key "slack_channel_invites", "users", on_delete: :nullify
+  add_foreign_key "staff_emergency_contacts", "staff_profiles", on_delete: :cascade
+  add_foreign_key "staff_profiles", "users", on_delete: :cascade
   add_foreign_key "ticket_messages", "tickets"
   add_foreign_key "ticket_messages", "tickets", column: "merged_from_ticket_id"
   add_foreign_key "ticket_messages", "users"

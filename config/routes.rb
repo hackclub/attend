@@ -173,6 +173,9 @@ Rails.application.routes.draw do
     delete ":provider", action: :destroy, as: :disconnect_account
   end
 
+  # What everyone who works an event tells us about themselves (StaffProfile).
+  resource :staff_profile, only: [ :edit, :update ], path: "staff-profile", path_names: { edit: "" }
+
   # Staff training: courses that award badges, which event roles can be
   # required to hold (see TrainingBadge). Open to anyone signed in, so
   # volunteers with no admin access can take it too. Awards are routed ahead
@@ -187,8 +190,9 @@ Rails.application.routes.draw do
     post "/verify", action: :verify
   end
   namespace :training do
-    # Contact details everyone gives before training (TrainingProfile).
-    resource :profile, only: [ :edit, :update ], path: "details", path_names: { edit: "" }
+    # Where contact details used to be asked for; they're part of the staff
+    # profile now.
+    get "details", to: redirect("/staff-profile")
     resources :awards, only: :show, path: "badges" do
       member do
         post :share
