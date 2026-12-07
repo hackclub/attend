@@ -245,6 +245,7 @@ module Admin
         :timezone,
         :support_email,
         :invitation_letter_costs,
+        :hide_invitation_letter,
         :freedom_waivers_enabled,
         :travel_enabled,
         :visa_options_enabled,
