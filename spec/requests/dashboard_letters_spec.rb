@@ -44,4 +44,17 @@ RSpec.describe "Dashboard letters", type: :request do
     expect(response).to redirect_to(dashboard_event_path(registration))
     expect(flash[:alert]).to eq("This event doesn't offer an invitation letter.")
   end
+
+  it "leaves the invitation letter out when a standalone event hides it" do
+    expect(registration.event.event_series).to be_nil
+    registration.event.update!(hide_invitation_letter: "1")
+
+    get dashboard_event_path(registration)
+    expect(response.body).to include(dashboard_download_excuse_letter_path(registration))
+    expect(response.body).not_to include(dashboard_download_invitation_letter_path(registration))
+
+    get dashboard_download_invitation_letter_path(registration)
+    expect(response).to redirect_to(dashboard_event_path(registration))
+    expect(flash[:alert]).to eq("This event doesn't offer an invitation letter.")
+  end
 end

@@ -54,7 +54,7 @@ RSpec.describe "Admin event settings tabs", type: :request do
       expect(field_names).not_to include("event[freedom_waivers_enabled]", "event[github_linking]", "event[nfc_badges_enabled]")
 
       get features_admin_event_path(event)
-      expect(field_names).to include("event[travel_enabled]", "event[nfc_badges_enabled]", "event[groups_enabled]")
+      expect(field_names).to include("event[travel_enabled]", "event[nfc_badges_enabled]", "event[groups_enabled]", "event[hide_invitation_letter]")
       expect(field_names).not_to include("event[freedom_waivers_enabled]", "event[guardian_invites_locked]", "event[name]")
 
       get admin_event_documents_path(event)
@@ -88,6 +88,9 @@ RSpec.describe "Admin event settings tabs", type: :request do
       patch admin_event_path(event), params: { tab: "features", event: { nfc_badges_enabled: "1" } }
       expect(response).to redirect_to(features_admin_event_path(event))
       expect(event.reload.nfc_badges_enabled?).to be(true)
+
+      patch admin_event_path(event), params: { tab: "features", event: { hide_invitation_letter: "1" } }
+      expect(event.reload.hide_invitation_letter?).to be(true)
 
       patch admin_event_path(event), params: { tab: "general", event: { venue_name: "Fictional Hall" } }
       expect(response).to redirect_to(edit_admin_event_path(event))

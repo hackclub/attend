@@ -24,6 +24,9 @@ class Event < ApplicationRecord
     # A sentence on what Hack Club covers, printed on the invitation letter
     # participants download for border crossings (InvitationLetterService).
     :invitation_letter_costs,
+    # Leaves the invitation letter off, for an event with no series to hide
+    # it (EventSeries#hide_invitation_letter does it for a whole series).
+    :hide_invitation_letter,
     :accommodation_enabled,
     :roommate_preferences_enabled,
     :guardian_invites_locked,
@@ -774,8 +777,9 @@ class Event < ApplicationRecord
     event_series&.hide_privacy_notes? || false
   end
 
+  # Hidden when the event hides it or its series does.
   def hide_invitation_letter?
-    event_series&.hide_invitation_letter? || false
+    ActiveModel::Type::Boolean.new.cast(hide_invitation_letter) || event_series&.hide_invitation_letter? || false
   end
 
   # Account linking is set on the event, falling back to its series; an

@@ -396,7 +396,7 @@ class DashboardController < ApplicationController
 
   # For a border crossed without a visa. It says they've been invited, so
   # only once their registration is complete, as the entry ticket is, and
-  # only for series that hand one out.
+  # only for events that hand one out.
   def download_invitation_letter
     @participant_event = @participant.participant_events.includes(:event).find(params[:id])
     authorize @participant_event, :show?

@@ -26,6 +26,13 @@
       <% end %>
     <% end %>
     <div class="cs-option">
+      <%= f.check_box :hide_invitation_letter, { checked: ActiveModel::Type::Boolean.new.cast(f.object.hide_invitation_letter) || false } %>
+      <div>
+        <%= f.label :hide_invitation_letter, "Hide the invitation letter", class: "cs-option-label" %>
+        <p class="cs-option-description">Leaves the invitation letter download off the entry ticket on the dashboard and the "you're registered" screen. Visa letter applications are not affected.<% if f.object.event_series&.hide_invitation_letter? %> The <%= f.object.event_series.name %> series already hides it.<% end %></p>
+      </div>
+    </div>
+    <div class="cs-option">
       <%= f.check_box :accommodation_enabled %>
       <div>
         <%= f.label :accommodation_enabled, "Enable accommodation", class: "cs-option-label" %>
