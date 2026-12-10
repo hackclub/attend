@@ -236,9 +236,10 @@ RSpec.describe "Admin::Incidents", type: :request do
   end
 
   describe "GET new" do
-    it "pre-ticks the default roles" do
+    it "pre-ticks only the safeguarding lead role" do
       get new_admin_event_incident_path(event)
-      expect(response.body).to include('value="event_admin" checked', 'value="safeguarding_lead" checked')
+      expect(response.body).to include('value="safeguarding_lead" checked')
+      expect(response.body).not_to include('value="event_admin" checked')
     end
 
     it "renders the medication fields" do
