@@ -2955,7 +2955,7 @@ paths:
                   default_visible_to_roles:
                     type: array
                     items: { $ref: "#/components/schemas/EventRole" }
-                    example: [event_admin, safeguarding_lead]
+                    example: [safeguarding_lead]
                   default_severity: { type: string, example: s2 }
                   emergency_level:
                     type: string
@@ -4574,7 +4574,7 @@ components:
           type: array
           description: >-
             Event roles that can see and handle the incident. The options
-            endpoint returns the default (`event_admin`, `safeguarding_lead`).
+            endpoint returns the default (`safeguarding_lead`).
           items: { $ref: "#/components/schemas/EventRole" }
         participant_event_ids:
           type: array
