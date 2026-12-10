@@ -29,7 +29,7 @@ class Incident < ApplicationRecord
   has_one :hq_report, class_name: "IncidentReport", dependent: :nullify
 
   # What a fresh incident is visible to before the organizer adjusts it.
-  DEFAULT_VISIBLE_TO_ROLES = %w[event_admin safeguarding_lead].freeze
+  DEFAULT_VISIBLE_TO_ROLES = %w[safeguarding_lead].freeze
 
   has_many :medications, class_name: "IncidentMedication", dependent: :destroy
   accepts_nested_attributes_for :medications, allow_destroy: true, reject_if: :all_blank

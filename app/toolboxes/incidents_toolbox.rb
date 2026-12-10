@@ -40,7 +40,7 @@ class IncidentsToolbox < ApplicationToolbox
     param :occurred_at, :string, "When it happened (ISO8601)", optional: true
     param :participant_event_id, :string, "Related registration, if any (required for medical)", optional: true
     param :helping_staff_ids, [ :string ], "User IDs of staff who helped (at least one required for medical)", optional: true
-    param :visible_to_roles, [ :string ], "Roles that may see this (defaults to event_admin + safeguarding_lead)", optional: true
+    param :visible_to_roles, [ :string ], "Roles that may see this (defaults to safeguarding_lead)", optional: true
   end
   def create
     require_event!
