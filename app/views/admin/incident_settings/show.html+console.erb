@@ -56,10 +56,11 @@
                     <% if user.verified_slack_id.blank? %>
                       <span class="block mt-1 cs-small cs-muted">
                         <% if user == current_user %>
-                          No Slack messages until you link Slack on your
-                          <%= link_to "Hack Club account", "https://auth.hackclub.com", class: "cs-link", target: "_blank", rel: "noopener" %>.
+                          No Slack DM until you link Slack on your
+                          <%= link_to "Hack Club account", "https://auth.hackclub.com", class: "cs-link", target: "_blank", rel: "noopener" %>
+                          and sign in to Attend again.
                         <% else %>
-                          No Slack messages until they link Slack on their Hack Club account.
+                          No Slack DM until they link Slack on their Hack Club account and sign in to Attend again.
                         <% end %>
                       </span>
                     <% end %>
