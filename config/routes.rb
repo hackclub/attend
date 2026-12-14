@@ -94,6 +94,9 @@ Rails.application.routes.draw do
   get "slack/connect/:token", to: "slack_oauth#connect", as: :slack_connect
   get "slack/success", to: "slack_oauth#success", as: :slack_success
   get "slack/error", to: "slack_oauth#error", as: :slack_error
+  # Explains whether this Attend account opens Slack Work Objects (see
+  # SlackLinksController); links nothing itself.
+  get "slack/link", to: "slack_links#show", as: :slack_link
 
   delete "stop_impersonation", to: "impersonations#destroy", as: :stop_impersonation
 
@@ -726,6 +729,7 @@ Rails.application.routes.draw do
       post "postmark_webhooks", to: "postmark_webhooks#create"
       post "helpscout_webhooks", to: "helpscout_webhooks#create"
       post "slack/events", to: "slack_events#create"
+      post "slack/interactions", to: "slack_interactions#create"
 
       # Unauthenticated leaked-token kill switch: POST the token's own secret to
       # revoke it and notify its owner. See TokenRevocationsController.

@@ -9,7 +9,9 @@ module Admin
       @comment.user = current_user
 
       if @comment.save
-        if @comment.new_status.present? && @incident_report.slack_message_ts.present?
+        # A Work Object card also shows the comment count, so it's redrawn
+        # for every comment; the Block Kit post only shows the status.
+        if (@comment.new_status.present? || @incident_report.slack_work_object?) && @incident_report.slack_message_ts.present?
           SendIncidentReportToSlackJob.perform_later(@incident_report.id)
         end
         SendIncidentReportCommentToSlackJob.perform_later(@comment.id) if @incident_report.slack_message_ts.present?

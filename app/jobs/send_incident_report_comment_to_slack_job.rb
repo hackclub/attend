@@ -7,19 +7,35 @@ class SendIncidentReportCommentToSlackJob < ApplicationJob
 
     return unless report.slack_message_ts.present? && report.slack_channel_id.present?
 
-    SlackService.new.send_to_channel(
-      channel_id: report.slack_channel_id,
-      text: "#{build_comment_text(comment)}\n\n<#{IncidentLinks.report_url(report)}|View on Attend>",
-      thread_ts: report.slack_message_ts
-    )
+    text = if report.slack_work_object?
+      work_object_ping(comment)
+    else
+      "#{build_comment_text(comment)}\n\n<#{IncidentLinks.report_url(report)}|View on Attend>"
+    end
+
+    SlackService.new.send_to_channel(channel_id: report.slack_channel_id, text: text, thread_ts: report.slack_message_ts)
   end
 
   private
 
-  def build_comment_text(comment)
-    user = comment.user
+  # A Work Object post keeps the report behind the side panel, which only
+  # linked global admins can open. Anyone in the channel can read the thread,
+  # so it only says something happened: no comment text, no file names, and
+  # for a phone acknowledgement no caller name or number.
+  def work_object_ping(comment)
+    return "📞 An emergency call about this report was acknowledged. Open the report to see who." if comment.source == "phone"
+
+    status_text = comment.new_status.present? ? " and changed the status to *#{comment.new_status.humanize}*" : ""
+    "💬 #{mention_for(comment.user)} commented#{status_text}. Open the report to read it."
+  end
+
+  def mention_for(user)
     slack_id = user&.oidc_claims&.dig("slack_id") || user&.participant&.slack_user_id
-    mention = slack_id.present? ? "<@#{slack_id}>" : (user&.display_name_or_fallback || "Someone")
+    slack_id.present? ? "<@#{slack_id}>" : (user&.display_name_or_fallback || "Someone")
+  end
+
+  def build_comment_text(comment)
+    mention = mention_for(comment.user)
 
     status_text = comment.new_status.present? ? " and changed status to *#{comment.new_status.humanize.titleize}*" : ""
 
