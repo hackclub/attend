@@ -2,14 +2,12 @@
 # (a comment, a status change). Slack is waiting on the person who clicked,
 # so the work and the follow-up Slack call happen before replying, and a
 # failure toward Slack is logged rather than turned into a retry.
-class Api::V1::SlackInteractionsController < ApplicationController
+#
+# An API controller like the other webhooks: no cookies or session, so no
+# forgery protection to skip. Slack's request signature is what lets a
+# request in, and who acted comes from Slack's payload, never a session.
+class Api::V1::SlackInteractionsController < ActionController::API
   include SlackRequestVerification
-
-  skip_before_action :verify_authenticity_token
-  skip_forgery_protection
-  skip_before_action :check_maintenance_mode
-  skip_before_action :check_impersonation_timeout
-  skip_before_action :set_current_attributes
 
   before_action :verify_slack_request
 
