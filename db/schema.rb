@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_04_130000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_14_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -827,6 +827,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_130000) do
     t.string "reporter_role", null: false
     t.string "slack_channel_id"
     t.string "slack_message_ts"
+    t.boolean "slack_work_object", default: false, null: false
     t.string "status", default: "open", null: false
     t.text "summary", null: false
     t.datetime "updated_at", null: false
