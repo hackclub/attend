@@ -20,8 +20,9 @@
           <p class="cs-container-description">
             Select the global admins who respond to incident reports. Each new report is
             emailed and direct-messaged to everyone selected, and <strong>Emergency</strong>
-            reports also phone anyone with a number on their profile. Contact details come
-            from each person's <%= link_to "Attend profile", dashboard_profile_path(anchor: "staff-settings"), class: "cs-link" %>.
+            reports also phone anyone with a number on their profile. Email and phone come
+            from each person's <%= link_to "Attend profile", dashboard_profile_path(anchor: "staff-settings"), class: "cs-link" %>;
+            Slack messages go to the Slack account linked on their Hack Club account.
           </p>
         </div>
       </div>
@@ -49,9 +50,19 @@
                   <td>
                     <span class="flex flex-wrap items-center gap-1.5">
                       <%= cs_badge("email", user.email.present? ? "green" : nil) %>
-                      <%= cs_badge("Slack", user.slack_id.present? ? "green" : nil) %>
+                      <%= cs_badge("Slack", user.verified_slack_id.present? ? "green" : nil) %>
                       <%= cs_badge("phone", user.phone.present? ? "green" : nil) %>
                     </span>
+                    <% if user.verified_slack_id.blank? %>
+                      <span class="block mt-1 cs-small cs-muted">
+                        <% if user == current_user %>
+                          No Slack messages until you link Slack on your
+                          <%= link_to "Hack Club account", "https://auth.hackclub.com", class: "cs-link", target: "_blank", rel: "noopener" %>.
+                        <% else %>
+                          No Slack messages until they link Slack on their Hack Club account.
+                        <% end %>
+                      </span>
+                    <% end %>
                   </td>
                 </tr>
               <% end %>
@@ -59,8 +70,10 @@
           </table>
         </div>
         <div class="cs-container-footer">
-          A greyed-out badge means that detail is missing from the user's profile, so that
-          channel is skipped for them. Phone numbers usually need to be added manually.
+          A greyed-out badge means that detail is missing, so that channel is skipped for them.
+          Phone numbers usually need to be added manually. A Slack member ID typed into an
+          Attend profile is never used here, because the message includes the reporter's
+          contact details.
         </div>
       <% else %>
         <div class="cs-container-body">

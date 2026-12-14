@@ -135,8 +135,12 @@ class Setting < ApplicationRecord
       incident_responders.map(&:email).compact.uniq
     end
 
+    # Only the Slack ID Hack Club Auth vouches for (see User.verified_slack_id_from).
+    # The DM carries the reporter's name, email, phone and the summary, so a
+    # member ID typed into someone's profile must never decide who receives it.
+    # Responders without a linked Slack account get the email only.
     def incident_reports_slack_dm_user_id_list
-      incident_responders.filter_map(&:slack_id).uniq
+      incident_responders.pluck(:verified_slack_id).compact_blank.uniq
     end
 
     def incident_reports_custom_events=(value)
