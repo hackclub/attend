@@ -242,6 +242,56 @@ RSpec.describe "Slack Work Objects for incident reports", :slack_requests, type:
       expect(ack.dig("comment", "sender")).to eq("user_id" => admin_slack_id)
     end
 
+    # Slack calls it a failure after 3 seconds, so Puma's after_reply hook
+    # does the saving and the acknowledgement once the 200 is out.
+    it "replies before saving, then saves and acknowledges after the reply" do
+      hooks = []
+
+      expect {
+        post_slack_interaction(comment_payload(user: admin_slack_id), env: { "rack.after_reply" => hooks })
+      }.not_to change { report.comments.count }
+
+      expect(response).to have_http_status(:ok)
+      expect(a_request(:post, "https://slack.com/api/entity.acknowledgeCommentAction")).not_to have_been_made
+      expect(hooks.size).to eq(1)
+
+      expect { hooks.each(&:call) }.to change { report.comments.count }.by(1)
+      expect(slack_call_body("entity.acknowledgeCommentAction").dig("comment", "comment", "value")).to eq("Called the venue")
+    end
+
+    it "logs a failed acknowledgement after the reply rather than raising it" do
+      stub_request(:post, "https://slack.com/api/entity.acknowledgeCommentAction")
+        .to_return(status: 200, body: { ok: false, error: "invalid_trigger_id" }.to_json)
+      hooks = []
+      post_slack_interaction(comment_payload(user: admin_slack_id), env: { "rack.after_reply" => hooks })
+
+      expect(Rails.logger).to receive(:error).with(/acknowledgeCommentAction failed: invalid_trigger_id/)
+      expect { hooks.each(&:call) }.not_to raise_error
+    end
+
+    it "confirms a resubmitted comment as the one already saved" do
+      post_slack_interaction(comment_payload(user: admin_slack_id))
+      first = report.comments.last
+
+      expect {
+        post_slack_interaction(comment_payload(user: admin_slack_id).merge(trigger_id: "9999.0001.fake"))
+      }.to not_change { report.comments.count }
+        .and not_have_enqueued_job(SendIncidentReportCommentToSlackJob)
+
+      ack = slack_call_body("entity.acknowledgeCommentAction")
+      expect(ack["trigger_id"]).to eq("9999.0001.fake")
+      expect(ack.dig("comment", "id")).to eq(SlackWorkObjects::IncidentReportEntity.comment_ref(first))
+    end
+
+    it "saves the same text again once the resubmit window has passed" do
+      post_slack_interaction(comment_payload(user: admin_slack_id))
+      report.comments.last.update_columns(created_at: (SlackWorkObjects::IncidentReportInteraction::RESUBMIT_WINDOW + 1.minute).ago)
+
+      expect {
+        post_slack_interaction(comment_payload(user: admin_slack_id))
+      }.to change { report.comments.count }.by(1)
+    end
+
     it "refuses a linked account that can't comment" do
       expect {
         post_slack_interaction(comment_payload(user: staff_slack_id))
@@ -302,6 +352,18 @@ RSpec.describe "Slack Work Objects for incident reports", :slack_requests, type:
       expect(report.comments.last).to have_attributes(new_status: "in_review", user: admin, source: "slack")
       body = slack_call_body("entity.presentDetails")
       expect(body.dig("metadata", "entity_payload", "fields", "status", "value")).to eq("In review")
+    end
+
+    it "changes it after the reply" do
+      hooks = []
+      post_slack_interaction(edit_payload(user: admin_slack_id, status: "resolved"), env: { "rack.after_reply" => hooks })
+
+      expect(response).to have_http_status(:ok)
+      expect(report.reload.status).to eq("open")
+
+      hooks.each(&:call)
+      expect(report.reload.status).to eq("resolved")
+      expect(slack_call_body("entity.presentDetails").dig("metadata", "entity_payload", "fields", "status", "value")).to eq("Resolved")
     end
 
     it "rejects a status that doesn't exist" do

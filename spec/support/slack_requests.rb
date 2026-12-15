@@ -4,13 +4,13 @@
 module SlackRequests
   SIGNING_SECRET = "test-slack-signing-secret".freeze
 
-  def post_from_slack(path, body:, content_type:, headers: {}, timestamp: Time.now.to_i, secret: SIGNING_SECRET)
+  def post_from_slack(path, body:, content_type:, headers: {}, env: {}, timestamp: Time.now.to_i, secret: SIGNING_SECRET)
     signature = "v0=" + OpenSSL::HMAC.hexdigest("SHA256", secret, "v0:#{timestamp}:#{body}")
     post path, params: body, headers: {
       "Content-Type" => content_type,
       "X-Slack-Request-Timestamp" => timestamp.to_s,
       "X-Slack-Signature" => signature
-    }.merge(headers)
+    }.merge(headers), env: env
   end
 
   def post_slack_event(event, **options)

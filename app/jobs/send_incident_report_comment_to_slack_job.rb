@@ -21,12 +21,17 @@ class SendIncidentReportCommentToSlackJob < ApplicationJob
   # A Work Object post keeps the report behind the side panel, which only
   # linked global admins can open. Anyone in the channel can read the thread,
   # so it only says something happened: no comment text, no file names, and
-  # for a phone acknowledgement no caller name or number.
+  # for a phone acknowledgement no caller name or number. The commenter goes
+  # by name, not an @-mention: a mention pinged them about their own comment.
   def work_object_ping(comment)
     return "📞 An emergency call about this report was acknowledged. Open the report to see who." if comment.source == "phone"
 
     status_text = comment.new_status.present? ? " and changed the status to *#{comment.new_status.humanize}*" : ""
-    "💬 #{mention_for(comment.user)} commented#{status_text}. Open the report to read it."
+    "💬 *#{commenter_name(comment.user)}* commented#{status_text}. Open the report to read it."
+  end
+
+  def commenter_name(user)
+    user&.display_name_or_fallback || "Someone"
   end
 
   def mention_for(user)
