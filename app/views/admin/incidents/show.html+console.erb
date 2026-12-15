@@ -16,10 +16,8 @@
     </div>
   </div>
 
-  <% if @incident.escalated? %>
+  <% if @incident.filed_with_hq? %>
     <%= render "admin/incidents/hq_status", incident: @incident %>
-  <% else %>
-    <%= render "admin/incidents/escalate_form", incident: @incident %>
   <% end %>
 
   <section class="cs-container">

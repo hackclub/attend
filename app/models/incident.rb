@@ -24,8 +24,9 @@ class Incident < ApplicationRecord
 
   has_many :comments, class_name: "IncidentComment", dependent: :destroy
 
-  # The confidential report HQ sees when an organizer escalates this incident.
-  # HQ's thread stays on the report; the incident only shows its status.
+  # The confidential report filed with HQ when this incident is logged at S0
+  # or S1 (IncidentHqFiling). HQ's thread stays on the report; the incident
+  # only shows its status.
   has_one :hq_report, class_name: "IncidentReport", dependent: :nullify
 
   # What a fresh incident is visible to before the organizer adjusts it.
@@ -64,7 +65,7 @@ class Incident < ApplicationRecord
     (visible_to_roles & roles).any?
   end
 
-  def escalated?
+  def filed_with_hq?
     hq_report.present?
   end
 

@@ -7,7 +7,10 @@ class SendIncidentReportCommentToSlackJob < ApplicationJob
 
     return unless report.slack_message_ts.present? && report.slack_channel_id.present?
 
-    text = if report.slack_work_object?
+    text = if comment.source == "fire_department"
+      # Says only that it happened, so it is safe on a Work Object thread too.
+      "🚒 *#{commenter_name(comment.user)}* escalated this report to the fire department."
+    elsif report.slack_work_object?
       work_object_ping(comment)
     else
       "#{build_comment_text(comment)}\n\n<#{IncidentLinks.report_url(report)}|View on Attend>"

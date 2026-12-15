@@ -74,7 +74,8 @@ class IncidentReportsController < ApplicationController
   end
 
   # Events the signed-in user helps run, so the form can point organizers at
-  # their event's incident log (which can escalate to HQ) as the better path.
+  # their event's incident log (which files S0 and S1 entries with HQ) as the
+  # better path.
   def organizer_events
     return Event.none unless user_signed_in?
 

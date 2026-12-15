@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_14_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_15_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -818,6 +818,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_120000) do
     t.text "details", null: false
     t.boolean "emergency_services_called"
     t.uuid "event_id"
+    t.datetime "fire_department_escalated_at"
+    t.uuid "fire_department_escalated_by_id"
+    t.string "fire_department_slack_ts"
     t.uuid "incident_id"
     t.string "incident_type", null: false
     t.string "priority", null: false
@@ -2042,6 +2045,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_120000) do
   add_foreign_key "incident_reports", "events"
   add_foreign_key "incident_reports", "incidents", on_delete: :nullify
   add_foreign_key "incident_reports", "users"
+  add_foreign_key "incident_reports", "users", column: "fire_department_escalated_by_id"
   add_foreign_key "incidents", "events"
   add_foreign_key "incidents", "participant_events"
   add_foreign_key "incidents", "users", column: "reported_by_user_id"
