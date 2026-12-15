@@ -9,10 +9,25 @@ module SlackWorkObjects
   # and the report ID comes from the request, so every path authorizes again
   # here. The edit and comment affordances Slack draws are not a permission.
   #
-  # #respond returns the body for the HTTP reply (nil for a plain 200).
+  # Slack gives the HTTP reply 3 seconds before it tells the person their
+  # comment didn't sync, even if Attend saved it, and they post it again. So
+  # the work is split in two:
+  #
+  # - #respond runs before the reply and stays cheap: it returns the body for
+  #   the HTTP reply (nil for a plain 200), and only checks what has to go in
+  #   that body (a status edit's field errors).
+  # - #follow_up runs once the reply is out (see SlackInteractionsController)
+  #   and does the rest: saving, then telling Slack with
+  #   entity.acknowledgeCommentAction or entity.presentDetails, which is the
+  #   order Slack's Work Object docs give.
   class IncidentReportInteraction
     POST_COMMENT = "work-object-post-comment".freeze
     EDIT_COMMENT = "work-object-edit-comment".freeze
+
+    # A comment that matches one the same person posted from Slack this
+    # recently is a resubmit (Slack said it failed, so they tried again), not
+    # a new comment: it's confirmed as the one already saved.
+    RESUBMIT_WINDOW = 5.minutes
 
     def initialize(payload, slack: SlackService.new)
       @payload = payload.to_h.deep_stringify_keys
@@ -23,9 +38,17 @@ module SlackWorkObjects
       return unless payload["type"] == "view_submission"
 
       case view["type"]
-      when "entity_comment" then handle_comment
-      when "entity_detail" then handle_edit
+      when "entity_comment" then @follow_up = :handle_comment
+      when "entity_detail" then check_edit
       end
+    end
+
+    def follow_up?
+      @follow_up.present?
+    end
+
+    def follow_up
+      send(@follow_up) if follow_up?
     end
 
     private
@@ -55,15 +78,30 @@ module SlackWorkObjects
       body = SlackRichText.to_markdown(comment_rich_text).strip
       return acknowledge_error("Write something first.") if body.blank?
 
+      comment = report.with_lock do
+        resubmitted_comment(body) || create_comment(body)
+      end
+
+      slack.acknowledge_comment_action(trigger_id: trigger_id, comment: IncidentReportEntity.new(report).comment_payload(comment))
+      nil
+    end
+
+    # The body is encrypted (non-deterministically), so the match is made
+    # here rather than in SQL, over the few comments that could be one.
+    def resubmitted_comment(body)
+      report.comments.where(user: viewer.user, source: "slack", new_status: nil)
+        .where(created_at: RESUBMIT_WINDOW.ago..).order(created_at: :desc)
+        .find { |comment| comment.body == body }
+    end
+
+    def create_comment(body)
       comment = as_viewer do
         report.comments.create!(body: body, user: viewer.user, source: "slack", slack_user_id: viewer.slack_user_id)
       end
       AuditLog.log!(action: :record_create, record: comment, actor: viewer.user,
         changed_fields: { "incident_report_id" => [ nil, report.id ] }, metadata: { via: "slack" })
       notify_slack(comment)
-
-      slack.acknowledge_comment_action(trigger_id: trigger_id, comment: IncidentReportEntity.new(report).comment_payload(comment))
-      nil
+      comment
     end
 
     def comment_refusal
@@ -90,16 +128,22 @@ module SlackWorkObjects
       nil
     end
 
-    def handle_edit
+    # Before the reply: anything wrong goes back as field errors in it.
+    def check_edit
       return field_error("This report isn't on Attend any more.") if report.nil?
       return field_error("Only global admins can change a report's status.") unless viewer.can_comment?(report)
 
-      new_status = submitted_status
       # Checked here, not left to the enum: the comment callback assigns it
       # and saves without validation, so a forged value would raise.
-      return field_error("Pick one of: #{IncidentReport.statuses.keys.map(&:humanize).join(", ")}.") unless IncidentReport.statuses.key?(new_status)
+      return field_error("Pick one of: #{IncidentReport.statuses.keys.map(&:humanize).join(", ")}.") unless IncidentReport.statuses.key?(submitted_status)
 
-      change_status(new_status) unless new_status == report.status
+      @follow_up = :handle_edit
+      nil
+    end
+
+    def handle_edit
+      new_status = submitted_status
+      change_status(new_status) unless new_status == report.reload.status
 
       metadata = IncidentReportEntity.new(report.reload).details_metadata(editable: true)
       slack.present_entity_details(trigger_id: trigger_id, metadata: metadata)

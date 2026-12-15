@@ -1,7 +1,7 @@
 require "rails_helper"
 
 RSpec.describe SendIncidentReportCommentToSlackJob, :slack_requests do
-  let(:admin) { create(:user, global_role: "global_admin", oidc_claims: { "slack_id" => "U0FAKEADMIN1" }) }
+  let(:admin) { create(:user, name: "Robin Example", global_role: "global_admin", oidc_claims: { "slack_id" => "U0FAKEADMIN1" }) }
   let(:report) { create(:incident_report, slack_channel_id: "C0FAKECHAN", slack_message_ts: "1700000000.000100") }
 
   before do
@@ -22,13 +22,14 @@ RSpec.describe SendIncidentReportCommentToSlackJob, :slack_requests do
   context "under a Work Object post" do
     before { report.update_columns(slack_work_object: true) }
 
-    it "says who commented without the comment" do
+    it "says who commented, by name and without pinging them, and leaves the comment out" do
       comment = report.comments.create!(user: admin, body: "Made-up private note", new_status: "in_review")
 
       described_class.perform_now(comment.id)
 
       text = slack_call_body("chat.postMessage")["text"]
-      expect(text).to include("<@U0FAKEADMIN1>", "In review")
+      expect(text).to include(admin.display_name_or_fallback, "In review")
+      expect(text).not_to include("<@")
       expect(text).not_to include("Made-up private note")
     end
 
