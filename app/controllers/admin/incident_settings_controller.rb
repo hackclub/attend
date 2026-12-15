@@ -11,6 +11,7 @@ module Admin
       Setting.incident_reports_slack_channel_id = params[:incident_reports_slack_channel_id]
       Setting.incident_reports_responder_user_ids = params[:responder_user_ids]
       Setting.incident_reports_custom_events = params[:incident_reports_custom_events]
+      Setting.incident_reports_slack_work_objects = params[:incident_reports_slack_work_objects] == "1"
 
       redirect_to admin_incident_report_settings_path, notice: "Incident report settings updated."
     end
@@ -24,6 +25,7 @@ module Admin
       @selected_user_ids = Setting.incident_reports_responder_user_id_list
       @responders = Setting.incident_responders
       @custom_events = Setting.incident_reports_custom_events
+      @slack_work_objects = Setting.incident_reports_slack_work_objects?
     end
   end
 end

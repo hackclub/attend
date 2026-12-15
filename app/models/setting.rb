@@ -16,6 +16,7 @@ class Setting < ApplicationRecord
   INCIDENT_REPORTS_SLACK_CHANNEL_ID = "incident_reports_slack_channel_id".freeze
   INCIDENT_REPORTS_RESPONDER_USER_IDS = "incident_reports_responder_user_ids".freeze
   INCIDENT_REPORTS_CUSTOM_EVENTS = "incident_reports_custom_events".freeze
+  INCIDENT_REPORTS_SLACK_WORK_OBJECTS = "incident_reports_slack_work_objects".freeze
   SUPPORT_SMS_NOTIFICATIONS_ENABLED = "support_sms_notifications_enabled".freeze
   SUPPORT_SMS_NOTIFICATION_NUMBERS = "support_sms_notification_numbers".freeze
   SUPPORT_EMAIL_NOTIFICATION_ADDRESSES = "support_email_notification_addresses".freeze
@@ -112,6 +113,18 @@ class Setting < ApplicationRecord
 
     def incident_reports_slack_channel_id=(channel_id)
       set(INCIDENT_REPORTS_SLACK_CHANNEL_ID, channel_id.to_s.strip)
+    end
+
+    # Whether new reports go to Slack as a Work Object card (details open in
+    # Slack's side panel, only for global admins whose Hack Club account is
+    # linked to that Slack user) instead of the Block Kit summary. Off until
+    # the Slack app has Work Object previews and interactivity switched on.
+    def incident_reports_slack_work_objects?
+      get(INCIDENT_REPORTS_SLACK_WORK_OBJECTS) == "true"
+    end
+
+    def incident_reports_slack_work_objects=(enabled)
+      set(INCIDENT_REPORTS_SLACK_WORK_OBJECTS, ActiveModel::Type::Boolean.new.cast(enabled).to_s)
     end
 
     def incident_reports_responder_user_ids=(ids)

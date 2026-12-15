@@ -101,6 +101,20 @@
             <%= tag.attributes(aria) %>>
         <% end %>
 
+        <div class="cs-option">
+          <input type="hidden" name="incident_reports_slack_work_objects" value="0">
+          <input type="checkbox" id="incident_reports_slack_work_objects" name="incident_reports_slack_work_objects" value="1"
+                 class="cs-toggle" aria-describedby="incident_reports_slack_work_objects_description"
+                 <%= "checked" if @slack_work_objects %>>
+          <div>
+            <label class="cs-option-label" for="incident_reports_slack_work_objects">Post reports as Slack Work Objects</label>
+            <p class="cs-option-description" id="incident_reports_slack_work_objects_description">
+              The channel and DMs show a card with only the priority, status, type and event. Details, comments and status changes open in Slack's side panel, only for global admins whose Hack Club account is linked to that Slack account.
+              Turn on once the Slack app has Work Object previews, the entity events and interactivity set up. Reports already posted keep their current format.
+            </p>
+          </div>
+        </div>
+
         <%= cs_field id: "incident_reports_custom_events", label: "Custom events", optional: true,
               description: "Past events that never ran on Attend. They appear in the incident form's event list so people can report on them. Reports filed against a custom event can't use Emergency priority (no calls are placed).",
               constraint: "One event name per line. For example: Assemble 2023" do |aria| %>

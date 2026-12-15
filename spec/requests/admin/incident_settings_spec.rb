@@ -1,15 +1,15 @@
 require "rails_helper"
 
-RSpec.describe "Admin::IncidentSettings", type: :request do
+RSpec.describe "Admin incident report settings", type: :request do
   include Devise::Test::IntegrationHelpers
 
-  let(:admin) do
+  let(:global_admin) do
     create(:user, name: "Fake Linked Admin", global_role: "global_admin", oidc_claims: { "slack_id" => "U0FAKEADMIN" })
   end
 
   before do
     create(:user, name: "Fake Override Admin", global_role: "global_admin", slack_user_id: "U0FAKESTRANGER")
-    sign_in admin
+    sign_in global_admin
   end
 
   def responder_row(name)
@@ -18,6 +18,22 @@ RSpec.describe "Admin::IncidentSettings", type: :request do
 
   def slack_badge(row)
     row.css(".cs-badge").find { |badge| badge.text.strip == "Slack" }
+  end
+
+  it "shows the Work Object switch, off by default" do
+    get admin_incident_report_settings_path
+
+    expect(response).to have_http_status(:ok)
+    expect(response.body).to include("Post reports as Slack Work Objects")
+    expect(Setting.incident_reports_slack_work_objects?).to be(false)
+  end
+
+  it "turns Work Object posts on and off" do
+    patch admin_incident_report_settings_path, params: { incident_reports_slack_work_objects: "1" }
+    expect(Setting.incident_reports_slack_work_objects?).to be(true)
+
+    patch admin_incident_report_settings_path, params: { incident_reports_slack_work_objects: "0" }
+    expect(Setting.incident_reports_slack_work_objects?).to be(false)
   end
 
   it "only lights the Slack badge for a Slack account linked through Hack Club Auth" do
