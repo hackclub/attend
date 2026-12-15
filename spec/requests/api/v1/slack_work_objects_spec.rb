@@ -51,6 +51,14 @@ RSpec.describe "Slack Work Objects for incident reports", :slack_requests, type:
     end
   end
 
+  describe "request logging" do
+    it "keeps an interaction's payload, which carries the comment text, out of the log" do
+      filter = ActiveSupport::ParameterFilter.new(Rails.application.config.filter_parameters)
+
+      expect(filter.filter("payload" => { text: "something private" }.to_json)).to eq("payload" => "[FILTERED]")
+    end
+  end
+
   describe "opening the side panel" do
     it "shows a global admin the whole report and logs the view" do
       expect {
@@ -152,6 +160,16 @@ RSpec.describe "Slack Work Objects for incident reports", :slack_requests, type:
       expect(body).not_to have_key("cursor")
     end
 
+    # Slack answers invalid_arguments to a comment whose ID is a full UUID.
+    it "gives each comment a short ID that isn't the full UUID" do
+      post_slack_event(comments_event(user: admin_slack_id))
+
+      ids = slack_call_body("entity.presentComments")["comments"].map { |c| c["id"] }
+      expect(ids).to all(match(/\A\h{16}\z/))
+      expect(ids.uniq.size).to eq(2)
+      expect(ids).not_to include(*report.comments.pluck(:id))
+    end
+
     it "pages with a cursor" do
       post_slack_event(comments_event(user: admin_slack_id, limit: 1))
       first_page = slack_call_body("entity.presentComments")
@@ -220,7 +238,7 @@ RSpec.describe "Slack Work Objects for incident reports", :slack_requests, type:
       comment = report.comments.last
       expect(comment).to have_attributes(body: "Called the venue", user: admin, source: "slack", slack_user_id: admin_slack_id)
       ack = slack_call_body("entity.acknowledgeCommentAction")
-      expect(ack.dig("comment", "id")).to eq(comment.id)
+      expect(ack.dig("comment", "id")).to eq(SlackWorkObjects::IncidentReportEntity.comment_ref(comment))
       expect(ack.dig("comment", "sender")).to eq("user_id" => admin_slack_id)
     end
 

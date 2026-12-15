@@ -107,9 +107,19 @@ module SlackWorkObjects
     # One IncidentReportComment for entity.presentComments or
     # entity.acknowledgeCommentAction. Attend has no editing, deleting or
     # threads on report comments, so Slack offers none of them either.
+    # Slack caps comment IDs below a UUID's length: entity.presentComments and
+    # entity.acknowledgeCommentAction answer invalid_arguments to a 32- or
+    # 36-character ID (24 still passes, checked December 2026). So a comment
+    # goes by the first 16 hex digits of its UUID, unique enough among one
+    # report's comments. Nothing looks a comment up by it: Slack can't edit or
+    # delete report comments.
+    def self.comment_ref(comment)
+      comment.id.delete("-").first(16)
+    end
+
     def comment_payload(comment)
       {
-        id: comment.id,
+        id: self.class.comment_ref(comment),
         sender: comment_sender(comment),
         timestamp: comment.created_at.to_i,
         url: report_url,

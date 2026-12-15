@@ -41,7 +41,10 @@ class Api::V1::SlackEventsController < ApplicationController
 
     SlackWorkObjects::IncidentReportPanel.new(event.to_unsafe_h).respond
   rescue SlackService::Error => e
-    Rails.logger.warn("[SlackWorkObjects] #{event[:type]} failed: #{e.message}")
+    # Error, not warn: production silences everything below error on this
+    # path (config/environments/production.rb), and a failed answer here is
+    # a side panel stuck loading for someone.
+    Rails.logger.error("[SlackWorkObjects] #{event[:type]} failed: #{e.message}")
   end
 
   def handle_message(event)
