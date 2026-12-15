@@ -1,6 +1,7 @@
 # Reports to HQ are confidential: only global admins read, comment on, or
-# configure them. Organizers see at most the status of a report they escalated,
-# and that goes through IncidentPolicy on the incident side.
+# configure them, or send them on to the fire department channel. Organizers
+# see at most the status of a report filed from their incident log, and that
+# goes through IncidentPolicy on the incident side.
 class IncidentReportPolicy < ApplicationPolicy
   def index?
     global_admin?
@@ -15,6 +16,12 @@ class IncidentReportPolicy < ApplicationPolicy
   end
 
   def manage_settings?
+    global_admin?
+  end
+
+  # HQ staff only, never organizers: posting to the fire department channel
+  # is a triage decision.
+  def escalate_to_fire_department?
     global_admin?
   end
 

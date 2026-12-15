@@ -45,4 +45,15 @@ RSpec.describe SendIncidentReportCommentToSlackJob, :slack_requests do
       expect(text).not_to include("+14155550199")
     end
   end
+
+  it "says only that a report went to the fire department, under either kind of post" do
+    [ false, true ].each do |work_object|
+      report.update_columns(slack_work_object: work_object)
+      comment = report.comments.create!(user: admin, source: "fire_department", body: "Robin Example escalated this report to the fire department.")
+
+      described_class.perform_now(comment.id)
+
+      expect(slack_call_body("chat.postMessage")["text"]).to eq("🚒 *Robin Example* escalated this report to the fire department.")
+    end
+  end
 end

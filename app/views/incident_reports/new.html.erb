@@ -114,7 +114,7 @@
   <% if @organizer_events.present? %>
     <div class="bg-gray-50 border border-gray-200 rounded-lg px-4 py-3 mb-6 text-sm text-gray-700">
       <p class="font-medium text-gray-900">Organizing one of these events?</p>
-      <p class="mt-1">Your event's Incidents page keeps a record for your team and can escalate to HQ from there, with the same people notified:</p>
+      <p class="mt-1">Your event's Incidents page keeps a record for your team, and S0 and S1 incidents logged there are filed with HQ automatically, with the same people notified:</p>
       <ul class="mt-1 list-disc list-inside">
         <% @organizer_events.each do |event| %>
           <li><%= link_to "Log an incident for #{event.name}", new_admin_event_incident_path(event), class: "portal-link" %></li>

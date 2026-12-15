@@ -54,32 +54,18 @@ module Api
         incident.reported_by = current_user
         authorize incident
 
-        escalation = build_escalation(incident) if params[:escalate].present? && ActiveModel::Type::Boolean.new.cast(params[:escalate])
-
-        # Both halves are checked before anything is saved, as on the web form,
-        # so a failed escalation never leaves a half-done log entry.
-        if escalation
-          incident_ok = incident.valid?
-          escalation_ok = escalation.valid?
-          unless incident_ok && escalation_ok
-            escalation.errors.full_messages.each { |m| incident.errors.add(:base, "Escalation: #{m}") }
-            return render_validation_errors(incident)
-          end
-        end
-
+        # Checked before anything is saved, as on the web form, so an S0/S1
+        # entry is never left without its HQ report.
+        filing = hq_filing_for(incident)
+        return render_validation_errors(incident) unless valid_with_filing?(incident, filing)
         return render_validation_errors(incident) unless incident.save
 
         audit_api_change!(:record_create, incident)
-        escalated = false
-        if escalation
-          report = escalation.call
-          escalated = report.persisted?
-          notify_firehouse(incident) if escalated && firehouse_eligible?(incident)
-        end
+        report = filing&.call
 
         render json: {
           incident: incident_json(incident.reload),
-          notice: create_notice(escalation, escalated)
+          notice: create_notice(filing, report)
         }, status: :created
       end
 
@@ -88,43 +74,30 @@ module Api
 
         @incident.assign_attributes(incident_params)
         changes = @incident.changes.except("updated_at")
+        # Raising an entry to S0 or S1 files it with HQ, as logging it there does.
+        filing = hq_filing_for(@incident)
+        return render_validation_errors(@incident) unless valid_with_filing?(@incident, filing)
         return render_validation_errors(@incident) unless @incident.save
 
         audit_api_change!(:record_update, @incident)
+        report = filing&.call
         if @incident.slack_message_ts.present? && changes.any?
           SendIncidentUpdateToSlackJob.perform_later(@incident.id, current_user.id, changes)
         end
 
-        render json: { incident: incident_json(@incident.reload), notice: "Incident was successfully updated." }
+        notice = report&.persisted? ? "Incident updated and filed with Hack Club HQ." : "Incident was successfully updated."
+        render json: { incident: incident_json(@incident.reload), notice: notice }
       end
 
-      # Idempotent like the web action: the row lock serialises two people
-      # escalating at once, and the unique index is the backstop.
+      # Organizers no longer escalate: S0 and S1 entries are filed with HQ on
+      # save, and only HQ staff send reports on to the fire department. Older
+      # app builds still call this, so tell them why it's gone.
       def escalate
-        authorize @incident
-
-        report = nil
-        already = false
-        @incident.with_lock do
-          if @incident.escalated?
-            already = true
-          else
-            report = build_escalation(@incident).call
-          end
-        end
-
-        if already
-          render json: { incident: incident_json(@incident.reload), notice: "This incident has already been escalated to Hack Club HQ." }
-        elsif report.persisted?
-          audit_api_change!(:escalate, @incident, changed_fields: {}, metadata: { incident_report_id: report.id })
-          notify_firehouse(@incident) if firehouse_eligible?(@incident)
-          render json: { incident: incident_json(@incident.reload), notice: "Escalated to Hack Club HQ. Their safeguarding team has been notified." }
-        else
-          render json: { error: "Couldn't escalate: #{report.errors.full_messages.to_sentence}", errors: report.errors.full_messages },
-            status: :unprocessable_entity
-        end
-      rescue ActiveRecord::RecordNotUnique
-        render json: { incident: incident_json(@incident.reload), notice: "This incident has already been escalated to Hack Club HQ." }
+        authorize @incident, :show?
+        render json: {
+          error: "Escalating to Hack Club HQ has been removed. S0 and S1 incidents are filed with HQ automatically when they're saved.",
+          incident: incident_json(@incident)
+        }, status: :gone
       end
 
       private
@@ -167,28 +140,36 @@ module Api
         )
       end
 
-      def escalation_params
-        params.fetch(:escalation, {}).permit(:emergency_services_called, :reporter_phone)
+      # The callback number and emergency-services flag for an S0/S1 entry.
+      # Older app builds send them as `escalation`.
+      def hq_report_params
+        fields = params[:hq_report].presence || params[:escalation].presence
+        fields.is_a?(ActionController::Parameters) ? fields.permit(:emergency_services_called, :reporter_phone) : {}
       end
 
-      def build_escalation(incident)
-        IncidentEscalation.new(incident: incident, user: current_user, **escalation_params.to_h.symbolize_keys)
+      def hq_filing_for(incident)
+        return unless IncidentHqFiling.required_for?(incident)
+        # An edit files only when it moves the level into S0/S1, so closing an
+        # S0 logged before filing was automatic doesn't demand a report now.
+        return if incident.persisted? && (incident.filed_with_hq? || !incident.severity_changed?)
+
+        IncidentHqFiling.new(incident: incident, user: current_user, **hq_report_params.to_h.symbolize_keys)
       end
 
-      # Medical incidents stay HQ-only; the Firehouse channel is for conduct.
-      def firehouse_eligible?(incident)
-        incident.behavior? || incident.safeguarding? || incident.other?
+      def valid_with_filing?(incident, filing)
+        incident_ok = incident.valid?
+        return incident_ok unless filing
+
+        filing_ok = filing.valid?
+        filing.errors.full_messages.each { |m| incident.errors.add(:base, "HQ report: #{m}") } unless filing_ok
+        incident_ok && filing_ok
       end
 
-      def notify_firehouse(incident)
-        SendIncidentToSlackJob.perform_later(incident.id, current_user.id)
-      end
-
-      def create_notice(escalation, escalated)
-        if escalated
-          "Incident logged and escalated to Hack Club HQ."
-        elsif escalation
-          "Incident logged, but the HQ report couldn't be filed. You can retry from the incident page."
+      def create_notice(filing, report)
+        if report&.persisted?
+          "Incident logged and filed with Hack Club HQ."
+        elsif filing
+          "Incident logged, but the HQ report couldn't be filed. Contact Hack Club HQ directly."
         else
           "Incident was successfully created."
         end
@@ -266,7 +247,9 @@ module Api
             # Changing status from the comment box is an update.
             change_status: policy.update?,
             view_casework: casework,
-            escalate: policy.escalate? && !incident.escalated?
+            # Always false: organizers can't escalate any more. Kept so older
+            # app builds hide their escalate button.
+            escalate: false
           }
         )
       end

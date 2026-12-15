@@ -273,7 +273,7 @@ RSpec.describe "Admin::AuditLogs", type: :request do
       get admin_event_incident_path(event_slug: event.slug, id: incident.id)
 
       patch admin_event_incident_path(event_slug: event.slug, id: incident.id),
-        params: { incident: { summary: "new secret summary", severity: "s1" } }
+        params: { incident: { summary: "new secret summary", severity: "s1" }, hq_report: { reporter_phone: "+14155550177" } }
 
       log = AuditLog.where(record_type: "Incident", record_id: incident.id, action: "update").last
       expect(log).to be_present
