@@ -337,8 +337,10 @@ paths:
       x-mint:
         href: /api-reference/account/list-accessible-events
       description: >-
-        All events for a global admin, otherwise the events the user is
-        assigned to, ordered by start date.
+        All events for a global admin or a user with the global read-only
+        role, otherwise the events the user is assigned to, ordered by start
+        date. Global read-only users hold `read_only` on every event, so they
+        can look at each one and change nothing.
       responses:
         "200":
           description: Events the caller can access.
@@ -3648,8 +3650,9 @@ components:
           type: boolean
           description: >-
             Whether the caller can open this event's incident log (`GET
-            /events/{event_id}/incidents`): true for a global admin or anyone
-            with a role on the event itself. A series role alone doesn't count.
+            /events/{event_id}/incidents`): true for a global admin, a user
+            with the global read-only role, or anyone with a role on the event
+            itself. A series role alone doesn't count.
 
     Series:
       type: object
