@@ -31,7 +31,8 @@ class User < ApplicationRecord
   # and so do global admins, who answer the questions.
   ADMIN_HELP_CHANNEL_ROLES = %w[event_admin ops safeguarding_lead].freeze
 
-  # Event roles that can use the admin (see #admin?). Read-only staff can't.
+  # Event roles that can use the admin (see #admin?). Read-only staff on an
+  # event can't; the global read-only role can, as it covers every event.
   ADMIN_EVENT_ROLES = %w[event_admin ops limited safeguarding_lead].freeze
 
   after_commit :invite_to_admin_help_channel, on: %i[create update],
@@ -116,6 +117,14 @@ class User < ApplicationRecord
     global_role == "global_admin"
   end
 
+  # The global read-only role: read_only on every event, without an
+  # EventRoleAssignment on any of them. It can open any event and look at what
+  # an event-level read_only assignment can, and change nothing; the global
+  # pages (users, bans, settings) stay with global admins.
+  def global_read_only?
+    global_role == "read_only"
+  end
+
   # Every Participant row that is this person, not just the one `participant`
   # points at. `participants.user_id` is only filled in when someone runs
   # through onboarding, so an imported row keeps a null there — and when an
@@ -130,12 +139,31 @@ class User < ApplicationRecord
     scope.or(Participant.where("LOWER(participants.email) = ?", email.downcase))
   end
 
+  # A role assigned on the event wins; global read-only staff otherwise hold
+  # read_only on it.
   def role_for_event(event)
-    event_role_assignments.find_by(event: event)&.role
+    event_role_assignments.find_by(event: event)&.role || ("read_only" if global_read_only?)
+  end
+
+  # Every event role this user holds on the event, counting global read-only
+  # as read_only. Series membership is not a role here; callers that let it
+  # in check series_member_for_event? themselves.
+  def event_roles_for(event)
+    return [] unless event
+
+    roles = event_role_assignments.where(event: event).pluck(:role)
+    global_read_only? ? roles | [ "read_only" ] : roles
+  end
+
+  # Whether the user holds any role on the event, global read-only included.
+  def any_event_role_for?(event)
+    return false unless event
+
+    global_read_only? || event_role_assignments.exists?(event: event)
   end
 
   def can_access_event?(event)
-    global_admin? || event_role_assignments.exists?(event: event) || series_member_for_event?(event)
+    global_admin? || any_event_role_for?(event) || series_member_for_event?(event)
   end
 
   # can_access_event? minus the read-only role: whether this person may change
@@ -492,6 +520,7 @@ class User < ApplicationRecord
 
   def admin?
     global_admin? ||
+      global_read_only? ||
       self_serve_event_creator? ||
       event_role_assignments.exists?(role: ADMIN_EVENT_ROLES) ||
       series_role_assignments.exists?
@@ -503,6 +532,7 @@ class User < ApplicationRecord
   # as a participant should land them on their own dashboard, not the admin.
   def admin_for_current_events?
     global_admin? ||
+      global_read_only? ||
       series_role_assignments.exists? ||
       event_role_assignments.where(role: ADMIN_EVENT_ROLES).joins(:event).merge(Event.not_ended).exists?
   end
