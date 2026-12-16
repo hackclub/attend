@@ -1,0 +1,10 @@
+<div class="cs-field-grid">
+  <%= cs_field(id: "hq_report_reporter_phone", label: "Number HQ can call you on", constraint: "Include the country code, for example +1 555 555 0100.") do |aria| %>
+    <%= telephone_field_tag "hq_report[reporter_phone]", phone, id: "hq_report_reporter_phone", class: "cs-input", required: true, **aria %>
+  <% end %>
+</div>
+<p class="cs-small cs-muted mt-2">HQ responds at the incident's level: S0 pages the safeguarding team's phones within minutes, S1 within the hour.</p>
+<label class="cs-option mt-4 cursor-pointer">
+  <%= check_box_tag "hq_report[emergency_services_called]", "1", params.dig(:hq_report, :emergency_services_called) == "1" %>
+  <span class="cs-option-label">Emergency services (police, ambulance) have been called</span>
+</label>

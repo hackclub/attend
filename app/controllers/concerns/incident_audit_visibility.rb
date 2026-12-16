@@ -5,7 +5,7 @@
 #
 # A reporter who holds none of an incident's roles gets the same receipt here
 # as on the incident page (IncidentPolicy#view_casework?): the row for what
-# they filed, but not the comments, edits and escalation that followed it.
+# they filed, but not the comments and edits that followed it.
 module IncidentAuditVisibility
   extend ActiveSupport::Concern
 

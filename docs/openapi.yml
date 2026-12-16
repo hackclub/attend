@@ -138,8 +138,8 @@ tags:
       email, SMS and push, and follow its deliveries.
   - name: Incidents
     description: >-
-      An event's incident log — logging, sharing, commenting on and escalating
-      incidents to Hack Club HQ.
+      An event's incident log: logging, sharing and commenting on incidents.
+      S0 and S1 incidents are filed with Hack Club HQ automatically.
   - name: NFC Badges
     description: Provision and manage participant NFC badges.
   - name: Push Tokens
@@ -521,8 +521,8 @@ paths:
         ended over a month ago, where an S0 is filed as S1 instead.
         `custom_events` are listed past events that aren't on Attend.
         `organizer_events` are up to three of those events the caller helps
-        run — point them at that event's incident log, which can escalate to HQ
-        itself. Needs only a signed-in person.
+        run — point them at that event's incident log, which files S0 and S1
+        incidents with HQ itself. Needs only a signed-in person.
       responses:
         "200":
           description: Form options.
@@ -2847,13 +2847,14 @@ paths:
         Logs an incident reported by the caller. Anyone with a role on the event
         can log one.
 
-        Send `escalate: true` with an `escalation` object to also file a
-        confidential report to Hack Club HQ in the same call. Both halves are
-        validated before anything is saved, so a failed escalation (a missing
-        callback number, say) leaves no log entry behind; its errors come back
-        prefixed `Escalation:`. Behavior, safeguarding and other incidents that
-        are escalated are also posted to the Fire Dept Slack channel; medical
-        incidents stay HQ-only.
+        An S0 or S1 incident is also filed as a confidential report to Hack Club
+        HQ in the same call; send the callback number in `hq_report`. Both
+        halves are validated before anything is saved, so a failed filing (a
+        missing callback number, say) leaves no log entry behind; its errors
+        come back prefixed `HQ report:`. Organizers can't escalate: only HQ
+        staff send a report on to the fire department Slack channel, from
+        Attend's admin. `escalate` is ignored, and `escalation` is still read
+        as `hq_report` for older clients.
 
         A medical incident must name at least one participant and one helping
         staff member, and list the medication when `medication_dispensed` is
@@ -2869,11 +2870,7 @@ paths:
               required: [incident]
               properties:
                 incident: { $ref: "#/components/schemas/IncidentWritableAttributes" }
-                escalate:
-                  type: boolean
-                  default: false
-                  description: Also escalate to Hack Club HQ.
-                escalation: { $ref: "#/components/schemas/IncidentEscalationAttributes" }
+                hq_report: { $ref: "#/components/schemas/IncidentHqReportAttributes" }
             examples:
               log_only:
                 summary: Log without involving HQ
@@ -2884,8 +2881,8 @@ paths:
                     summary: Shoving in the queue
                     details: Two attendees shoved each other.
                     visible_to_roles: [event_admin]
-              log_and_escalate:
-                summary: Log and escalate to HQ
+              log_s1:
+                summary: Log an S1, filed with HQ
                 value:
                   incident:
                     category: behavior
@@ -2893,13 +2890,12 @@ paths:
                     summary: Harassment at lunch
                     details: Reported by two attendees.
                     visible_to_roles: [event_admin, safeguarding_lead]
-                  escalate: true
-                  escalation:
+                  hq_report:
                     reporter_phone: "+14155550177"
                     emergency_services_called: false
       responses:
         "201":
-          description: Incident logged (and escalated, if asked).
+          description: Incident logged (and filed with HQ, at S0 or S1).
           content:
             application/json:
               schema:
@@ -2909,10 +2905,8 @@ paths:
                   notice:
                     type: string
                     description: >-
-                      Says whether the escalation went through. An incident can
-                      be logged while the HQ report fails to file; retry with
-                      `POST /events/{event_id}/incidents/{id}/escalate`.
-                    example: Incident logged and escalated to Hack Club HQ.
+                      Says whether the HQ report was filed.
+                    example: Incident logged and filed with Hack Club HQ.
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/IncidentsForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -2928,7 +2922,7 @@ paths:
         What the log and edit forms offer: categories, the S0–S3 incident
         scale, statuses, the roles an incident can be shared with and the
         default share, plus the participants and staff on this event an
-        incident can name. `reporter_phone` prefills the escalation callback
+        incident can name. `reporter_phone` prefills the HQ report's callback
         number from the caller's Hack Club account.
       parameters:
         - $ref: "#/components/parameters/EventId"
@@ -3016,7 +3010,8 @@ paths:
         Edits the incident, including who it is shared with. Needs a role the
         incident is shared with — reporting it is not enough. Send only the
         fields you want to change. If the incident was posted to Slack, the
-        change is posted to its thread.
+        change is posted to its thread. Raising an incident to S0 or S1 files
+        it with Hack Club HQ, so send `hq_report` with it.
       parameters:
         - $ref: "#/components/parameters/EventId"
         - $ref: "#/components/parameters/IncidentId"
@@ -3029,6 +3024,7 @@ paths:
               required: [incident]
               properties:
                 incident: { $ref: "#/components/schemas/IncidentWritableAttributes" }
+                hq_report: { $ref: "#/components/schemas/IncidentHqReportAttributes" }
             examples:
               move_to_review:
                 value:
@@ -3051,46 +3047,30 @@ paths:
   /events/{event_id}/incidents/{id}/escalate:
     post:
       tags: [Incidents]
-      summary: Escalate an incident to HQ
+      summary: Escalate an incident to HQ (removed)
+      deprecated: true
       x-mint:
         href: /api-reference/incidents/escalate-an-incident-to-hq
       description: >-
-        Files a confidential report to Hack Club HQ from this incident, with the
-        same notifications a report from the public form triggers (email,
-        Slack, a confirmation text, and phone calls for an S0). Anyone who can
-        see the incident, its reporter included, can escalate it. Idempotent:
-        escalating an incident that already has an HQ report is a `200` with a
-        notice saying so, and files nothing.
+        Removed. S0 and S1 incidents are filed with Hack Club HQ when they're
+        saved, and only HQ staff send a report on to the fire department
+        channel. Always answers `410` and files nothing.
       parameters:
         - $ref: "#/components/parameters/EventId"
         - $ref: "#/components/parameters/IncidentId"
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                escalation: { $ref: "#/components/schemas/IncidentEscalationAttributes" }
       responses:
-        "200":
-          description: Escalated, or already escalated.
+        "410":
+          description: Escalation has been removed.
           content:
             application/json:
               schema:
                 type: object
                 properties:
+                  error: { type: string }
                   incident: { $ref: "#/components/schemas/Incident" }
-                  notice:
-                    type: string
-                    example: Escalated to Hack Club HQ. Their safeguarding team has been notified.
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/IncidentsForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "422":
-          description: The HQ report failed validation, e.g. no callback number.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ValidationError" }
 
   /events/{event_id}/incidents/{incident_id}/comments:
     post:
@@ -4456,7 +4436,7 @@ components:
         hq_report:
           type: object
           nullable: true
-          description: The confidential HQ report, once the incident has been escalated.
+          description: The confidential HQ report, once the incident has been filed at S0 or S1.
           properties:
             id: { type: string, format: uuid }
             status: { type: string, enum: [open, in_review, resolved] }
@@ -4521,7 +4501,8 @@ components:
                 view_casework: { type: boolean }
                 escalate:
                   type: boolean
-                  description: False once the incident has been escalated.
+                  deprecated: true
+                  description: Always false. Organizers can't escalate any more.
 
     IncidentTimelineEntry:
       type: object
@@ -4601,9 +4582,9 @@ components:
               notes: { type: string }
               _destroy: { type: boolean }
 
-    IncidentEscalationAttributes:
+    IncidentHqReportAttributes:
       type: object
-      description: What the HQ report needs beyond the incident itself.
+      description: What the HQ report for an S0 or S1 incident needs beyond the incident itself.
       properties:
         reporter_phone:
           type: string

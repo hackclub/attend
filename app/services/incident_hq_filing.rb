@@ -1,10 +1,19 @@
-# Turns an event incident into a confidential report to HQ.
+# Files a confidential report to HQ for an event incident logged at S0 or S1.
 #
-# The organizer keeps their incident log entry; HQ gets an IncidentReport
-# linked back to it, with the same notifications a public /incident submission
-# triggers (email, Slack, confirmation text, emergency calls). Escalating twice
-# is a no-op that returns the existing report.
-class IncidentEscalation
+# Organizers don't choose to involve HQ: every serious log entry lands in the
+# /admin/incidents queue for staff to triage, with the same notifications a
+# public /incident submission triggers (email, Slack, confirmation text,
+# emergency calls). The organizer keeps their incident log entry, and the
+# IncidentReport links back to it. S2 and S3 entries only show in the queue's
+# incident log tab. Filing twice is a no-op that returns the existing report.
+class IncidentHqFiling
+  LEVELS = %w[s0 s1].freeze
+
+  # Whether an incident at this level must be filed with HQ.
+  def self.required_for?(incident)
+    LEVELS.include?(incident.severity.to_s)
+  end
+
   CATEGORY_TO_INCIDENT_TYPE = {
     "medical" => "medical_emergency",
     "safeguarding" => "event_safety",
@@ -26,7 +35,7 @@ class IncidentEscalation
   end
 
   # Checks the report without saving it, so a form can show HQ-side errors
-  # (a missing callback number, say) before the incident is created.
+  # (a missing callback number, say) before the incident is saved.
   def valid?
     report.persisted? || report.valid?
   end
@@ -44,11 +53,15 @@ class IncidentEscalation
       report.dispatch_notifications!
     end
     report
+  rescue ActiveRecord::RecordNotUnique
+    # Two saves raced to file the same incident; the unique index on
+    # incident_reports.incident_id let one through. That one stands.
+    @report = existing_report
   end
 
   private
 
-  # The incident may have been loaded before an earlier escalation, so ask the
+  # The incident may have been loaded before an earlier filing, so ask the
   # database rather than the association cache.
   def existing_report
     return unless incident.persisted?

@@ -8,8 +8,11 @@ class IncidentReport < ApplicationRecord
 
   belongs_to :event, optional: true
   belongs_to :user, optional: true
-  # Set when an organizer escalated an event incident log entry to HQ.
+  # Set when the report was filed from an S0/S1 event incident log entry
+  # (IncidentHqFiling).
   belongs_to :incident, optional: true
+  # The HQ staffer who posted this report to the fire department channel.
+  belongs_to :fire_department_escalated_by, class_name: "User", optional: true
 
   # An event is "recent" (and so eligible for emergency priority + calls) if it
   # is upcoming, running, or ended within the last month. Custom events (not on
@@ -45,7 +48,7 @@ class IncidentReport < ApplicationRecord
 
   enum :status, { open: "open", in_review: "in_review", resolved: "resolved" }
 
-  scope :escalated, -> { where.not(incident_id: nil) }
+  scope :from_incident_log, -> { where.not(incident_id: nil) }
 
   normalizes_phone_number :reporter_phone
 
@@ -68,13 +71,20 @@ class IncidentReport < ApplicationRecord
     event&.name || custom_event_name
   end
 
-  def escalated?
+  def from_incident_log?
     incident_id.present?
+  end
+
+  # Whether the fire department channel has this report. Before escalation
+  # became an HQ-only action, organizer escalations of conduct incidents
+  # posted the incident log entry there directly, so those count too.
+  def fire_department_escalated?
+    fire_department_escalated_at.present? || incident&.slack_message_ts.present?
   end
 
   # Everything that should happen once a new report is on file: the HQ email,
   # the Slack post, the reporter's confirmation text and, for emergencies,
-  # the phone calls. Shared by the public form and organizer escalation.
+  # the phone calls. Shared by the public form and S0/S1 incident logs.
   def dispatch_notifications!
     IncidentReportMailer.new_report(self).deliver_later
     SendIncidentReportToSlackJob.perform_later(id)

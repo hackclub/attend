@@ -91,6 +91,7 @@ class AuditLog < ApplicationRecord
     confirm: "confirm",
     send_to_slack: "send_to_slack",
     escalate: "escalate",
+    escalate_to_fire_department: "escalate_to_fire_department",
     send_now: "send_now",
     approve_broadcast: "approve_broadcast",
     reject_broadcast: "reject_broadcast",

@@ -31,10 +31,6 @@ class IncidentPolicy < ApplicationPolicy
     can_view_incident?(include_reporter: false)
   end
 
-  def escalate?
-    can_view_incident?
-  end
-
   class Scope < ApplicationPolicy::Scope
     def resolve
       return scope.none unless user

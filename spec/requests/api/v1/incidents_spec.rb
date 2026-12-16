@@ -24,7 +24,7 @@ RSpec.describe "Api::V1::Incidents", type: :request do
     { category: "behavior", severity: "s2", status: "open", summary: "Shoving in the queue",
       details: "Two attendees shoved each other.", visible_to_roles: [ "event_admin" ] }
   end
-  let(:escalation_params) { { reporter_phone: "+14155550177", emergency_services_called: false } }
+  let(:hq_report_params) { { reporter_phone: "+14155550177", emergency_services_called: false } }
 
   describe "GET index" do
     it "lists only the incidents the caller's roles can see" do
@@ -79,26 +79,48 @@ RSpec.describe "Api::V1::Incidents", type: :request do
       expect(AuditLog.where(record: Incident.last, action: :record_create)).to exist
     end
 
-    it "logs and escalates in one go when asked" do
+    it "files an S1 with HQ on save, without posting to the fire department" do
       expect {
         post api_v1_event_incidents_path(event),
-          params: { incident: incident_params, escalate: true, escalation: escalation_params }, headers: headers, as: :json
+          params: { incident: incident_params.merge(severity: "s1"), hq_report: hq_report_params }, headers: headers, as: :json
       }.to change(IncidentReport, :count).by(1)
         .and have_enqueued_job(SendIncidentReportToSlackJob)
-        .and have_enqueued_job(SendIncidentToSlackJob)
+        .and not_have_enqueued_job(SendIncidentToSlackJob)
 
-      expect(Incident.last.hq_report).to have_attributes(priority: "s2", reporter_phone: "+14155550177")
-      expect(json["notice"]).to eq("Incident logged and escalated to Hack Club HQ.")
+      expect(Incident.last.hq_report).to have_attributes(priority: "s1", reporter_phone: "+14155550177")
+      expect(json["notice"]).to eq("Incident logged and filed with Hack Club HQ.")
     end
 
-    it "saves nothing when the escalation half is invalid" do
+    it "ignores an old build's escalate flag on an S2 and takes its escalation params for an S0" do
       expect {
         post api_v1_event_incidents_path(event),
-          params: { incident: incident_params, escalate: true, escalation: { reporter_phone: "" } }, headers: headers, as: :json
+          params: { incident: incident_params, escalate: true, escalation: hq_report_params }, headers: headers, as: :json
+      }.not_to change(IncidentReport, :count)
+
+      post api_v1_event_incidents_path(event),
+        params: { incident: incident_params.merge(severity: "s0"), escalate: false, escalation: nil, hq_report: nil }, headers: headers, as: :json
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(json["errors"].join).to include("HQ report:")
+
+      post api_v1_event_incidents_path(event),
+        params: { incident: incident_params.merge(severity: "s0"), escalate: true, escalation: hq_report_params }, headers: headers, as: :json
+      expect(response).to have_http_status(:created)
+      expect(Incident.last.hq_report.reporter_phone).to eq("+14155550177")
+    end
+
+    it "saves nothing when an S0/S1 entry's HQ report is invalid" do
+      expect {
+        post api_v1_event_incidents_path(event),
+          params: { incident: incident_params.merge(severity: "s1"), hq_report: { reporter_phone: "" } }, headers: headers, as: :json
       }.not_to change(Incident, :count)
 
       expect(response).to have_http_status(:unprocessable_entity)
-      expect(json["errors"].join).to include("Escalation:")
+      expect(json["errors"].join).to include("HQ report:")
+    end
+
+    it "tells old builds they can't escalate" do
+      post api_v1_event_incidents_path(event), params: { incident: incident_params }, headers: headers, as: :json
+      expect(json["incident"]["permissions"]).to include("escalate" => false)
     end
 
     it "holds medical incidents to their links" do
@@ -133,6 +155,17 @@ RSpec.describe "Api::V1::Incidents", type: :request do
   end
 
   describe "PATCH update" do
+    it "files the entry with HQ when it's raised to S0" do
+      incident = create(:incident, event: event, severity: "s2")
+
+      expect {
+        patch api_v1_event_incident_path(event, incident), params: { incident: { severity: "s0" }, hq_report: hq_report_params }, headers: headers, as: :json
+      }.to change(IncidentReport, :count).by(1).and have_enqueued_job(InitiateEmergencyIncidentCallsJob)
+
+      expect(response).to have_http_status(:ok)
+      expect(json["notice"]).to eq("Incident updated and filed with Hack Club HQ.")
+    end
+
     it "updates for a role the incident is shared with" do
       incident = create(:incident, event: event)
 
@@ -153,18 +186,15 @@ RSpec.describe "Api::V1::Incidents", type: :request do
   end
 
   describe "POST escalate" do
-    it "escalates once and answers the same on a repeat" do
+    it "is gone, and files nothing" do
       incident = create(:incident, event: event)
 
       expect {
-        2.times do
-          post escalate_api_v1_event_incident_path(event, incident), params: { escalation: escalation_params }, headers: headers, as: :json
-        end
-      }.to change(IncidentReport, :count).by(1)
+        post escalate_api_v1_event_incident_path(event, incident), params: { escalation: hq_report_params }, headers: headers, as: :json
+      }.not_to change(IncidentReport, :count)
 
-      expect(response).to have_http_status(:ok)
-      expect(json["notice"]).to eq("This incident has already been escalated to Hack Club HQ.")
-      expect(json["incident"]["hq_report"]).to include("status" => "open")
+      expect(response).to have_http_status(:gone)
+      expect(json["error"]).to include("filed with HQ automatically")
     end
   end
 
