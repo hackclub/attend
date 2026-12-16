@@ -24,7 +24,7 @@ class ConsentPolicy < ApplicationPolicy
       if user.global_admin?
         scope.all
       elsif (event = Current.event)
-        user_roles = user.event_role_assignments.where(event: event).pluck(:role)
+        user_roles = user.event_roles_for(event)
         if user_roles.intersect?(%w[event_admin ops limited safeguarding_lead read_only])
           scope.joins(:participant_event).where(participant_events: { event_id: event.id })
         elsif user.participant
@@ -77,9 +77,7 @@ class ConsentPolicy < ApplicationPolicy
   end
 
   def has_any_event_role?
-    return false unless event
-
-    user.event_role_assignments.exists?(event: event)
+    user.any_event_role_for?(event)
   end
 
   def has_role?(*roles)

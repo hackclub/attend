@@ -223,10 +223,7 @@ class ParticipantEventPolicy < ApplicationPolicy
   def has_event_role?
     return true if user.global_admin?
 
-    event = Current.event
-    return false unless event
-
-    user.event_role_assignments.exists?(event: event)
+    user.any_event_role_for?(Current.event)
   end
 
   def has_role?(*roles)

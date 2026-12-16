@@ -1,6 +1,6 @@
 class EventPolicy < ApplicationPolicy
   def index?
-    user.global_admin? || user.self_serve_event_creator? ||
+    user.global_admin? || user.global_read_only? || user.self_serve_event_creator? ||
       user.event_role_assignments.exists? || user.series_role_assignments.exists?
   end
 
@@ -128,8 +128,10 @@ class EventPolicy < ApplicationPolicy
   end
 
   class Scope < ApplicationPolicy::Scope
+    # Global read-only staff hold read_only on every event, so they list
+    # every event; what they can do on each is still read_only's.
     def resolve
-      if user.global_admin?
+      if user.global_admin? || user.global_read_only?
         scope.all
       else
         scope.where(id: user.event_role_assignments.select(:event_id))

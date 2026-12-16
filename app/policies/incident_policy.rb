@@ -7,7 +7,11 @@ class IncidentPolicy < ApplicationPolicy
     can_view_incident?
   end
 
+  # Global read-only reads every event's incident log but files nothing.
   def create?
+    event = Current.event
+    return false if user.global_read_only? && !(event && user.can_change_event?(event))
+
     has_any_role?
   end
 
@@ -53,7 +57,7 @@ class IncidentPolicy < ApplicationPolicy
       event = Current.event
       return [] unless event
 
-      user.event_role_assignments.where(event: event).pluck(:role)
+      user.event_roles_for(event)
     end
   end
 
@@ -62,10 +66,7 @@ class IncidentPolicy < ApplicationPolicy
   def has_any_role?
     return true if user.global_admin?
 
-    event = Current.event
-    return false unless event
-
-    user.event_role_assignments.exists?(event: event)
+    user.any_event_role_for?(Current.event)
   end
 
   def can_view_incident?(include_reporter: true)
@@ -74,7 +75,7 @@ class IncidentPolicy < ApplicationPolicy
     event = Current.event
     return false unless event
 
-    user_roles = user.event_role_assignments.where(event: event).pluck(:role)
+    user_roles = user.event_roles_for(event)
     return false if user_roles.empty?
 
     # Reporters keep access to what they filed, whichever roles it's shared
