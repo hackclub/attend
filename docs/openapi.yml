@@ -59,7 +59,7 @@ info:
     | `/events/{id}/volunteers` | ✅ any event in the series | ✅ its own event |
     | `GET /events/{id}/travel` | ✅ any event in the series | ✅ its own event |
     | `GET /events/{id}/participants` (full payload) | ❌ `403` | ❌ `403` |
-    | Notes, scans, scan contexts, Slack blasts, NFC badges | ❌ `403` | ❌ `403` |
+    | Notes, scans, check-in codes, scan contexts, Slack blasts, NFC badges | ❌ `403` | ❌ `403` |
     | `/events/{id}/messages/…` and `/events/{id}/incidents/…` | ❌ `403` | ❌ `403` |
     | `GET /incident_reports/options` and `POST /incident_reports` | ❌ `403` | ❌ `403` |
     | `GET /messages` and `GET /messages/{id}` (inbox) | ❌ `403` | ❌ `403` |
@@ -2063,6 +2063,67 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+
+  /events/{event_id}/checkin_codes:
+    get:
+      tags: [Scans]
+      summary: Get check-in code keys
+      x-mint:
+        href: /api-reference/scans/get-check-in-code-keys
+      description: |
+        What a scanner needs to check signed check-in QR codes on the device,
+        so it can turn away a forged or cancelled ticket with no connection:
+        the public signing keys and the registrations whose tickets no longer
+        count. Returns ids and public keys only, nothing personal. Needs a
+        user token with any role on the event, including read-only; API keys
+        get `403`.
+
+        A signed code is `ATTEND://CHECKIN/T.<base32>` (RFC 4648, uppercase,
+        no padding). The decoded bytes are version (1 byte, currently `1`),
+        key id (1), participant_event id (16, UUID bytes) and an Ed25519
+        signature (64). The signature covers version, key id, the event id
+        (16, UUID bytes) and the participant_event id, in that order, so a
+        ticket for one event fails at another's door. Verify it with the key
+        in `keys` under that key id. While `signing` is `false`, codes are the
+        older unsigned `attend://checkin/<participant id>`, which can only be
+        checked online.
+      parameters:
+        - $ref: "#/components/parameters/EventIdUuid"
+      responses:
+        "200":
+          description: Signing keys and cancelled registrations.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  signing:
+                    type: boolean
+                    description: >-
+                      Whether Attend signs check-in codes. `false` until
+                      signing keys are configured, and `keys` is then empty.
+                  keys:
+                    type: object
+                    description: >-
+                      Key id (1 to 255, as a string) to the base64-encoded DER
+                      SubjectPublicKeyInfo of an Ed25519 public key.
+                    additionalProperties: { type: string, format: byte }
+                  cancelled:
+                    type: array
+                    description: >-
+                      participant_event ids of withdrawn and rejected
+                      registrations for this event. Their codes still verify,
+                      but the tickets no longer count.
+                    items: { type: string, format: uuid }
+              example:
+                signing: true
+                keys:
+                  "1": "MCowBQYDK2VwAyEAGb9ECWmEzf6FQbrBZ9w7lshQhqowtrbLDFw4rXAxZuE="
+                cancelled:
+                  - "3f2b6c1e-8d4a-4b7e-9c2f-1a5d7e9b0c34"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /events/{event_id}/scan_contexts:
     get:
