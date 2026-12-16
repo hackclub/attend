@@ -2,7 +2,7 @@
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="5"/><path d="M11 11l3.5 3.5"/></svg>
 <% end %>
 
-<%= form_with model: [:admin, current_event, incident], local: true, class: "cs-stack", html: { novalidate: true }, data: { controller: "cs-form-validation incident-escalation incident-medical", action: "submit->incident-escalation#confirm" } do |f| %>
+<%= form_with model: [:admin, current_event, incident], local: true, class: "cs-stack", html: { novalidate: true }, data: { controller: "cs-form-validation incident-hq-filing incident-medical", action: "submit->incident-hq-filing#confirm" } do |f| %>
   <section class="cs-container">
     <div class="cs-container-header">
       <h2 class="cs-h2">Incident details</h2>
@@ -14,7 +14,7 @@
         <% end %>
 
         <%= cs_form_field f, :severity, label: "Level", description: "S0 is the most urgent. The chart below has examples.", messages: { blank: "Level is required.", inclusion: "Select a valid level." } do |aria| %>
-          <%= f.select :severity, IncidentLevel.select_options, { prompt: "Select level" }, class: "cs-select", required: true, **aria %>
+          <%= f.select :severity, IncidentLevel.select_options, { prompt: "Select level" }, class: "cs-select", required: true, data: { incident_hq_filing_target: "severity", action: "change->incident-hq-filing#toggle" }, **aria %>
         <% end %>
 
         <%= cs_form_field f, :status, label: "Status" do |aria| %>
@@ -213,22 +213,16 @@
     </div>
   </section>
 
-  <% unless incident.persisted? %>
-    <section class="cs-container">
+  <%# Filing is automatic at S0/S1, so the callback fields only matter until
+      the incident has an HQ report. %>
+  <% unless incident.persisted? && incident.filed_with_hq? %>
+    <section class="cs-container hidden" data-incident-hq-filing-target="fields">
       <div class="cs-container-header">
         <h2 class="cs-h2">Hack Club HQ</h2>
       </div>
       <div class="cs-container-body">
-        <label class="cs-option cursor-pointer">
-          <%= check_box_tag "escalate", "1", params[:escalate] == "1", data: { incident_escalation_target: "checkbox", action: "change->incident-escalation#toggle" } %>
-          <span>
-            <span class="cs-option-label block">Escalate to Hack Club HQ</span>
-            <span class="cs-option-description block">Files a confidential report with HQ's safeguarding team. They're notified by email and Slack, and an S0 rings their phones. Conduct incidents also post to the HQ Firehouse channel.</span>
-          </span>
-        </label>
-        <div class="mt-4 hidden" data-incident-escalation-target="fields">
-          <%= render "admin/incidents/escalation_fields", phone: params.dig(:escalation, :reporter_phone).presence || current_user.oidc_claims&.dig("phone_number") %>
-        </div>
+        <p class="cs-description mb-4">S0 and S1 incidents are filed with Hack Club HQ's safeguarding team when you save. They're notified by email and Slack, and an S0 rings their phones.</p>
+        <%= render "admin/incidents/hq_report_fields", phone: params.dig(:hq_report, :reporter_phone).presence || current_user.oidc_claims&.dig("phone_number") %>
       </div>
     </section>
   <% end %>

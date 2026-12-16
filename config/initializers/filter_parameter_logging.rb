@@ -47,6 +47,11 @@ Rails.application.config.filter_parameters += [
   # Legal
   :code_of_conduct_signature,
 
+  # Slack interactivity (Api::V1::SlackInteractionsController): one JSON string
+  # holding whatever was typed in Slack, incident report comments included,
+  # and Slack's legacy verification token
+  /\Apayload\z/,
+
   # Catch-all for notes fields
   /_notes\z/
 ]

@@ -8,7 +8,7 @@ class SendIncidentToSlackJob < ApplicationJob
     sent_by = User.find(sent_by_user_id)
 
     blocks = build_slack_blocks(incident, sent_by)
-    text = "Conduct Report: #{incident.summary.presence || 'No summary'}"
+    text = "#{heading(incident)}: #{incident.summary.presence || 'No summary'}"
 
     result = SlackService.new.send_to_channel(
       channel_id: CONDUCT_CHANNEL_ID,
@@ -20,6 +20,12 @@ class SendIncidentToSlackJob < ApplicationJob
   end
 
   private
+
+  # HQ staff can send any incident to the fire department, not only conduct
+  # ones, so a medical one says so.
+  def heading(incident)
+    incident.medical? ? "Medical Incident" : "Conduct Report"
+  end
 
   def build_slack_blocks(incident, sent_by)
     participant_lines = incident.incident_participants.includes(participant_event: :participant).map do |ip|
@@ -45,7 +51,7 @@ class SendIncidentToSlackJob < ApplicationJob
         type: "header",
         text: {
           type: "plain_text",
-          text: "🚨 Conduct Report",
+          text: "🚨 #{heading(incident)}",
           emoji: true
         }
       },

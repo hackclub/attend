@@ -94,6 +94,9 @@ Rails.application.routes.draw do
   get "slack/connect/:token", to: "slack_oauth#connect", as: :slack_connect
   get "slack/success", to: "slack_oauth#success", as: :slack_success
   get "slack/error", to: "slack_oauth#error", as: :slack_error
+  # Explains whether this Attend account opens Slack Work Objects (see
+  # SlackLinksController); links nothing itself.
+  get "slack/link", to: "slack_links#show", as: :slack_link
 
   delete "stop_impersonation", to: "impersonations#destroy", as: :stop_impersonation
 
@@ -365,9 +368,6 @@ Rails.application.routes.draw do
         resources :emergency_contacts, only: [ :new, :create, :edit, :update, :destroy ]
       end
       resources :incidents do
-        member do
-          post :escalate
-        end
         resources :comments, only: [ :create ], controller: "incident_comments"
       end
       resources :exports, only: [ :index, :create ]
@@ -640,7 +640,7 @@ Rails.application.routes.draw do
       post :sync_org_support_slack_channel
     end
 
-    # HQ incident inbox: public-form reports, organizer escalations and every
+    # HQ incident inbox: public-form reports, S0/S1 incident log filings and every
     # event's incident log in one place. Helpers are named after the model
     # (admin_incident_report_*) so they can't be confused with the
     # event-scoped admin_event_incident_* helpers above.
@@ -651,6 +651,7 @@ Rails.application.routes.draw do
     patch "incidents/settings", to: "incident_settings#update"
 
     get "incidents/:id", to: "incident_reports#show", as: :incident_report
+    post "incidents/:id/fire_department", to: "incident_reports#escalate_to_fire_department", as: :escalate_incident_report_to_fire_department
     post "incidents/:incident_id/comments", to: "incident_report_comments#create", as: :incident_report_comments
 
     # Airtable redirects only to a registered URI, so the OAuth callback can't
@@ -726,6 +727,7 @@ Rails.application.routes.draw do
       post "postmark_webhooks", to: "postmark_webhooks#create"
       post "helpscout_webhooks", to: "helpscout_webhooks#create"
       post "slack/events", to: "slack_events#create"
+      post "slack/interactions", to: "slack_interactions#create"
 
       # Unauthenticated leaked-token kill switch: POST the token's own secret to
       # revoke it and notify its owner. See TokenRevocationsController.

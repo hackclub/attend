@@ -1,6 +1,6 @@
 require "rails_helper"
 
-RSpec.describe IncidentEscalation do
+RSpec.describe IncidentHqFiling do
   include ActiveJob::TestHelper
 
   let(:event) { create(:event, starts_at: 1.day.ago, ends_at: 1.day.from_now) }
@@ -15,12 +15,16 @@ RSpec.describe IncidentEscalation do
       location: "Dining hall", participant_events: [ create(:participant_event, event: event) ], helping_staff: [ organizer ])
   end
 
-  def escalation(**opts)
+  def filing(**opts)
     described_class.new(incident: incident, user: organizer, reporter_phone: "+14155550199", **opts)
   end
 
+  it "is required for S0 and S1 incidents only" do
+    expect(IncidentLevel::KEYS.select { |level| described_class.required_for?(Incident.new(severity: level)) }).to eq(%w[s0 s1])
+  end
+
   it "files a linked report to HQ built from the incident, at the incident's level" do
-    report = escalation.call
+    report = filing.call
 
     expect(report).to be_persisted
     expect(incident.reload.hq_report).to eq(report)
@@ -34,7 +38,7 @@ RSpec.describe IncidentEscalation do
 
   it "sends the same notifications a public report does, paging HQ for an S0" do
     incident.update!(severity: "s0")
-    expect { escalation.call }
+    expect { filing.call }
       .to have_enqueued_job(SendIncidentReportToSlackJob)
       .and have_enqueued_job(SendIncidentReportConfirmationSmsJob)
       .and have_enqueued_job(InitiateEmergencyIncidentCallsJob)
@@ -42,12 +46,12 @@ RSpec.describe IncidentEscalation do
   end
 
   it "does not ring phones below S0" do
-    expect { escalation.call }.not_to have_enqueued_job(InitiateEmergencyIncidentCallsJob)
+    expect { filing.call }.not_to have_enqueued_job(InitiateEmergencyIncidentCallsJob)
   end
 
   it "is a no-op the second time" do
-    first = escalation.call
-    expect { expect(escalation.call).to eq(first) }.not_to change(IncidentReport, :count)
+    first = filing.call
+    expect { expect(filing.call).to eq(first) }.not_to change(IncidentReport, :count)
   end
 
   it "reports HQ-side errors without saving when the callback number is missing" do
@@ -63,18 +67,18 @@ RSpec.describe IncidentEscalation do
     it "gives when it happened on the event's clock" do
       incident.update!(occurred_at: "2026-07-12T09:30")
 
-      expect(escalation.call.details).to include("Occurred at: 2026-07-12 09:30 EDT")
+      expect(filing.call.details).to include("Occurred at: 2026-07-12 09:30 EDT")
     end
 
     it "keeps a legacy row's time on UTC" do
       incident.update_columns(occurred_at: Time.utc(2026, 7, 12, 9, 30), times_in_event_zone: false)
 
-      expect(escalation.call.details).to include("Occurred at: 2026-07-12 09:30 UTC")
+      expect(filing.call.details).to include("Occurred at: 2026-07-12 09:30 UTC")
     end
   end
 
   it "flags global admins as HQ staff" do
     organizer.update!(global_role: "global_admin")
-    expect(escalation.call.reporter_role).to eq("hq_employee")
+    expect(filing.call.reporter_role).to eq("hq_employee")
   end
 end
