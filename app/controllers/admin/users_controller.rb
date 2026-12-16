@@ -149,12 +149,25 @@ module Admin
     end
 
     def user_params
-      params.require(:user).permit(:global_role, :display_name, :avatar, :remove_avatar)
+      permitted = [ :global_role, :display_name, :avatar, :remove_avatar ]
+      permitted << :incident_reports_access if can_grant_incident_reports_access?(@user)
+      params.require(:user).permit(*permitted)
     end
 
     def user_create_params
-      params.require(:user).permit(:email, :name, :global_role)
+      permitted = [ :email, :name, :global_role ]
+      permitted << :incident_reports_access if can_grant_incident_reports_access?(nil)
+      params.require(:user).permit(*permitted)
     end
+
+    # Only someone who can already open reports to HQ hands that access out,
+    # or any global admin could switch it on for themselves. Nobody changes
+    # their own, so the last person with access can't lock everyone out by
+    # accident.
+    def can_grant_incident_reports_access?(user)
+      current_user.incident_reports_access? && (user.nil? || user.new_record? || user != current_user)
+    end
+    helper_method :can_grant_incident_reports_access?
 
     def require_global_admin
       unless current_user.global_admin?

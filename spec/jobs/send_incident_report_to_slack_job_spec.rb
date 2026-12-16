@@ -45,7 +45,7 @@ RSpec.describe SendIncidentReportToSlackJob, "as a Slack Work Object", :slack_re
     end
 
     it "sends responders the same card" do
-      responder = create(:user, global_role: "global_admin", oidc_claims: { "slack_id" => "U0FAKERESP1" })
+      responder = create(:user, global_role: "global_admin", incident_reports_access: true, oidc_claims: { "slack_id" => "U0FAKERESP1" })
       Setting.incident_reports_responder_user_ids = [ responder.id ]
 
       described_class.perform_now(report.id)

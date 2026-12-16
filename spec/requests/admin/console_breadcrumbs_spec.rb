@@ -8,7 +8,7 @@ RSpec.describe "Admin console breadcrumbs", type: :request do
 
   let(:admin) do
     User.create!(email: "crumb-admin@example.com", name: "Robin Placeholder",
-      global_role: "global_admin")
+      global_role: "global_admin", incident_reports_access: true)
   end
   let(:event) do
     create(:event, name: "Breadcrumb Test Jam", travel_enabled: true,

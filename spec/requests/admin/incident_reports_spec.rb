@@ -5,7 +5,7 @@ RSpec.describe "Admin::IncidentReports (HQ inbox)", type: :request do
 
   let(:event) { create(:event, name: "Example Camp") }
   let(:other_event) { create(:event, name: "Other Camp") }
-  let(:global_admin) { create(:user, email: "ga-inbox@example.com", global_role: "global_admin") }
+  let(:global_admin) { create(:user, email: "ga-inbox@example.com", global_role: "global_admin", incident_reports_access: true) }
   let(:event_admin) do
     create(:user, email: "ea-inbox@example.com").tap { |u| EventRoleAssignment.create!(user: u, event: event, role: "event_admin") }
   end

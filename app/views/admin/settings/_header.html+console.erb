@@ -9,9 +9,11 @@
     <h1 class="cs-h1">Global settings</h1>
     <p class="cs-description"><%= descriptions.fetch(current_tab) %></p>
   </div>
-  <div class="cs-actions">
-    <%= link_to "Incident report settings", admin_incident_report_settings_path, class: "cs-btn" %>
-  </div>
+  <% if policy(IncidentReport).manage_settings? %>
+    <div class="cs-actions">
+      <%= link_to "Incident report settings", admin_incident_report_settings_path, class: "cs-btn" %>
+    </div>
+  <% end %>
 </div>
 
 <nav class="cs-tabs" aria-label="Global settings">

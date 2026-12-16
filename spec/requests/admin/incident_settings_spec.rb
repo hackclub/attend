@@ -4,11 +4,11 @@ RSpec.describe "Admin incident report settings", type: :request do
   include Devise::Test::IntegrationHelpers
 
   let(:global_admin) do
-    create(:user, name: "Fake Linked Admin", global_role: "global_admin", oidc_claims: { "slack_id" => "U0FAKEADMIN" })
+    create(:user, name: "Fake Linked Admin", global_role: "global_admin", incident_reports_access: true, oidc_claims: { "slack_id" => "U0FAKEADMIN" })
   end
 
   before do
-    create(:user, name: "Fake Override Admin", global_role: "global_admin", slack_user_id: "U0FAKESTRANGER")
+    create(:user, name: "Fake Override Admin", global_role: "global_admin", incident_reports_access: true, slack_user_id: "U0FAKESTRANGER")
     sign_in global_admin
   end
 

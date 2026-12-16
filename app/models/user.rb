@@ -55,6 +55,11 @@ class User < ApplicationRecord
   # that skipped this callback heals on that person's next sign-in or save.
   before_save :sync_verified_slack_id
 
+  # Access to reports to HQ only means something on a global admin. Clear it
+  # when the role goes, so promoting someone again later doesn't quietly bring
+  # back access granted years earlier.
+  before_save -> { self.incident_reports_access = false }, unless: :global_admin?
+
   normalizes_phone_number :phone_number
   # Guarded on `_changed?`: sign-in refreshes claims through `user.update`,
   # and a pre-existing bad number must never block that.
@@ -115,6 +120,15 @@ class User < ApplicationRecord
 
   def global_admin?
     global_role == "global_admin"
+  end
+
+  # Reports to HQ at /admin/incidents (the public form, S0/S1 log entries,
+  # their comments and the fire department post) are confidential, so being a
+  # global admin isn't enough: each one is picked by hand with the
+  # incident_reports_access switch on their user page. The global read-only
+  # role never gets them.
+  def incident_reports_access?
+    global_admin? && super
   end
 
   # The global read-only role: read_only on every event, without an
@@ -412,6 +426,11 @@ class User < ApplicationRecord
     # invalid data (e.g. a stale avatar) can't block sign-in.
     assign_attributes(updates)
     save(validate: false)
+  end
+
+  # The SQL side of #incident_reports_access?.
+  def self.with_incident_reports_access
+    where(global_role: "global_admin", incident_reports_access: true)
   end
 
   # Global admins, plus anyone with at least one Event.admin_help_events_for
