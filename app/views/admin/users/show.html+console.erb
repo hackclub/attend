@@ -65,6 +65,12 @@
             <% end %>
           </dd>
         </div>
+        <% if @user.global_admin? %>
+          <div>
+            <dt class="cs-kv-label">Incident reports</dt>
+            <dd class="cs-kv-value"><%= @user.incident_reports_access? ? "Can access" : "No access" %></dd>
+          </div>
+        <% end %>
         <div>
           <dt class="cs-kv-label">Hack Club Auth ID</dt>
           <dd class="cs-kv-value"><%= @user.hack_club_account_id || "—" %></dd>

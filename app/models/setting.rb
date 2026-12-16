@@ -135,12 +135,15 @@ class Setting < ApplicationRecord
       get(INCIDENT_REPORTS_RESPONDER_USER_IDS).to_s.split(",").map(&:strip).reject(&:blank?)
     end
 
-    # The selected responder users (preserving any that are still global admins).
+    # The selected responders who can still open the reports they're told
+    # about: someone who loses incident report access stops getting the
+    # emails, Slack DMs and emergency calls too, without anyone having to
+    # edit this list.
     def incident_responders
       ids = incident_reports_responder_user_id_list
       return User.none if ids.empty?
 
-      User.where(id: ids)
+      User.with_incident_reports_access.where(id: ids)
     end
 
     # Recipient lists derived from responder profiles.

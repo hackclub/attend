@@ -8,7 +8,7 @@ RSpec.describe "Slack Work Objects for incident reports", :slack_requests, type:
   let(:stranger_slack_id) { "U0FAKENOONE3" }
 
   let!(:admin) do
-    create(:user, name: "Robin Example", global_role: "global_admin", oidc_claims: { "slack_id" => admin_slack_id })
+    create(:user, name: "Robin Example", global_role: "global_admin", incident_reports_access: true, oidc_claims: { "slack_id" => admin_slack_id })
   end
   let!(:staff) { create(:user, name: "Kit Example", oidc_claims: { "slack_id" => staff_slack_id }) }
   let(:report) { create(:incident_report, priority: "s1", slack_channel_id: "C0FAKECHAN", slack_message_ts: "1700000000.000100", slack_work_object: true) }
@@ -90,7 +90,7 @@ RSpec.describe "Slack Work Objects for incident reports", :slack_requests, type:
     end
 
     it "doesn't trust a Slack ID someone typed into their profile" do
-      create(:user, name: "Sam Example", global_role: "global_admin", slack_user_id: stranger_slack_id)
+      create(:user, name: "Sam Example", global_role: "global_admin", incident_reports_access: true, slack_user_id: stranger_slack_id)
 
       post_slack_event(details_event(user: stranger_slack_id))
 

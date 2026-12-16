@@ -21,7 +21,7 @@ module Admin
     def load_settings
       @slack_channel_id = Setting.incident_reports_slack_channel_id
       @effective_channel_id = SendIncidentReportToSlackJob.channel_id
-      @selectable_users = User.where(global_role: "global_admin").order(:name)
+      @selectable_users = User.with_incident_reports_access.order(:name)
       @selected_user_ids = Setting.incident_reports_responder_user_id_list
       @responders = Setting.incident_responders
       @custom_events = Setting.incident_reports_custom_events
