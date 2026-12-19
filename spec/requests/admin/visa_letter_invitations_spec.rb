@@ -27,6 +27,21 @@ RSpec.describe "Admin visa letter invitations", type: :request do
         expect(response.body).to include("first@example.com", "Pending")
       end
 
+      it "doesn't invite someone whose application is in review or has its letter" do
+        create(:visa_letter_application, event: event, email: "in-review@example.com")
+        create(:visa_letter_application, event: event, email: "has-letter@example.com", status: :letter_sent)
+        create(:visa_letter_application, event: event, email: "rejected@example.com").tap { |app| app.reject!(by: admin, reason: "Duplicate", type: :hard) }
+
+        expect {
+          post admin_event_visa_letter_invitations_path(event),
+            params: { emails: "in-review@example.com has-letter@example.com rejected@example.com" }
+        }.to have_enqueued_mail(VisaLetterMailer, :invitation_to_apply).once
+
+        expect(event.visa_letter_invitations.pluck(:email)).to eq([ "rejected@example.com" ])
+        expect(flash[:alert]).to include("in-review@example.com (already has an application in review)",
+          "has-letter@example.com (already has a letter: to correct it, invalidate it from their application)")
+      end
+
       it "sends the same invitation again rather than a second one, as of now" do
         invitation = create(:visa_letter_invitation, event: event, email: "again@example.com", updated_at: 1.day.ago)
 
