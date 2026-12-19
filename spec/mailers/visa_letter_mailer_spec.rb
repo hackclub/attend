@@ -33,6 +33,21 @@ RSpec.describe VisaLetterMailer do
     end
   end
 
+  it "tells someone their letter was withdrawn, and how to correct it" do
+    application.approve!(by: create(:user))
+    application.issue_letter!
+    application.invalidate_letter!(by: create(:user), reason: "The name doesn't match your passport.")
+
+    mail = described_class.letter_invalidated(application: application)
+
+    expect(mail.subject).to eq("Your Visa Letter Is No Longer Valid - Fictional Hackathon")
+    [ mail.html_part, mail.text_part ].each do |part|
+      body = CGI.unescapeHTML(part.body.to_s)
+      expect(body).to include(application.reference_number, "The name doesn't match your passport.")
+      expect(body).to include("Correct My Application", "/visas/#{event.slug}/apply")
+    end
+  end
+
   it "doesn't offer a hard-rejected applicant another go" do
     application.reject!(by: create(:user), reason: "Not eligible.", type: :hard)
 

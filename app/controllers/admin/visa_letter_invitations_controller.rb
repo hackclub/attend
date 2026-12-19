@@ -22,6 +22,11 @@ module Admin
       skipped = []
 
       emails.each do |email|
+        if (reason = invitation_would_do_nothing(email))
+          skipped << "#{email} (#{reason})"
+          next
+        end
+
         invitation = @event.visa_letter_invitations.unclaimed.for_email(email).first ||
           @event.visa_letter_invitations.new(email: email, issued_by: current_user)
         invitation.updated_at = Time.current if invitation.persisted?
@@ -61,6 +66,20 @@ module Admin
     end
 
     private
+
+    # An invitation only lets someone apply. Someone whose application is in
+    # review or has its letter has nothing to apply for, and would be sent a
+    # link to a form that just shows them that application.
+    def invitation_would_do_nothing(email)
+      existing = @event.visa_letter_applications.find_by(email: email)
+      return if existing.nil? || existing.rejected?
+
+      if existing.letter_sent?
+        "already has a letter: to correct it, invalidate it from their application"
+      else
+        "already has an application in review"
+      end
+    end
 
     def set_event
       @event = Event.find_by!(slug: params[:event_slug])

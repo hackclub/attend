@@ -442,6 +442,7 @@ Rails.application.routes.draw do
           post :reject, action: :reject_letter
           post :downgrade_rejection
           post :resend, action: :resend_letter
+          post :invalidate, action: :invalidate_letter
           get :letter
         end
       end

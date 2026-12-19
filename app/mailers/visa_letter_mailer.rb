@@ -35,6 +35,17 @@ class VisaLetterMailer < ApplicationMailer
       subject: "Update on Your Visa Letter Application - #{@event.name}")
   end
 
+  # A sent letter withdrawn by staff (VisaLetterApplication#invalidate_letter!).
+  def letter_invalidated(application:)
+    setup(application)
+    @reason = application.rejection_reason
+    @can_reapply = application.soft_rejected?
+    @apply_url = visas_apply_url(@event.slug)
+
+    mail(to: application.email, from: @from, reply_to: @support_email,
+      subject: "Your Visa Letter Is No Longer Valid - #{@event.name}")
+  end
+
   # A hard rejection softened by staff: they can apply again after all.
   def rejection_downgraded(application:)
     setup(application)
