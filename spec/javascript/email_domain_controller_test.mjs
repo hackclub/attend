@@ -36,11 +36,11 @@ function buildController(value) {
 
 test("lists three or more domains with a serial comma", () => {
   const { controller, input } = buildController("hi@gmail.com")
-  controller.domainsValue = [ "hackclub.com", "events.hackclub.com", "haven.hackclub.com" ]
+  controller.domainsValue = [ "hackclub.com", "events.hackclub.com", "cocoa.hackclub.com" ]
 
   controller.validate()
 
-  assert.equal(input.customValidity, "Must be a @hackclub.com, @events.hackclub.com, or @haven.hackclub.com address.")
+  assert.equal(input.customValidity, "Must be a @hackclub.com, @events.hackclub.com, or @cocoa.hackclub.com address.")
 })
 
 test("rejects an address outside the allowed domains", () => {
