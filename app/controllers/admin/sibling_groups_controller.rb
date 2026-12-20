@@ -7,23 +7,28 @@ module Admin
     before_action :authorize_rooming!
 
     def index
-      @sibling_groups = SiblingGroup.includes(:participants)
-        .joins(participants: :participant_events)
-        .where(participant_events: { event_id: @event.id })
-        .distinct
+      @sibling_groups = event_sibling_groups.includes(:participants)
 
       @event_participants = @event.participants.includes(:sibling_groups).order(:legal_last_name, :legal_first_name)
     end
 
     def create
-      participant_ids = params[:participant_ids]
+      requested_ids = Array(params[:participant_ids]).compact_blank.map(&:to_s).uniq
 
-      if participant_ids.blank? || participant_ids.size < 2
+      if requested_ids.size < 2
         render json: { error: "At least 2 participants required" }, status: :unprocessable_entity
         return
       end
 
-      participants = Participant.where(id: participant_ids)
+      # Only participants registered for the event in the URL. Anything else
+      # (another event's participants, unknown ids) rejects the whole request
+      # rather than quietly building a smaller group.
+      participants = @event.participants.where(id: requested_ids).distinct.to_a
+
+      if participants.size != requested_ids.size
+        render json: { error: "Participants must belong to this event" }, status: :unprocessable_entity
+        return
+      end
 
       sibling_group = SiblingGroup.create!(label: params[:label])
       participants.each do |p|
@@ -41,14 +46,14 @@ module Admin
     end
 
     def update
-      sibling_group = SiblingGroup.find(params[:id])
+      sibling_group = event_sibling_groups.find(params[:id])
       sibling_group.update!(label: params[:label])
 
       head :ok
     end
 
     def destroy
-      sibling_group = SiblingGroup.find(params[:id])
+      sibling_group = event_sibling_groups.find(params[:id])
       sibling_group.destroy
 
       respond_to do |format|
@@ -58,6 +63,19 @@ module Admin
     end
 
     private
+
+    # Sibling groups aren't owned by an event; a group is in scope when at
+    # least one of its members is registered for the event in the URL. Every
+    # action looks groups up through this so one event's rooming staff can't
+    # reach another event's groups by id.
+    def event_sibling_groups
+      SiblingGroup.where(
+        id: SiblingMembership
+          .joins(participant: :participant_events)
+          .where(participant_events: { event_id: @event.id })
+          .select(:sibling_group_id)
+      )
+    end
 
     def set_event
       @event = Event.find_by!(slug: params[:event_slug])
