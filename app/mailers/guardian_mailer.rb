@@ -14,6 +14,10 @@ class GuardianMailer < ApplicationMailer
       return
     end
 
+    # Return before the token is stamped as sent, so the guardian still reads
+    # as not invited once email is unpaused.
+    return if @event.emails_paused?
+
     token = guardian_participant_event.generate_invite_token!
     guardian_participant_event.update!(invite_token_sent_at: Time.current)
 
@@ -101,6 +105,10 @@ class GuardianMailer < ApplicationMailer
       Rails.logger.info("[GuardianMailer] optional_document_added skipped for GPE #{guardian_participant_event.id}: guardian invites locked for event #{@event.id}")
       return
     end
+
+    # Return before the token is stamped as sent, so the guardian still reads
+    # as not invited once email is unpaused.
+    return if @event.emails_paused?
 
     token = guardian_participant_event.generate_invite_token!
     guardian_participant_event.update!(invite_token_sent_at: Time.current)

@@ -19,6 +19,11 @@
   <%= cs_settings_form @series, url: admin_series_path(@series), tab: "general", multipart: true do |f| %>
     <%= render "admin/event_series/form_account_linking", f: f, save: true %>
   <% end %>
+  <% if current_user.global_admin? %>
+    <%= cs_settings_form @series, url: admin_series_path(@series), tab: "general", multipart: true do |f| %>
+      <%= render "admin/event_series/form_email", f: f, save: true %>
+    <% end %>
+  <% end %>
 
   <%= cs_form_errors @series %>
 </div>

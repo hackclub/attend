@@ -17,6 +17,11 @@
 </div>
 
 <div class="cs-stack">
+  <% if @event.emails_paused? %>
+    <%= cs_alert :warning, title: "Email is paused for this event." do %>
+      <p>Attend isn't sending any email for <%= @event.name %><%= " (the #{@event.event_series.name} series has it paused)" if @event.event_series&.emails_paused? %>. Anything it would have sent is dropped, not saved for later. A global admin turned this on and can turn it off.<% if current_user.global_admin? %> <%= link_to "Change this in Settings", features_admin_event_path(@event), class: "cs-link" %>.<% end %></p>
+    <% end %>
+  <% end %>
   <% unless @event.setup_complete? %>
     <div class="cs-alert cs-alert-warning">
       <%= cs_status_icon(:warning) %>

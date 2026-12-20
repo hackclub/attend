@@ -30,7 +30,7 @@ class EventSeries < ApplicationRecord
   # an invitation letter with their entry ticket, and account linking modes
   # with an optional how-to link per provider. Events can override linking.
   store_accessor :config, :brand, :registration_note, :address_note, :tshirt_note,
-    :hide_privacy_notes, :hide_invitation_letter,
+    :hide_privacy_notes, :hide_invitation_letter, :emails_paused,
     :github_linking, :itch_linking, :github_help_url, :itch_help_url
 
   validates :github_linking, :itch_linking, inclusion: { in: ACCOUNT_LINKING_MODES }, allow_blank: true
@@ -68,6 +68,11 @@ class EventSeries < ApplicationRecord
 
   def hide_invitation_letter?
     ActiveModel::Type::Boolean.new.cast(hide_invitation_letter) || false
+  end
+
+  # Pauses email for every event in the series (Event#emails_paused?).
+  def emails_paused?
+    ActiveModel::Type::Boolean.new.cast(emails_paused) || false
   end
 
   def account_linking_mode(provider)

@@ -254,6 +254,7 @@ module Admin
         :accommodation_enabled,
         :roommate_preferences_enabled,
         :guardian_invites_locked,
+        :emails_paused,
         :onboarding_invites_held,
         :nfc_badges_enabled,
         :nfc_badge_write_on_checkin_enabled,
@@ -271,6 +272,9 @@ module Admin
       unless action_name == "create" || policy(@event).review_visa_letters?
         permitted = permitted.except(:visa_letters)
       end
+      # Pausing an event's email silences waivers and guardian invites, so
+      # only global admins can flip it.
+      permitted = permitted.except(:emails_paused) unless current_user.global_admin?
       permitted
     end
   end

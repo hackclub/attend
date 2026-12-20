@@ -31,6 +31,10 @@ class Event < ApplicationRecord
     :roommate_preferences_enabled,
     :guardian_invites_locked,
     :onboarding_invites_held,
+    # Stops every email Attend would send for this event (see
+    # ApplicationMailer#hold_mail_for_paused_event). EventSeries#emails_paused
+    # does it for a whole series.
+    :emails_paused,
     :nfc_badges_enabled,
     :nfc_badge_write_on_checkin_enabled,
     :groups_enabled,
@@ -541,6 +545,13 @@ class Event < ApplicationRecord
   # releases them all at once.
   def onboarding_invites_held?
     ActiveModel::Type::Boolean.new.cast(onboarding_invites_held)
+  end
+
+  # While paused, mail for this event is dropped rather than queued: nothing
+  # goes out later when it's unpaused, so anything that mattered has to be
+  # resent by hand.
+  def emails_paused?
+    ActiveModel::Type::Boolean.new.cast(emails_paused) || event_series&.emails_paused? || false
   end
 
   def held_invitations_count
