@@ -127,6 +127,32 @@ RSpec.describe "Api::V1::Messages", type: :request do
       expect(deliveries["sms"]["recipient_identifier"]).to be_nil
       expect(deliveries["email"]["recipient_identifier"]).to eq("p@example.com")
     end
+
+    it "hides guardian contact details from PII-restricted roles, error messages included" do
+      user.event_role_assignments.update_all(role: "limited")
+      guardian = create(:guardian, email: "made-up-guardian@example.com")
+      message = draft(audience: "all_guardians", channels: %w[email], status: :completed, sent_at: 1.hour.ago)
+      message.message_deliveries.create!(guardian: guardian, channel: "email", recipient_email: guardian.email,
+        status: :failed, error_message: "Invalid 'To' address: 'made-up-guardian@example.com'")
+
+      get api_v1_event_message_path(event, message), headers: headers
+
+      recipient = json["message"]["recipients"].sole
+      expect(recipient["kind"]).to eq("guardian")
+      expect(recipient["deliveries"].sole["recipient_identifier"]).to be_nil
+      expect(recipient["deliveries"].sole["error_message"]).to eq("Invalid 'To' address: '[hidden]'")
+      expect(response.body).not_to include("made-up-guardian@example.com")
+    end
+
+    it "shows guardian contact details to roles with PII access" do
+      guardian = create(:guardian, email: "made-up-guardian@example.com")
+      message = draft(audience: "all_guardians", channels: %w[email], status: :completed, sent_at: 1.hour.ago)
+      message.message_deliveries.create!(guardian: guardian, channel: "email", recipient_email: guardian.email, status: :delivered)
+
+      get api_v1_event_message_path(event, message), headers: headers
+
+      expect(json["message"]["recipients"].sole["deliveries"].sole["recipient_identifier"]).to eq("made-up-guardian@example.com")
+    end
   end
 
   describe "POST retry_delivery" do
