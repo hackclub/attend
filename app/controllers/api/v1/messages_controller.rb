@@ -258,7 +258,7 @@ module Api
 
       def message_json(message)
         deliveries = message.message_deliveries.includes(:guardian, participant_event: { participant: :user }).order(:status, :created_at)
-        show_phone = current_user.can_view_participant_pii?(@event)
+        show_pii = current_user.can_view_participant_pii?(@event)
         new_recipient_count = message.can_send_to_new_recipients? ? message.new_recipients.count : 0
         editable = message.draft? || message.scheduled?
 
@@ -282,10 +282,10 @@ module Api
                   id: delivery.id,
                   channel: delivery.channel,
                   status: delivery.status,
-                  # An SMS identifier is a phone number, which PII-restricted
-                  # roles don't get; an email or Slack ID is fine for them.
-                  recipient_identifier: (show_phone || delivery.channel != "sms") ? delivery.recipient_identifier : nil,
-                  error_message: delivery.error_message,
+                  # Phone numbers and guardian contact details are PII that
+                  # restricted roles don't get (see MessageDelivery#contact_restricted?).
+                  recipient_identifier: delivery.recipient_identifier_for(show_pii: show_pii),
+                  error_message: delivery.error_message_for(show_pii: show_pii),
                   delivered_at: delivery.delivered_at&.iso8601,
                   read_at: delivery.read_at&.iso8601
                 }
