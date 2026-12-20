@@ -53,6 +53,15 @@
         <p class="cs-option-description">Add and import participants without emailing them. Unticking this sends every held invitation, as does the button on the participants page or the series page.</p>
       </div>
     </div>
+    <% if current_user.global_admin? %>
+      <div class="cs-option border-2 border-dashed border-orange-400 rounded-lg p-3">
+        <%= f.check_box :emails_paused, { checked: ActiveModel::Type::Boolean.new.cast(f.object.emails_paused) || false } %>
+        <div>
+          <%= f.label :emails_paused, "Pause all email (global admins only)", class: "cs-option-label" %>
+          <p class="cs-option-description">Attend sends no email for this event: invitations, guardian and waiver emails, broadcasts and staff notifications are all dropped. They are not saved for later, so unpausing won't send them. Texts and Slack messages still go out.<% if f.object.event_series&.emails_paused? %> <strong>The <%= f.object.event_series.name %> series has email paused, so this event sends none either way.</strong><% end %></p>
+        </div>
+      </div>
+    <% end %>
   </div>
   <%= cs_settings_save f %>
 </section>

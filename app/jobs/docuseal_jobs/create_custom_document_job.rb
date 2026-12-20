@@ -62,7 +62,7 @@ module DocusealJobs
             # A guardian on the portal signs embedded right away. DocuSeal's
             # next-signer email never actually arrives on our instance, so the
             # webhook emails the guardian once the participant has signed.
-            send_email: initiated_by != "guardian"
+            send_email: initiated_by != "guardian" && !event.emails_paused?
           }
         end
       end
