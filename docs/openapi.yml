@@ -873,7 +873,7 @@ paths:
 
         `name` and `support_email` — exactly what the web's new-event form
         requires. `support_email` must be on `@hackclub.com`,
-        `@events.hackclub.com`, or `@haven.hackclub.com`: it is the from and
+        `@events.hackclub.com`, or `@cocoa.hackclub.com`: it is the from and
         reply-to address on every participant and guardian email, so it has to
         be an address Hack Club controls.
 
@@ -970,7 +970,7 @@ paths:
                 missing_required:
                   value: { error: name and support_email are required }
                 bad_support_email:
-                  value: { error: "Support email must be a @hackclub.com, @events.hackclub.com, or @haven.hackclub.com address" }
+                  value: { error: "Support email must be a @hackclub.com, @events.hackclub.com, or @cocoa.hackclub.com address" }
 
   /series/{series_id}/events/{id}:
     get:
@@ -3770,7 +3770,7 @@ components:
           format: email
           description: >-
             Must be `@hackclub.com`, `@events.hackclub.com`, or
-            `@haven.hackclub.com` — it is the from and reply-to address on every
+            `@cocoa.hackclub.com` — it is the from and reply-to address on every
             participant and guardian email.
           example: sunbeam@hackclub.com
         timezone:
