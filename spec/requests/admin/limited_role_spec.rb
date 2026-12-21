@@ -162,6 +162,54 @@ RSpec.describe "Limited event role", type: :request do
       expect(response.body).to include("moved@example.com")
       expect(response.body).not_to include("+15005550004", "katherine-new@example.com")
     end
+
+    it "hides a travel pickup address from limited, but not from ops" do
+      PaperTrail.request(whodunnit: nil) do
+        participant_event.travels.create!(direction: "inbound", mode: "car", origin_address: "7 Pickup Lane, Hampton")
+      end
+
+      sign_in_with_role("limited")
+      get history_admin_event_participant_path(event.slug, participant_event)
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include("Travel")
+      expect(response.body).not_to include("7 Pickup Lane")
+
+      sign_in_with_role("ops", email: "ops-history-travel@example.com")
+      get history_admin_event_participant_path(event.slug, participant_event)
+      expect(response.body).to include("7 Pickup Lane")
+    end
+
+    it "leaves safeguarding changes out for roles that can't open the safeguarding tab" do
+      PaperTrail.request(whodunnit: nil) do
+        SafeguardingInfo.create!(participant_event: participant_event,
+          high_support_notes: "Needs a quiet room at night", authorized_pickup_adults: "Aunt Mary Jackson")
+      end
+
+      %w[limited ops].each do |role|
+        sign_in_with_role(role, email: "#{role}-history-safeguarding@example.com")
+        get history_admin_event_participant_path(event.slug, participant_event)
+        expect(response).to have_http_status(:ok)
+        expect(response.body).not_to include("Safeguarding Info", "Needs a quiet room", "Aunt Mary Jackson")
+      end
+
+      sign_in_with_role("safeguarding_lead", email: "lead-history-safeguarding@example.com")
+      get history_admin_event_participant_path(event.slug, participant_event)
+      expect(response.body).to include("Needs a quiet room", "Aunt Mary Jackson")
+    end
+
+    it "redacts DocuSeal signing slugs on consent changes" do
+      PaperTrail.request(whodunnit: nil) do
+        create(:consent, participant_event: participant_event,
+          docuseal_guardian_slug: "gslug-secret-123", docuseal_participant_slug: "pslug-secret-456")
+      end
+
+      sign_in_with_role("limited")
+      get history_admin_event_participant_path(event.slug, participant_event)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include("Consent", "[redacted]")
+      expect(response.body).not_to include("gslug-secret-123", "pslug-secret-456")
+    end
   end
 
   describe "exports" do

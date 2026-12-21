@@ -545,12 +545,14 @@ module Admin
       keys << [ "Medical", Array(pe.medical&.id) ]
       keys << [ "Dietary", Array(pe.dietary&.id) ]
       keys << [ "Accessibility", Array(pe.accessibility&.id) ]
-      keys << [ "SafeguardingInfo", Array(pe.safeguarding_info&.id) ]
+      # The page is open to every role that can see the participant, so each
+      # record type is gated by the policy that guards its own page.
+      keys << [ "SafeguardingInfo", Array(pe.safeguarding_info&.id) ] if policy(pe).view_safeguarding?
       keys << [ "Accommodation", Array(pe.accommodation&.id) ]
       keys << [ "Travel", pe.travels.pluck(:id) ]
       keys << [ "TravelLeg", TravelLeg.where(travel_id: pe.travels.pluck(:id)).pluck(:id) ]
       keys << [ "Consent", pe.consents.pluck(:id) ]
-      keys << [ "RegistrationChangeRequest", pe.registration_change_requests.pluck(:id) ]
+      keys << [ "RegistrationChangeRequest", policy_scope(pe.registration_change_requests).pluck(:id) ]
       keys << [ "Note", policy_scope(pe.notes).pluck(:id) ]
       keys << [ "EmergencyContact", EmergencyContact.where(participant_event_id: pe.id).or(EmergencyContact.where(guardian_participant_event_id: gpe_ids)).pluck(:id) ]
       keys << [ "RoomAssignment", pe.room_assignments.ids ]
