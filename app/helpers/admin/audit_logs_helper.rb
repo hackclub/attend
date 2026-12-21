@@ -1,14 +1,17 @@
 module Admin
   module AuditLogsHelper
-    SENSITIVE_FIELD_PATTERNS = /password|token|secret|api_key|otp|access_key/i
+    # A DocuSeal submitter slug is a bearer credential: it is the whole signing
+    # link (Docuseal.signing_url), so it is redacted like a token.
+    SENSITIVE_FIELD_PATTERNS = /password|token|secret|api_key|otp|access_key|docuseal_\w*_slug/i
 
-    # Columns holding an exact date of birth, a home address, or a phone number,
-    # on participants, guardians, and emergency contacts alike. PII-restricted
+    # Columns holding an exact date of birth, a home or travel pickup address,
+    # or a phone number, on participants, guardians, emergency contacts and
+    # travel alike. PII-restricted
     # roles (see EventRoleAssignment::PII_RESTRICTED_ROLES) can reach a
     # participant's change history, and a changeset is just as revealing as the
     # field itself. Read from the SensitiveFields registry, by name across the
     # models whose versions the history page shows.
-    HISTORY_MODELS = %w[Participant Guardian GuardianParticipantEvent EmergencyContact User].freeze
+    HISTORY_MODELS = %w[Participant Guardian GuardianParticipantEvent EmergencyContact Travel User].freeze
 
     PII_FIELDS = SensitiveFields.names(models: HISTORY_MODELS, kinds: %i[birth_date address phone]).freeze
 

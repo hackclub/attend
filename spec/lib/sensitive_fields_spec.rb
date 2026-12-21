@@ -24,7 +24,7 @@ RSpec.describe SensitiveFields do
     it "keeps the version-history PII and email lists as they were" do
       expect(Admin::AuditLogsHelper::PII_FIELDS).to match_array(%w[
         date_of_birth address_line_1 address_line_2 city state postal_code
-        country country_of_residence
+        country country_of_residence origin_address
         phone phone_number phone_override
       ])
       expect(Admin::AuditLogsHelper::EMAIL_FIELDS).to match_array(%w[email invited_via_email])
