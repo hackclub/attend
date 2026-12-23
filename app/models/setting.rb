@@ -16,6 +16,7 @@ class Setting < ApplicationRecord
   INCIDENT_REPORTS_SLACK_CHANNEL_ID = "incident_reports_slack_channel_id".freeze
   INCIDENT_REPORTS_RESPONDER_USER_IDS = "incident_reports_responder_user_ids".freeze
   INCIDENT_REPORTS_CUSTOM_EVENTS = "incident_reports_custom_events".freeze
+  INCIDENT_REPORTS_SLACK_WORK_OBJECTS = "incident_reports_slack_work_objects".freeze
   SUPPORT_SMS_NOTIFICATIONS_ENABLED = "support_sms_notifications_enabled".freeze
   SUPPORT_SMS_NOTIFICATION_NUMBERS = "support_sms_notification_numbers".freeze
   SUPPORT_EMAIL_NOTIFICATION_ADDRESSES = "support_email_notification_addresses".freeze
@@ -114,6 +115,18 @@ class Setting < ApplicationRecord
       set(INCIDENT_REPORTS_SLACK_CHANNEL_ID, channel_id.to_s.strip)
     end
 
+    # Whether new reports go to Slack as a Work Object card (details open in
+    # Slack's side panel, only for global admins whose Hack Club account is
+    # linked to that Slack user) instead of the Block Kit summary. Off until
+    # the Slack app has Work Object previews and interactivity switched on.
+    def incident_reports_slack_work_objects?
+      get(INCIDENT_REPORTS_SLACK_WORK_OBJECTS) == "true"
+    end
+
+    def incident_reports_slack_work_objects=(enabled)
+      set(INCIDENT_REPORTS_SLACK_WORK_OBJECTS, ActiveModel::Type::Boolean.new.cast(enabled).to_s)
+    end
+
     def incident_reports_responder_user_ids=(ids)
       set(INCIDENT_REPORTS_RESPONDER_USER_IDS, Array(ids).reject(&:blank?).uniq.join(","))
     end
@@ -122,12 +135,15 @@ class Setting < ApplicationRecord
       get(INCIDENT_REPORTS_RESPONDER_USER_IDS).to_s.split(",").map(&:strip).reject(&:blank?)
     end
 
-    # The selected responder users (preserving any that are still global admins).
+    # The selected responders who can still open the reports they're told
+    # about: someone who loses incident report access stops getting the
+    # emails, Slack DMs and emergency calls too, without anyone having to
+    # edit this list.
     def incident_responders
       ids = incident_reports_responder_user_id_list
       return User.none if ids.empty?
 
-      User.where(id: ids)
+      User.with_incident_reports_access.where(id: ids)
     end
 
     # Recipient lists derived from responder profiles.
@@ -135,8 +151,12 @@ class Setting < ApplicationRecord
       incident_responders.map(&:email).compact.uniq
     end
 
+    # Only the Slack ID Hack Club Auth vouches for (see User.verified_slack_id_from).
+    # The DM carries the reporter's name, email, phone and the summary, so a
+    # member ID typed into someone's profile must never decide who receives it.
+    # Responders without a linked Slack account get the email only.
     def incident_reports_slack_dm_user_id_list
-      incident_responders.filter_map(&:slack_id).uniq
+      incident_responders.pluck(:verified_slack_id).compact_blank.uniq
     end
 
     def incident_reports_custom_events=(value)
@@ -220,6 +240,19 @@ class Setting < ApplicationRecord
 
     def admin_help_slack_channel_id=(channel_id)
       set(ADMIN_HELP_SLACK_CHANNEL_ID, channel_id.to_s.strip)
+    end
+
+    # Every channel Attend itself posts to or keeps members in, including any
+    # that already holds incident reports. An event's participants must never
+    # be invited to one of these (Event#slack_channel_for_invites).
+    def internal_slack_channel_ids
+      [
+        admin_help_slack_channel_id, DEFAULT_ADMIN_HELP_SLACK_CHANNEL_ID,
+        org_support_slack_channel_id, DEFAULT_ORG_SUPPORT_SLACK_CHANNEL_ID,
+        SendIncidentToSlackJob::CONDUCT_CHANNEL_ID,
+        SendIncidentReportToSlackJob.channel_id,
+        *IncidentReport.where.not(slack_channel_id: nil).distinct.pluck(:slack_channel_id)
+      ].compact_blank.map { |id| id.strip.upcase }.uniq
     end
 
     # Counts from the last full sync, e.g. { "at" => ..., "added" => 3 }.

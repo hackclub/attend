@@ -48,14 +48,22 @@ module GoogleWallet
     def ticket_object
       @ticket_object ||= ::GoogleWallet::Resources::EventTicket::Object.new(
         attributes: object_attributes,
-        options: {
-          barcode: {
-            type: "QR_CODE",
-            value: CheckinCode.for(participant_event),
-            alternateText: participant.id.split("-").first.upcase
-          }
-        }
+        options: object_options
       )
+    end
+
+    # A pass already in someone's Wallet stops being a ticket when their
+    # registration is withdrawn, rejected or reopened.
+    def object_options
+      return { state: "INACTIVE" } unless participant_event.confirmed?
+
+      {
+        barcode: {
+          type: "QR_CODE",
+          value: CheckinCode.for(participant_event),
+          alternateText: participant.id.split("-").first.upcase
+        }
+      }
     end
 
     # Every attendee of an event shares one class, and pushing it is a GET and

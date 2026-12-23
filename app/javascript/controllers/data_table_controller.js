@@ -25,7 +25,8 @@ export default class extends Controller {
     filterLogic: { type: String, default: "and" },
     scanContexts: { type: Array, default: [] },
     groups: { type: Array, default: [] },
-    optionalDocuments: { type: Array, default: [] }
+    optionalDocuments: { type: Array, default: [] },
+    safeguardingFields: { type: Boolean, default: false }
   }
 
   connect() {
@@ -86,8 +87,7 @@ export default class extends Controller {
           </optgroup>
           <optgroup label="Health & Safety">
             <option value="has_anaphylaxis">Anaphylaxis Risk</option>
-            <option value="high_support">High Support</option>
-            <option value="freedom_waiver_granted">Freedom Waiver</option>
+            ${this.safeguardingFieldsValue ? html`<option value="high_support">High Support</option><option value="freedom_waiver_granted">Freedom Waiver</option>` : ""}
           </optgroup>
           <optgroup label="Check-In">
             <option value="scan_context">Scan Context</option>

@@ -1,4 +1,6 @@
 class Dashboard::MessagesController < ApplicationController
+  include RestrictsBannedUsers
+
   before_action :authenticate_user!
   before_action :require_participant
 

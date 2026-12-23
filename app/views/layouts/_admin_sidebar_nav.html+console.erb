@@ -43,8 +43,10 @@
       <%= nav_link.call("Change requests", admin_event_registration_change_requests_path(current_event), request.path.include?("/registration_change_requests"), :change_requests) %>
     <% end %>
     <%= nav_link.call("Incidents", admin_event_incidents_path(current_event), request.path.start_with?(admin_event_incidents_path(current_event)), :incidents) %>
-    <%= nav_link.call("Check-ins", admin_event_scans_path(current_event), request.path.include?("/scans"), :check_ins) %>
-    <% if current_event.travel_enabled? %>
+    <% if policy(current_event).view_participants? %>
+      <%= nav_link.call("Check-ins", admin_event_scans_path(current_event), request.path.include?("/scans"), :check_ins) %>
+    <% end %>
+    <% if current_event.travel_enabled? && policy(current_event).view_participants? %>
       <%= nav_link.call("Travel calendar", admin_event_travel_path(current_event), request.path == admin_event_travel_path(current_event), :travel) %>
     <% end %>
     <%# Shown while the module is on, and afterwards for as long as there are applications to look back at. %>
@@ -68,8 +70,8 @@
                             admin_event_api_access_path(current_event) ] %>
       <%= nav_link.call("Settings", edit_admin_event_path(current_event), settings_paths.include?(request.path), :settings) %>
     <% end %>
-    <%# Same gate as AuditLogsController#require_audit_access, so the link never dead-ends. %>
-    <% if current_user.global_admin? || current_user.event_role_assignments.exists?(role: :event_admin) %>
+    <%# Same gate as the audit log's own list, so the link never dead-ends. %>
+    <% if current_user.event_admin_for?(current_event) %>
       <%= nav_link.call("Event audit log", admin_audit_logs_path(event_id: current_event.id), request.path.start_with?("/admin/audit_logs") && params[:event_id] == current_event.id.to_s, :event_audit) %>
     <% end %>
   <% end %>
@@ -112,7 +114,9 @@
       <%= nav_link.call("People", admin_people_path, request.path.start_with?("/admin/people"), :people) %>
       <%= nav_link.call("Training", admin_training_path, request.path.start_with?("/admin/training"), :training) %>
 
-      <%= nav_link.call("Incidents", admin_incident_reports_path, request.path.start_with?("/admin/incidents"), :incident_reports) %>
+      <% if policy(IncidentReport).index? %>
+        <%= nav_link.call("Incidents", admin_incident_reports_path, request.path.start_with?("/admin/incidents"), :incident_reports) %>
+      <% end %>
       <% held_count = BroadcastReview.pending.count %>
       <%= nav_link.call(held_count.positive? ? "Held messages (#{held_count})" : "Held messages", admin_broadcast_reviews_path, request.path.start_with?("/admin/broadcast_reviews"), :messages) %>
       <%= nav_link.call("Conduct bans", admin_bans_path, request.path.start_with?("/admin/bans"), :bans) %>

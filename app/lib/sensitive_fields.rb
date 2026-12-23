@@ -56,6 +56,9 @@ module SensitiveFields
 
     *build("Travel", :pii, :address, %w[origin_address]),
 
+    # Links to signed files, which have phone numbers and dates of birth in them.
+    *build("Consent", :pii, :document, %w[document_url documents]),
+
     *build("User", :pii, :phone, %w[phone_number]),
 
     *build("StaffProfile", :pii, :name, %w[full_name]),
@@ -100,7 +103,7 @@ module SensitiveFields
   # become initials, everything else here is replaced outright.
   RESPONSE_KEYS = {
     initials: %w[
-      legal_name full_name preferred_name display_name participant_name
+      legal_name legal_first_name legal_last_name full_name preferred_name display_name participant_name
       guardian_name author sent_by reported_by last_updated_by assigned_to
       closed_by created_by from staff_names roommate_name occupant_name
       emergency_contact_name next_of_kin
@@ -115,6 +118,7 @@ module SensitiveFields
       address street_address address_line1 address_line2 mailing_address
       postal_code postcode zip zipcode city state
       passport_number national_id ip_address
+      public_profile_url
     ]
   }.transform_values(&:freeze).freeze
 

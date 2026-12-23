@@ -9,6 +9,7 @@ RSpec.describe "Admin::Integrations", type: :request do
       airtable_sync_source_id: "syncabc",
       airtable_sync_table_id: "tbltest",
       airtable_api_key: "key-test",
+      airtable_config_updated_by: admin,
       config: { "airtable_base_id" => "app-test" })
   end
 
@@ -44,7 +45,7 @@ RSpec.describe "Admin::Integrations", type: :request do
     end
 
     it "names the person who was emailed about the pause" do
-      saver = create(:user, name: "Sam Rivers")
+      saver = create(:event_role_assignment, event: event, user: create(:user, name: "Sam Rivers"), role: "ops").user
       event.update!(airtable_config_updated_by: saver)
       event.pause_airtable_sync!("HTTP 403: INVALID_PERMISSIONS")
 

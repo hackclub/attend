@@ -37,11 +37,21 @@
           consent: @consent,
           participant_event: @participant_event,
           upload_url: dashboard_upload_physical_document_path(@participant_event, @custom_document),
+          view_url_for: ->(upload) { dashboard_physical_upload_path(@participant_event, @custom_document, upload_id: upload.id) },
           remove_url_for: ->(upload) { dashboard_remove_physical_upload_path(@participant_event, @custom_document, upload_id: upload.id) } %>
       <div class="mt-6 text-center">
         <%= link_to "Back to Dashboard", dashboard_event_path(@participant_event), class: "text-blue-600 hover:underline" %>
       </div>
     <% end %>
+  <% elsif @missing_guardian %>
+    <div class="bg-blue-50 border border-blue-200 rounded-lg p-6 text-center">
+      <p class="text-gray-700 text-lg mb-2">We need your guardian's details first.</p>
+      <p class="text-gray-500">Your parent/guardian signs this document too, so we can prepare it once you've added them.</p>
+      <p class="mt-4"><%= link_to "Add guardian details", onboarding_step_path(step: "guardian", event_id: @event.id), class: "text-blue-600 hover:underline" %></p>
+    </div>
+    <div class="mt-6 text-center">
+      <%= link_to "Back to Dashboard", dashboard_event_path(@participant_event), class: "text-blue-600 hover:underline" %>
+    </div>
   <% elsif @preparing %>
     <% content_for :head do %>
       <meta http-equiv="refresh" content="3">

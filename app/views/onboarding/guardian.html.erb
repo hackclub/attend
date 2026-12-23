@@ -38,7 +38,11 @@
 
       <div>
         <%= f.label :guardian_phone, label_text("Guardian Phone Number", required: true), class: "portal-label" %>
-        <%= f.telephone_field :guardian_phone, value: @guardian.phone, class: "portal-input", required: true %>
+        <% guardian_phone_hidden = @guardian.phone.present? && @guardian.linked_outside?(@participant_event) %>
+        <%= f.telephone_field :guardian_phone, value: (@guardian.phone unless guardian_phone_hidden), class: "portal-input", required: !guardian_phone_hidden %>
+        <% if guardian_phone_hidden %>
+          <p class="mt-1 portal-hint text-sm">We already have this guardian's number (<%= guardian_phone_for_participant(@existing_gpe) %>). You can leave this blank.</p>
+        <% end %>
       </div>
 
       <div>

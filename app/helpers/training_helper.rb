@@ -123,6 +123,8 @@ module TrainingHelper
     case status.state
     when :not_required
       console_ui? ? tag.span("Not required", class: "cs-small cs-muted") : tag.span("Not required", class: "text-xs text-gray-400")
+    when :unconfirmed
+      tag.span("Shown once they confirm", class: console_ui? ? "cs-small cs-muted" : "text-xs text-gray-400")
     when :trained
       training_flag(:success, "Trained", title: status.awards.map { |a| "#{a.badge.name}: #{training_award_state_label(a)}" }.join("\n"))
     when :ineligible

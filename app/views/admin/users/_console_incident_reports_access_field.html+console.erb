@@ -1,0 +1,10 @@
+<%# Console-only: the incident report access switch on the add and edit user forms. Only rendered for someone who has that access themselves (see Admin::UsersController#can_grant_incident_reports_access?). %>
+<div class="cs-option mt-4">
+  <%= f.check_box :incident_reports_access, class: "cs-toggle", aria: { describedby: "user_incident_reports_access_description" } %>
+  <div>
+    <%= f.label :incident_reports_access, "Can access incident reports", class: "cs-option-label" %>
+    <p class="cs-option-description" id="user_incident_reports_access_description">
+      Reports to HQ at Incidents: reading them, commenting, posting to the fire department channel, the incident report settings and the Slack side panel. Only applies to global admins, and is cleared if they stop being one.
+    </p>
+  </div>
+</div>

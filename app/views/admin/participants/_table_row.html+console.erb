@@ -180,35 +180,39 @@
       <span class="cs-muted">No</span>
     <% end %>
   </td>
-  <td class="cs-secondary max-w-[120px] truncate" data-column="medical" title="<%= pe.medical&.medical_conditions %>">
-    <%= pe.medical&.medical_conditions.presence || "—" %>
-  </td>
-  <td class="cs-secondary max-w-[100px] truncate" data-column="medications" title="<%= pe.medical&.medications %>">
-    <%= pe.medical&.medications.presence || "—" %>
-  </td>
+  <% if can_view_full_medical? %>
+    <td class="cs-secondary max-w-[120px] truncate" data-column="medical" title="<%= pe.medical&.medical_conditions %>">
+      <%= pe.medical&.medical_conditions.presence || "—" %>
+    </td>
+    <td class="cs-secondary max-w-[100px] truncate" data-column="medications" title="<%= pe.medical&.medications %>">
+      <%= pe.medical&.medications.presence || "—" %>
+    </td>
+  <% end %>
   <td class="whitespace-nowrap" data-column="accessibility">
     <% acc = pe.accessibility %>
-    <% has_access = acc && (acc.uses_wheelchair || acc.step_free_required || acc.needs_captioning || acc.needs_sign_language || acc.has_adhd || acc.has_autism || acc.has_dyslexia || acc.mobility_needs.present? || acc.sensory_needs.present? || acc.other_needs.present?) %>
+    <% has_access = acc && (acc.uses_wheelchair || acc.step_free_required || acc.needs_captioning || acc.needs_sign_language || (can_view_full_medical? && (acc.has_adhd || acc.has_autism || acc.has_dyslexia)) || acc.mobility_needs.present? || acc.sensory_needs.present? || acc.other_needs.present?) %>
     <% if has_access %>
       <span title="Has accessibility needs"><%= cs_badge("Yes", "blue") %></span>
     <% else %>
       <span class="cs-muted">No</span>
     <% end %>
   </td>
-  <td class="whitespace-nowrap" data-column="high_support">
-    <% if pe.safeguarding_info&.high_support? %>
-      <%= cs_badge("Yes", "blue") %>
-    <% else %>
-      <span class="cs-muted">No</span>
-    <% end %>
-  </td>
-  <td class="whitespace-nowrap" data-column="freedom">
-    <% if pe.safeguarding_info&.freedom_waiver_granted %>
-      <%= cs_status(:success, "Yes") %>
-    <% else %>
-      <span class="cs-muted">No</span>
-    <% end %>
-  </td>
+  <% if can_view_safeguarding? %>
+    <td class="whitespace-nowrap" data-column="high_support">
+      <% if pe.safeguarding_info&.high_support? %>
+        <%= cs_badge("Yes", "blue") %>
+      <% else %>
+        <span class="cs-muted">No</span>
+      <% end %>
+    </td>
+    <td class="whitespace-nowrap" data-column="freedom">
+      <% if pe.safeguarding_info&.freedom_waiver_granted %>
+        <%= cs_status(:success, "Yes") %>
+      <% else %>
+        <span class="cs-muted">No</span>
+      <% end %>
+    </td>
+  <% end %>
   <td class="whitespace-nowrap" data-column="waiver">
     <% if pe.waiver_signed? %>
       <%= cs_status(:success, "Signed") %>
@@ -257,7 +261,7 @@
     <% last_scan = pe.scans.max_by(&:scanned_at) %>
     <% if last_scan %>
       <div><%= cs_relative_time(last_scan.scanned_at) %></div>
-      <div class="cs-small cs-muted"><%= last_scan.scan_context.name %> · <%= last_scan.user.name %></div>
+      <div class="cs-small cs-muted"><%= last_scan.scan_context.name %> · <%= worker_name(last_scan.user) %></div>
     <% else %>
       <span class="cs-muted">—</span>
     <% end %>

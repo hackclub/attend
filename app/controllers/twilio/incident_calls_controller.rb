@@ -52,7 +52,17 @@ module Twilio
 
     def greeting
       "This is Attend. A new emergency incident report was created at #{@incident_report.event_name}. " \
-        "Press 1 to acknowledge, or press 2 to hear more information."
+        "#{others_waiting_message}Press 1 to acknowledge, or press 2 to hear more information."
+    end
+
+    # Reports that came in close together share one round of calls.
+    def others_waiting_message
+      others = @incident_report.reports_rung_together.includes(:event).to_a
+      return if others.empty?
+
+      events = others.map(&:event_name).uniq
+      "#{others.size} more emergency #{"report".pluralize(others.size)} came in at the same time, " \
+        "for #{events.first(3).to_sentence}. Open Attend to read #{others.one? ? "it" : "them"}. "
     end
 
     def more_info_message

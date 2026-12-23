@@ -79,7 +79,7 @@ RSpec.describe "Admin console form validation", type: :request do
       expect(validated_form?).to be(true)
       expect(inline_error("event_name")).to eq("Event name is required.")
       expect(inline_error("event_support_email")).to eq(
-        "Enter an email address ending in @hackclub.com, @events.hackclub.com, or @haven.hackclub.com."
+        "Enter an email address ending in @hackclub.com, @events.hackclub.com, or @cocoa.hackclub.com."
       )
       expect(form_alert).to be_nil
       expect_no_top_summary

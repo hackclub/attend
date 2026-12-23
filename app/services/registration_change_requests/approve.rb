@@ -7,6 +7,8 @@ module RegistrationChangeRequests
     SHARED_IDENTITY_FOLLOW_UP = "This identity is shared across events with signed registrations. " \
       "Staff must review and reset every affected registration before applying it.".freeze
 
+    OWN_REGISTRATION = "This request is about your own registration, so another admin has to approve it.".freeze
+
     def self.call(request:, reviewer:)
       new(request: request, reviewer: reviewer).call
     end
@@ -17,6 +19,8 @@ module RegistrationChangeRequests
     end
 
     def call
+      raise ArgumentError, OWN_REGISTRATION if reviewer.staffing_own_registration?(request.participant)
+
       result = nil
 
       RegistrationChangeRequest.transaction do
@@ -116,6 +120,7 @@ module RegistrationChangeRequests
       validate_guardian_separation!(guardian, request.participant_event.participant)
       email_changed = guardian.email_changed?
       guardian.save!
+      Guardians::Update.tell_old_address(link)
 
       relationship = details.changes["relationship"].to_s.squish
       link.update!(relationship: relationship) if relationship.present?

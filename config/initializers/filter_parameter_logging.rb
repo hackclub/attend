@@ -2,6 +2,7 @@ Rails.application.config.filter_parameters += [
   # Authentication & security
   :passw, :email, :secret, :token, :_key, :crypt, :salt, :certificate, :otp, :ssn,
   /\Acode\z/, # OAuth authorization codes (ConnectedAccountsController)
+  /\Ainvite\z/, # the token in a participant's invitation link (OnboardingController)
 
   # Identity fields
   :name, :first_name, :last_name, :legal_first_name, :legal_last_name, :preferred_name,
@@ -46,6 +47,11 @@ Rails.application.config.filter_parameters += [
 
   # Legal
   :code_of_conduct_signature,
+
+  # Slack interactivity (Api::V1::SlackInteractionsController): one JSON string
+  # holding whatever was typed in Slack, incident report comments included,
+  # and Slack's legacy verification token
+  /\Apayload\z/,
 
   # Catch-all for notes fields
   /_notes\z/

@@ -22,14 +22,16 @@ RSpec.describe "Admin::Passports", type: :request do
     end
 
     it "returns a badge URL for the NFC bridge's URI record" do
-      owner.update!(slack_user_id: "U0FAKE123")
+      owner.update!(oidc_claims: { "slack_id" => "U0FAKE123" }, slack_user_id: "U0COLLEAGUE")
 
       post admin_user_passports_path(owner)
 
       expect(response.parsed_body.fetch("badge_url")).to eq("https://badge.hackclub.com/t/U0FAKE123")
     end
 
-    it "falls back to the Attend root when the user has no Slack ID" do
+    it "falls back to the Attend root when the user has no Slack ID but a typed one" do
+      owner.update!(slack_user_id: "U0COLLEAGUE")
+
       post admin_user_passports_path(owner)
 
       expect(response.parsed_body.fetch("badge_url")).to eq(root_url)

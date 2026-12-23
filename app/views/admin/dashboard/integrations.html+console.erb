@@ -18,7 +18,7 @@
     </div>
     <div class="cs-container-body">
       <%= cs_form_field f, :slack_channel_id, label: "Channel ID", optional: true,
-            description: "The private channel participants are invited to after linking Slack. In Slack, open the channel details and scroll to the bottom to find the ID.",
+            description: "The private channel participants are invited to after linking Slack. In Slack, open the channel details and scroll to the bottom to find the ID. You need to be in the channel yourself, and so does the Hack Club Attend bot.",
             constraint: "For example: C0123456789" do |aria| %>
         <%= f.text_field :slack_channel_id, class: "cs-input font-mono", **aria %>
       <% end %>
@@ -38,7 +38,9 @@
         <p class="cs-container-description">Mirror of participant data in an Airtable table</p>
       </div>
       <div class="cs-actions">
-        <% if @airtable_sync_paused %>
+        <% if @airtable_owner_lost %>
+          <%= cs_status(:warning, "Stopped") %>
+        <% elsif @airtable_sync_paused %>
           <%= cs_status(:warning, "Paused") %>
         <% elsif @airtable_sync_stale %>
           <%= cs_status(:error, "Stale") %>
@@ -126,12 +128,29 @@
         <div class="border-t border-(--cs-border-divider-secondary) pt-4 cs-stack">
           <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
             <h3 class="cs-h3">Sync status</h3>
-            <button type="submit" form="airtable-sync-now-form" class="cs-btn whitespace-nowrap shrink-0 self-start">
-              <%= @airtable_sync_paused ? "Resume & Sync Now" : "Sync Now" %>
-            </button>
+            <% unless @airtable_owner_lost %>
+              <button type="submit" form="airtable-sync-now-form" class="cs-btn whitespace-nowrap shrink-0 self-start">
+                <%= @airtable_sync_paused ? "Resume & Sync Now" : "Sync Now" %>
+              </button>
+            <% end %>
           </div>
 
-          <% if @airtable_sync_paused %>
+          <% if @airtable_blank_columns && !@airtable_owner_lost %>
+            <div class="cs-alert">
+              <%= cs_status_icon(:info) %>
+              <p>
+                These columns are left blank, because an event admin didn't set up this sync: <%= @airtable_blank_columns.to_sentence %>.
+                To fill them in, an event admin has to <%= @airtable_connection ? "reconnect Airtable" : "connect Airtable or save a token" %>.
+              </p>
+            </div>
+          <% end %>
+
+          <% if @airtable_owner_lost %>
+            <div class="cs-alert cs-alert-warning">
+              <%= cs_status_icon(:warning) %>
+              <p><%= Admin::DashboardController::AIRTABLE_OWNER_LOST %></p>
+            </div>
+          <% elsif @airtable_sync_paused %>
             <div class="cs-alert cs-alert-warning">
               <%= cs_status_icon(:warning) %>
               <div>
@@ -184,7 +203,7 @@
             </div>
           <% end %>
 
-          <% if @airtable_sync_error %>
+          <% if @airtable_sync_error && !@airtable_owner_lost %>
             <div class="cs-alert cs-alert-error">
               <%= cs_status_icon(:error) %>
               <div class="min-w-0">
@@ -215,7 +234,7 @@
             <div>
               <dt class="cs-kv-label">Schedule</dt>
               <dd class="cs-kv-value">
-                <% if @airtable_sync_paused %>
+                <% if @airtable_sync_paused || @airtable_owner_lost %>
                   Automatic syncing is stopped until these settings are saved again
                 <% else %>
                   Syncs automatically every 5 minutes and whenever these settings are saved. If Airtable rejects these settings, syncing pauses until they are fixed.

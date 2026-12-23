@@ -254,4 +254,71 @@ RSpec.describe "Admin::Users", type: :request do
       expect(response.body).not_to include("isn't linked to this account")
     end
   end
+
+  describe "incident report access" do
+    let(:gatekeeper) do
+      User.create!(email: "ga-gatekeeper@example.com", name: "Fake Gatekeeper",
+        global_role: "global_admin", incident_reports_access: true)
+    end
+    let(:colleague) { User.create!(email: "ga-colleague@example.com", name: "Fake Colleague", global_role: "global_admin") }
+
+    it "lets someone with access grant it to another global admin" do
+      sign_in gatekeeper
+
+      get edit_admin_user_path(colleague)
+      expect(response.body).to include("Can access incident reports")
+
+      patch admin_user_path(colleague), params: { user: { incident_reports_access: "1" } }
+      expect(colleague.reload.incident_reports_access?).to be(true)
+    end
+
+    it "lets someone with access grant it when adding a user" do
+      sign_in gatekeeper
+
+      post admin_users_path, params: { user: { email: "ga-new@example.com", global_role: "global_admin", incident_reports_access: "1" } }
+      expect(User.find_by(email: "ga-new@example.com").incident_reports_access?).to be(true)
+    end
+
+    it "doesn't let a global admin without access grant it, even to themselves" do
+      sign_in colleague
+
+      get edit_admin_user_path(colleague)
+      expect(response.body).not_to include("Can access incident reports")
+
+      patch admin_user_path(colleague), params: { user: { incident_reports_access: "1" } }
+      expect(colleague.reload.incident_reports_access?).to be(false)
+
+      post admin_users_path, params: { user: { email: "ga-sneaky@example.com", global_role: "global_admin", incident_reports_access: "1" } }
+      expect(User.find_by(email: "ga-sneaky@example.com").incident_reports_access?).to be(false)
+    end
+
+    it "doesn't let anyone take away their own access" do
+      sign_in gatekeeper
+
+      get edit_admin_user_path(gatekeeper)
+      expect(response.body).not_to include("Can access incident reports")
+
+      patch admin_user_path(gatekeeper), params: { user: { incident_reports_access: "0" } }
+      expect(gatekeeper.reload.incident_reports_access?).to be(true)
+    end
+
+    it "clears access when someone stops being a global admin" do
+      colleague.update!(incident_reports_access: true)
+      sign_in gatekeeper
+
+      patch admin_user_path(colleague), params: { user: { global_role: "read_only", incident_reports_access: "1" } }
+      expect(colleague.reload).to have_attributes(global_role: "read_only", incident_reports_access: false)
+    end
+
+    it "keeps a global admin without access out of the incident reports" do
+      create(:incident_report)
+      sign_in colleague
+
+      get admin_incident_reports_path
+      expect(response).not_to have_http_status(:ok)
+
+      get admin_users_path
+      expect(response.body).not_to include(admin_incident_reports_path)
+    end
+  end
 end

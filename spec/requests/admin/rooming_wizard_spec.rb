@@ -23,6 +23,31 @@ RSpec.describe "Admin::RoomingWizard", type: :request do
     end
   end
 
+  describe "the group tabs" do
+    let!(:group) { create(:group, event: event) }
+
+    before { event.update!(groups_enabled: true) }
+
+    def tab_links
+      Nokogiri::HTML(response.body).css("[aria-labelledby=rooming-group-filter-label] a").map { |a| a["href"] }
+    end
+
+    it "link to this page whatever the address carries" do
+      get setup_admin_event_rooming_wizard_path(event.slug), params: { script_name: "//elsewhere.example.com", group_id: group.id }
+
+      setup_path = setup_admin_event_rooming_wizard_path(event.slug)
+      expect(tab_links).to eq([ setup_path, "#{setup_path}?group_id=#{group.id}" ])
+    end
+
+    it "keep the stay being worked on" do
+      stay = event.rooming_contexts.create!(name: "Night after", kind: "post_event")
+
+      get setup_admin_event_rooming_wizard_path(event.slug, stay_id: stay.id)
+
+      expect(tab_links).to all(include(stay.id))
+    end
+  end
+
   describe "POST manual_assign" do
     it "continues to assignments without changing existing assignments" do
       participant_event = create(:participant_event, event: event)
@@ -218,6 +243,15 @@ RSpec.describe "Admin::RoomingWizard", type: :request do
 
       expect(response.body).to include("Post 201")
       expect(response.body).not_to include("Main 101")
+    end
+
+    it "exports a name that looks like a formula as text" do
+      participant_event.participant.update!(legal_first_name: "=1+1")
+      RoomAssignment.create!(room: post_room, participant_event: participant_event)
+
+      get export_csv_admin_event_rooming_wizard_path(event.slug, stay_id: post_event.id, format: :csv)
+
+      expect(CSV.parse(response.body).last[1]).to eq("'=1+1")
     end
   end
 

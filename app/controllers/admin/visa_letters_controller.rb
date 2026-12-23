@@ -1,7 +1,7 @@
 module Admin
   # An event's visa letter applications, for its admins to review: approve
   # (the letter is generated and emailed), reject soft or hard, soften a
-  # hard rejection, and resend a letter.
+  # hard rejection, resend a letter, and invalidate one already sent.
   # Applicants' details are passport-grade, so opening one is audit-logged.
   class VisaLettersController < BaseController
     before_action :set_event
@@ -59,6 +59,22 @@ module Admin
       redirect_to admin_event_visa_letter_path(@event, @application), alert: e.message.upcase_first
     rescue ActiveRecord::RecordInvalid
       redirect_to admin_event_visa_letter_path(@event, @application), alert: "Rejection reason is required."
+    end
+
+    # Withdraws a sent letter, soft (they correct their details and send them
+    # for review again) or hard. They're emailed the reason.
+    def invalidate_letter
+      @record = @application
+      reason = params[:invalidation_reason].presence
+      type = params[:invalidation_type] == "hard" ? :hard : :soft
+      @application.invalidate_letter!(by: current_user, reason: reason, type: type, notes: params[:admin_notes])
+      VisaLetterMailer.letter_invalidated(application: @application).deliver_later
+      label = @application.hard_rejected? ? "invalidated" : "invalidated, and their form reopened for corrections"
+      redirect_to admin_event_visa_letter_path(@event, @application), notice: "Letter #{label}. The applicant will be notified."
+    rescue VisaLetterApplication::InvalidTransition => e
+      redirect_to admin_event_visa_letter_path(@event, @application), alert: e.message.upcase_first
+    rescue ActiveRecord::RecordInvalid
+      redirect_to admin_event_visa_letter_path(@event, @application), alert: "A reason is required."
     end
 
     def downgrade_rejection

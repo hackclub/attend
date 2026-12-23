@@ -77,6 +77,21 @@ RSpec.describe EventSeries, type: :model do
       expect(build(:event_series, contact_email: "sunbeam@hackclub.com")).to be_valid
       expect(build(:event_series, contact_email: "")).to be_valid
     end
+
+    it "takes only the domains an event's support email may use" do
+      series = build(:event_series, contact_email: "sunbeam@example.com")
+
+      expect(series).not_to be_valid
+      expect(series.errors[:contact_email]).to eq([ "must be a #{Event::SUPPORT_EMAIL_DOMAINS_SENTENCE} address" ])
+      expect(build(:event_series, contact_email: " Sunbeam@Events.HackClub.com ")).to be_valid
+    end
+
+    it "lets a series that already holds another address save its other settings" do
+      series = create(:event_series)
+      series.update_columns(contact_email: "sunbeam@example.com")
+
+      expect(series.reload.update(name: "Sunbeam")).to be(true)
+    end
   end
 
   describe "Event#effective_support_email" do
@@ -93,6 +108,14 @@ RSpec.describe EventSeries, type: :model do
       event = create(:event, event_series: series)
       event.update_column(:support_email, nil)
       expect(event.effective_support_email).to eq("series@hackclub.com")
+    end
+
+    it "never sends from a series address on another domain" do
+      event = create(:event, event_series: series)
+      event.update_column(:support_email, nil)
+      series.update_columns(contact_email: "series@example.com")
+
+      expect(event.reload.effective_support_email).to eq("team@hackclub.com")
     end
 
     it "defaults to team@hackclub.com when neither is set" do

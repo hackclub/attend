@@ -94,9 +94,15 @@
     <% if entry[:direction] == "inbound" %>
       <div class="flex flex-wrap items-center gap-2 sm:max-w-52 sm:justify-end">
         <%= cs_status(pickup_status, pickup_label) %>
-        <% if awaiting_pickup %>
+        <% if awaiting_pickup && @can_manage_travel %>
           <%= button_to "Pickup not needed",
                         dismiss_pickup_admin_event_travel_path(current_event),
+                        method: :post,
+                        params: { travel_id: entry[:id] },
+                        class: "cs-btn" %>
+        <% elsif entry[:pickup_state] == :pickup_not_needed && @can_manage_travel %>
+          <%= button_to "Pickup needed",
+                        restore_pickup_admin_event_travel_path(current_event),
                         method: :post,
                         params: { travel_id: entry[:id] },
                         class: "cs-btn" %>

@@ -27,9 +27,10 @@ RSpec.describe "onboarding invitation entry", type: :request do
     expect(response.body).to include("trailblazer@hackclub.com")
   end
 
-  it "prefills Hack Club Auth's signup form from the invitation" do
-    create(:participant, email: "invited@example.com", legal_first_name: "Dana", legal_last_name: "Lee",
-      date_of_birth: Date.new(2009, 4, 2), country_of_residence: "United States")
+  it "prefills Hack Club Auth's signup form from the invitation alone" do
+    create(:participant, email: "invited@example.com", legal_first_name: "Daniel", legal_last_name: "Example",
+      date_of_birth: Date.new(2009, 4, 2), phone: "+12025550143", country_of_residence: "United States")
+    invitation.update!(name: "Dana Lee")
     get onboarding_path(invite: invitation.token)
 
     post user_hack_club_omniauth_authorize_path
@@ -39,8 +40,9 @@ RSpec.describe "onboarding invitation entry", type: :request do
     expect(uri.host).to eq("auth.hackclub.com")
     expect(query).to include(
       "login_hint" => "invited@example.com", "email" => "invited@example.com",
-      "first_name" => "Dana", "last_name" => "Lee", "birthday" => "2009-04-02", "country" => "US"
+      "first_name" => "Dana", "last_name" => "Lee"
     )
+    expect(query.keys).not_to include("birthday", "phone_number", "country")
   end
 
   it "returns a matching account to the invited event after authentication" do
@@ -101,6 +103,78 @@ RSpec.describe "onboarding invitation entry", type: :request do
     expect(response).to redirect_to(onboarding_welcome_path(event_id: event.id))
     expect(participant.reload.user).to eq(user)
     expect(participant.phone).to eq("call the office")
+  end
+
+  it "links the oldest of several unclaimed records with the same email" do
+    newer = create(:participant, email: invitation.email, user: nil, created_at: 1.day.ago)
+    older = create(:participant, email: invitation.email, user: nil, created_at: 2.days.ago)
+    user = create(:user, email: invitation.email)
+    sign_in user
+
+    get onboarding_path(invite: invitation.token)
+
+    expect(older.reload.user).to eq(user)
+    expect(newer.reload.user).to be_nil
+  end
+
+  # Staff, API keys and guardian links can all put someone else's address on
+  # a participant, so a matching email can't be what decides who owns it.
+  describe "a participant with this email that belongs to another account" do
+    let(:owner) { create(:user, email: "owner@example.com") }
+    let!(:owned) do
+      create(:participant, email: invitation.email, user: owner, legal_first_name: "Robin", date_of_birth: Date.new(2008, 1, 15))
+    end
+    let(:user) { create(:user, email: invitation.email) }
+
+    before { sign_in user }
+
+    it "stays with its owner, and the new account gets a record of its own" do
+      expect {
+        get onboarding_path(invite: invitation.token)
+      }.to change(Participant, :count).by(1)
+
+      expect(response).to redirect_to(onboarding_welcome_path(event_id: event.id))
+      expect(owned.reload.user).to eq(owner)
+      expect(owned.participant_events).to be_empty
+      expect(user.reload.participant).not_to eq(owned)
+      expect(user.participant).to have_attributes(email: invitation.email, date_of_birth: nil)
+      expect(user.participant.legal_first_name).not_to eq("Robin")
+      expect(user.participant.participant_events.sole.event).to eq(event)
+    end
+
+    it "doesn't open its registration through a direct link to the event" do
+      registration = create(:participant_event, participant: owned, event: event)
+      invitation.destroy!
+
+      get onboarding_path(event_id: event.id)
+
+      expect(response).to redirect_to(dashboard_path)
+      expect(owned.reload.user).to eq(owner)
+      expect(registration.reload.participant).to eq(owned)
+    end
+
+    it "doesn't resume its registration from an accepted invitation" do
+      create(:participant_event, participant: owned, event: event)
+      invitation.update!(accepted_at: 1.day.ago)
+
+      expect {
+        get onboarding_path(invite: invitation.token)
+      }.to not_change(Participant, :count).and not_change(ParticipantEvent, :count)
+
+      expect(response).to have_http_status(:gone)
+      expect(owned.reload.user).to eq(owner)
+    end
+
+    it "is passed over for an unclaimed record with the same email" do
+      imported = create(:participant, email: invitation.email, user: nil)
+
+      expect {
+        get onboarding_path(invite: invitation.token)
+      }.not_to change(Participant, :count)
+
+      expect(imported.reload.user).to eq(user)
+      expect(owned.reload.user).to eq(owner)
+    end
   end
 
   it "explains an account mismatch before linking or creating records" do

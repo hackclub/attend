@@ -33,6 +33,16 @@ RSpec.describe InviteToEventSlackChannelJob, type: :job do
     expect(slack_service).not_to have_received(:invite_to_channel)
   end
 
+  it "never invites anyone to one of Attend's own channels" do
+    allow(slack_service).to receive(:invite_to_channel)
+    pe = registration
+    pe.event.update_columns(slack_channel_id: SendIncidentToSlackJob::CONDUCT_CHANNEL_ID)
+
+    described_class.perform_now(pe.id)
+
+    expect(slack_service).not_to have_received(:invite_to_channel)
+  end
+
   it "retries when Slack rate-limits it" do
     allow(slack_service).to receive(:invite_to_channel).and_raise(SlackService::RateLimited.new(30))
     pe = registration

@@ -56,6 +56,9 @@
       </div>
       <div class="cs-container-body">
         <%= render "admin/users/console_global_role_field", f: f %>
+        <% if can_grant_incident_reports_access?(@user) %>
+          <%= render "admin/users/console_incident_reports_access_field", f: f %>
+        <% end %>
       </div>
     </section>
 

@@ -11,6 +11,7 @@ class ApplicationController < ActionController::Base
   stale_when_importmap_changes
 
   before_action :reset_query_counter
+  before_action :keep_credential_out_of_referrer
   before_action :check_maintenance_mode
   before_action :check_impersonation_timeout
   before_action :preserve_invitation_token_for_sign_out
@@ -55,6 +56,12 @@ class ApplicationController < ActionController::Base
   end
 
   private
+
+  # The next page gets our origin but not this address when the address is a
+  # way in: analytics there would record it as the referrer.
+  def keep_credential_out_of_referrer
+    response.headers["Referrer-Policy"] = "strict-origin" if CredentialPaths.private_page?(request)
+  end
 
   # Where a signed-in person starts out: the admin for anyone who can use it
   # (User#admin? — global admins, event staff, series owners and organizers),
@@ -103,9 +110,13 @@ class ApplicationController < ActionController::Base
   end
 
   def preserve_invitation_token_for_sign_out
-    return unless devise_controller? && action_name == "destroy"
+    return unless signing_out?
 
     request.env["attend.invitation_token"] = session[:invitation_token]
+  end
+
+  def signing_out?
+    devise_controller? && action_name == "destroy"
   end
 
   def set_current_attributes
@@ -159,31 +170,59 @@ class ApplicationController < ActionController::Base
     session[:impersonator_user_id].present?
   end
 
+  # nil once the admin has been signed out everywhere: the way back to their
+  # account is a session of theirs like any other.
   def impersonator
     @impersonator ||= User.find_by(id: session[:impersonator_user_id])
+      &.then { |user| user if user.session_version == session[:impersonator_session_version] }
+  end
+
+  # Hands the browser back to the admin. Their session is as old as it was
+  # before the impersonation; this isn't a new sign-in.
+  def return_to_impersonator
+    admin = impersonator
+    signed_in_at = session[:impersonator_signed_in_at]
+    clear_impersonation
+    sign_in(:user, admin)
+    SessionLifetime.stamp(request.env["warden"], signed_in_at) if signed_in_at
+  end
+
+  def clear_impersonation
+    session.delete(:impersonator_user_id)
+    session.delete(:impersonator_signed_in_at)
+    session.delete(:impersonator_session_version)
+    session.delete(:impersonation_started_at)
   end
 
   def check_impersonation_timeout
     return unless impersonating?
     # Skip during impersonation management actions
     return if self.class.name.include?("ImpersonationsController")
+    # Someone pressing Sign out gets signed out, not handed back the admin
+    # account: Devise clears the whole session, impersonation included.
+    return if signing_out?
+
+    # The impersonated session has already ended (their account is gone, or it
+    # was signed out everywhere), so there is nothing left to come back from.
+    if current_user.nil?
+      clear_impersonation
+      return
+    end
 
     started_at = session[:impersonation_started_at]
     timeout = IMPERSONATION_TIMEOUT
 
-    if started_at.blank? || Time.at(started_at) < timeout.ago
+    if started_at.blank? || Time.at(started_at) < timeout.ago || impersonator.nil?
       impersonator_user = impersonator
       impersonated_user_id = current_user&.id
 
       Rails.logger.warn("[Security] Impersonation expired: admin=#{impersonator_user&.id} target=#{impersonated_user_id} ip=#{request.remote_ip}")
 
-      session.delete(:impersonator_user_id)
-      session.delete(:impersonation_started_at)
-
       if impersonator_user&.global_admin?
-        sign_in(:user, impersonator_user)
+        return_to_impersonator
         flash[:alert] = "Your impersonation session has expired."
       else
+        clear_impersonation
         sign_out(:user)
         flash[:alert] = "Your session has expired. Please sign in again."
       end

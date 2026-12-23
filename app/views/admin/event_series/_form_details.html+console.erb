@@ -26,9 +26,10 @@
     <% end %>
 
     <%= cs_form_field f, :contact_email, label: "Contact email", optional: true,
-          messages: { invalid: "Enter a valid email address." },
-          constraint: "The sender and reply-to for emails from events in this series that don't set their own support email. Defaults to team@hackclub.com when neither is set." do |aria| %>
-      <%= f.email_field :contact_email, class: "cs-input", **aria %>
+          messages: { invalid: "Enter an email address ending in #{Event::SUPPORT_EMAIL_DOMAINS_SENTENCE}." },
+          constraint: "The sender and reply-to for emails from events in this series that don't set their own support email. Use a #{Event::SUPPORT_EMAIL_DOMAINS_SENTENCE} address. Defaults to team@hackclub.com when neither is set." do |aria| %>
+      <%= f.email_field :contact_email, class: "cs-input",
+            data: { cs_allowed_domains: Event::SUPPORT_EMAIL_DOMAINS.to_json, cs_domain_message: "Enter an email address ending in #{Event::SUPPORT_EMAIL_DOMAINS_SENTENCE}." }, **aria %>
     <% end %>
   </div>
   <%= cs_settings_save f if local_assigns[:save] %>

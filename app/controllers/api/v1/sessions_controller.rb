@@ -1,7 +1,10 @@
 module Api
   module V1
     class SessionsController < ActionController::API
+      include RefusesBannedUsers
+
       before_action :authenticate_token!, only: [ :destroy, :refresh ]
+      before_action :refuse_banned_user, only: :refresh
 
       def create
         user = authenticate_user_from_session
@@ -10,6 +13,8 @@ module Api
           render json: { error: "Invalid session or user not found" }, status: :unauthorized
           return
         end
+
+        return render_banned if banned_from_app?(user)
 
         mobile_token = MobileToken.generate_for(
           user,
@@ -105,10 +110,8 @@ module Api
         identity = user_info["identity"] || {}
 
         # Find or create user
-        user = User.find_by(hack_club_account_id: identity["id"])
         # users.email is stored downcased; the identity's address may not be.
-        primary_email = identity["primary_email"].to_s.strip.downcase
-        user ||= User.find_by(email: primary_email) if primary_email.present?
+        user = User.find_for_hack_club_account(identity["id"], identity["primary_email"].to_s.strip.downcase)
 
         if user
           user.update(hack_club_account_id: identity["id"]) unless user.hack_club_account_id
@@ -116,6 +119,8 @@ module Api
         else
           nil # Don't auto-create users for mobile - they must exist
         end
+      rescue User::HackClubAccountMismatch
+        nil
       rescue Faraday::Error, JSON::ParserError => e
         Rails.logger.error("OAuth code exchange failed: #{e.message}")
         nil

@@ -98,6 +98,55 @@ RSpec.describe VisaLetterApplication do
     end
   end
 
+  describe "#invalidate_letter!" do
+    let(:application) { create(:visa_letter_application, event: event, full_name: "Ada Exampel") }
+
+    before do
+      application.approve!(by: reviewer)
+      application.issue_letter!
+    end
+
+    it "withdraws a sent letter, lets them correct it, and issues it again under the same reference with a new code" do
+      reference, code = application.reference_number, application.verification_code
+
+      application.invalidate_letter!(by: reviewer, reason: "Your name doesn't match your passport.")
+      expect(application.reload).to be_soft_rejected
+      expect(application).to be_letter_invalidated
+      expect(application).to have_attributes(reviewed_by: reviewer, rejection_reason: "Your name doesn't match your passport.")
+
+      application.resubmit!({ full_name: "Ada Example" })
+      expect(application.reload).to have_attributes(status: "pending", full_name: "Ada Example", letter_sent_at: nil)
+      expect(application).not_to be_letter_invalidated
+
+      application.approve!(by: reviewer)
+      application.issue_letter!
+      expect(application.reload).to have_attributes(status: "letter_sent", full_name: "Ada Example",
+        reference_number: reference, withdrawn_verification_codes: [ code ])
+      expect(application.verification_code).to match(/\A[0-9A-F]{32}\z/)
+      expect(application.verification_code).not_to eq(code)
+    end
+
+    it "can withdraw it for good" do
+      application.invalidate_letter!(by: reviewer, reason: "Not attending.", type: :hard)
+
+      expect(application.reload).to be_hard_rejected
+      expect { application.resubmit!({}) }.to raise_error(described_class::InvalidTransition)
+    end
+
+    it "needs a reason, and a sent letter" do
+      expect { application.invalidate_letter!(by: reviewer, reason: "") }.to raise_error(ActiveRecord::RecordInvalid)
+
+      pending_application = create(:visa_letter_application, event: event)
+      expect { pending_application.invalidate_letter!(by: reviewer, reason: "Typo") }.to raise_error(described_class::InvalidTransition)
+    end
+
+    it "isn't how a rejection that never had a letter reads" do
+      rejected = create(:visa_letter_application, event: event).tap { |app| app.reject!(by: reviewer, reason: "Duplicate") }
+
+      expect(rejected).not_to be_letter_invalidated
+    end
+  end
+
   describe "#issue_letter!" do
     let(:application) { create(:visa_letter_application, event: event).tap { |a| a.approve!(by: reviewer) } }
 

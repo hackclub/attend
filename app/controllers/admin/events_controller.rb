@@ -254,6 +254,7 @@ module Admin
         :accommodation_enabled,
         :roommate_preferences_enabled,
         :guardian_invites_locked,
+        :emails_paused,
         :onboarding_invites_held,
         :nfc_badges_enabled,
         :nfc_badge_write_on_checkin_enabled,
@@ -266,11 +267,32 @@ module Admin
       unless action_name == "create" || current_user.global_admin?
         permitted = permitted.except(:event_series_id)
       end
+      # Whoever creates an event sets its dates; after that they decide who
+      # counts as a minor (EventPolicy#change_dates?).
+      unless action_name == "create" || policy(@event).change_dates?
+        permitted = permitted.except(:starts_at, :ends_at, :timezone)
+      end
       # Who can apply for visa letters is an event admin's call, as on the
       # visa letter settings page. Whoever creates an event is one.
       unless action_name == "create" || policy(@event).review_visa_letters?
         permitted = permitted.except(:visa_letters)
       end
+      unless action_name == "create" || policy(@event).change_support_email?
+        permitted = permitted.except(:support_email)
+      end
+      # These are also set on pages with a narrower bar than update?, which a
+      # save here mustn't get around: waivers and account linking are the
+      # integrations page's, and releasing held invitations emails everyone.
+      unless action_name == "create" || policy(@event).manage_integrations?
+        permitted = permitted.except(:freedom_waivers_enabled, :guardian_invites_locked,
+          :github_linking, :itch_linking, :github_help_url, :itch_help_url)
+      end
+      unless action_name == "create" || policy(@event).invite_participants?
+        permitted = permitted.except(:onboarding_invites_held)
+      end
+      # Pausing an event's email silences waivers and guardian invites, so
+      # only global admins can flip it.
+      permitted = permitted.except(:emails_paused) unless current_user.global_admin?
       permitted
     end
   end

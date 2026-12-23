@@ -28,8 +28,12 @@ Sentry.init do |config|
     if hint[:exception].is_a?(Pundit::NotAuthorizedError)
       nil
     else
-      event
+      CredentialPaths.redact_sentry_event(event)
     end
+  end
+
+  config.before_send_transaction = lambda do |event, _hint|
+    CredentialPaths.redact_sentry_event(event)
   end
 end
 
