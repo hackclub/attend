@@ -17,18 +17,25 @@
         </div>
       </div>
 
+      <% shared = @guardian_participant_event.guardian_shared? %>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
           <%= f.label :email, label_text("Email", required: true), class: "portal-label" %>
-          <%= f.email_field :email, class: "portal-input", required: true, autocomplete: "email", inputmode: "email" %>
+          <%= f.email_field :email, class: "portal-input", required: true, readonly: shared, autocomplete: "email", inputmode: "email" %>
         </div>
 
         <div>
           <%= f.label :phone, label_text("Phone", required: true), class: "portal-label" %>
-          <%= f.telephone_field :phone, class: "portal-input", required: true, autocomplete: "tel", aria: { describedby: "guardian-phone-contact-consent" } %>
+          <%= f.telephone_field :phone, class: "portal-input", required: true, readonly: shared && @guardian.phone_in_database.present?, autocomplete: "tel", aria: { describedby: "guardian-phone-contact-consent" } %>
           <p id="guardian-phone-contact-consent" class="portal-hint text-sm mt-1">We may contact you about this event by text or WhatsApp.</p>
         </div>
       </div>
+      <% if shared %>
+        <p class="portal-hint text-sm">
+          These contact details are also used for another registration. To change them, email
+          <%= mail_to @event.effective_support_email, class: "underline underline-offset-2" %>.
+        </p>
+      <% end %>
 
       <div>
         <%= label_tag :relationship, label_text("Your relationship to #{@participant.legal_first_name}", required: true), class: "portal-label" %>

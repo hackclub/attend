@@ -29,24 +29,26 @@
   </section>
 
   <!-- Pending invitations -->
-  <% if @pending_invitations.any? %>
+  <% to_start = @pending_invitations.map { |invitation| [ invitation.event, onboarding_url(invite: invitation.token) ] } +
+       @registrations_to_open.map { |registration| [ registration.event, onboarding_path(event_id: registration.event_id) ] } %>
+  <% if to_start.any? %>
     <section class="mb-8">
       <h2 class="text-sm font-semibold uppercase tracking-wide text-(--text-muted) mb-3">Action needed</h2>
       <div class="space-y-3">
-        <% @pending_invitations.each do |invitation| %>
+        <% to_start.each do |event, url| %>
           <div class="rounded-2xl border border-amber-300 bg-amber-50 p-5">
             <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
               <div class="flex items-center gap-3 min-w-0">
-                <%= render "admin/events/avatar", event: invitation.event, size: 48, rounded: "rounded-xl" %>
+                <%= render "admin/events/avatar", event: event, size: 48, rounded: "rounded-xl" %>
                 <div class="min-w-0">
                   <p class="text-xs font-semibold uppercase tracking-wide text-amber-700">Invitation pending</p>
-                  <h3 class="text-lg font-semibold text-amber-900 truncate"><%= invitation.event.name %></h3>
+                  <h3 class="text-lg font-semibold text-amber-900 truncate"><%= event.name %></h3>
                   <p class="text-sm text-amber-800">
-                    <%= invitation.event.local_starts_at&.strftime("%b %d") %> – <%= invitation.event.local_ends_at&.strftime("%b %d, %Y") %>
+                    <%= event.local_starts_at&.strftime("%b %d") %> – <%= event.local_ends_at&.strftime("%b %d, %Y") %>
                   </p>
                 </div>
               </div>
-              <%= link_to "Complete registration", onboarding_url(invite: invitation.token),
+              <%= link_to "Complete registration", url,
                   class: "shrink-0 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700 transition-colors" %>
             </div>
           </div>

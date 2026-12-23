@@ -5,6 +5,10 @@ Hi <%= @first_name %>,
 <% else %>
 You've been added as a volunteer at <%= @event.name %>.
 <% end %>
+<% if @confirm_url %>
+
+Please confirm you're volunteering, or say you're not. Until you do, the organizers can only see your email address: <%= @confirm_url %>
+<% end %>
 <% if @badges.any? %>
 
 Everyone working at a Hack Club event needs to complete our safeguarding training first. Before the event, please earn <%= @badges.map(&:name).to_sentence %> on Attend. Sign in with your Hack Club account, or if you don't have one, ask for a code sent to this email address (<%= @user.email %>):

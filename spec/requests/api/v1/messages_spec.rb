@@ -127,6 +127,82 @@ RSpec.describe "Api::V1::Messages", type: :request do
       expect(deliveries["sms"]["recipient_identifier"]).to be_nil
       expect(deliveries["email"]["recipient_identifier"]).to eq("p@example.com")
     end
+
+    it "hides guardian contact details from PII-restricted roles, error messages included" do
+      user.event_role_assignments.update_all(role: "limited")
+      guardian = create(:guardian, email: "made-up-guardian@example.com")
+      message = draft(audience: "all_guardians", channels: %w[email], status: :completed, sent_at: 1.hour.ago)
+      message.message_deliveries.create!(guardian: guardian, channel: "email", recipient_email: guardian.email,
+        status: :failed, error_message: "Invalid 'To' address: 'made-up-guardian@example.com'")
+
+      get api_v1_event_message_path(event, message), headers: headers
+
+      recipient = json["message"]["recipients"].sole
+      expect(recipient["kind"]).to eq("guardian")
+      expect(recipient["deliveries"].sole["recipient_identifier"]).to be_nil
+      expect(recipient["deliveries"].sole["error_message"]).to eq("Invalid 'To' address: '[hidden]'")
+      expect(response.body).not_to include("made-up-guardian@example.com")
+    end
+
+    it "shows guardian contact details to roles with PII access" do
+      guardian = create(:guardian, email: "made-up-guardian@example.com")
+      message = draft(audience: "all_guardians", channels: %w[email], status: :completed, sent_at: 1.hour.ago)
+      message.message_deliveries.create!(guardian: guardian, channel: "email", recipient_email: guardian.email, status: :delivered)
+
+      get api_v1_event_message_path(event, message), headers: headers
+
+      expect(json["message"]["recipients"].sole["deliveries"].sole["recipient_identifier"]).to eq("made-up-guardian@example.com")
+    end
+  end
+
+  # They can read what was sent, but not who is registered.
+  describe "for read-only staff" do
+    let!(:participant_event) do
+      create(:participant_event, event: event, status: :complete,
+        participant: create(:participant, preferred_name: "Marigold", email: "marigold@example.com", phone: "+14155550142"))
+    end
+    let(:message) do
+      draft(status: :completed, channels: %w[email sms], audience: "specific_participants", recipient_count: 1, sent_count: 1,
+        audience_filters: { "participant_event_ids" => [ participant_event.id ] }).tap do |message|
+        %w[email sms].each { |channel| message.message_deliveries.create!(channel: channel, participant_event: participant_event, status: :delivered) }
+      end
+    end
+    let(:event_read_only) { create(:event_role_assignment, event: event, role: "read_only").user }
+    let(:global_read_only) { create(:user, global_role: "read_only") }
+
+    def headers_for(user) = { "Authorization" => "Bearer #{MobileToken.generate_for(user).token}" }
+
+    it "shows a sent message and its counts without the recipients" do
+      [ event_read_only, global_read_only ].each do |reader|
+        get api_v1_event_message_path(event, message), headers: headers_for(reader)
+
+        expect(response).to have_http_status(:ok)
+        expect(JSON.parse(response.body)["message"]).to include("body" => "<p>Hello</p>", "recipient_count" => 1, "sent_count" => 1,
+          "recipients" => [], "participant_event_ids" => [])
+        expect(response.body).not_to include("Marigold", "marigold@example.com", "4155550142")
+      end
+    end
+
+    it "refuses the composer's pick lists and preview" do
+      unsent = draft
+
+      [ event_read_only, global_read_only ].each do |reader|
+        [ options_api_v1_event_messages_path(event), preview_api_v1_event_message_path(event, unsent) ].each do |path|
+          get path, headers: headers_for(reader)
+
+          expect(response).to have_http_status(:forbidden)
+          expect(response.body).not_to include("Marigold")
+        end
+      end
+    end
+
+    it "leaves both to the roles that compose" do
+      get options_api_v1_event_messages_path(event), headers: headers
+      expect(json["participants"].map { |p| p["email"] }).to eq([ "marigold@example.com" ])
+
+      get api_v1_event_message_path(event, message), headers: headers
+      expect(JSON.parse(response.body)["message"]["recipients"].sole["name"]).to eq("Marigold")
+    end
   end
 
   describe "POST retry_delivery" do

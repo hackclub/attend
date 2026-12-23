@@ -1,0 +1,13 @@
+Hi <%= @first_name %>,
+
+Attend has stopped the Airtable sync for <%= @event.name %>. It wrote to the Airtable
+account of someone who no longer manages this event's integrations, so no more
+participant data is being sent there.
+
+To carry on syncing, connect your own Airtable account, or save a new token, on
+the integrations page. If you don't need the sync any more, there's nothing to do.
+
+Participant data that was already synced is still in that Airtable base. If its
+owner shouldn't have it, ask them to delete it.
+
+<%= @integrations_url %>

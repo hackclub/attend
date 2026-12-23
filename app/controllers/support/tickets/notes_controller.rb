@@ -1,6 +1,8 @@
 module Support
   module Tickets
     class NotesController < Admin::BaseController
+      include TicketAuditing
+
       before_action :set_ticket
       after_action :verify_authorized
 

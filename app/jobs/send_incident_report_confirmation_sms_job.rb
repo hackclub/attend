@@ -14,7 +14,7 @@ class SendIncidentReportConfirmationSmsJob < ApplicationJob
       to: report.reporter_phone,
       sms_body: MESSAGE,
       whatsapp_template: WhatsappTemplates::INCIDENT_REPORT_RECEIVED,
-      source: "Incident reports"
+      source: AutomatedSmsLog::INCIDENT_REPORTS_SOURCE
     )
   rescue TwilioService::Error => e
     Rails.logger.error("[IncidentReportSms] confirmation SMS failed for #{incident_report_id}: #{e.message}")

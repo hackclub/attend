@@ -1,6 +1,6 @@
 class EventPolicy < ApplicationPolicy
   def index?
-    user.global_admin? || user.self_serve_event_creator? ||
+    user.global_admin? || user.global_read_only? || user.self_serve_event_creator? ||
       user.event_role_assignments.exists? || user.series_role_assignments.exists?
   end
 
@@ -31,6 +31,19 @@ class EventPolicy < ApplicationPolicy
   # every other write that has no narrower policy of its own.
   def update?
     user.global_admin? || user.can_change_event?(record)
+  end
+
+  # An existing event's start, end and timezone. The start decides who is a
+  # minor, and so who needs a guardian, so moving it is held to the ops bar
+  # rather than update?.
+  def change_dates?
+    user.ops_for?(record)
+  end
+
+  # The support address is the sender of everything participants and guardians
+  # get, so choosing whose address that is stays with event admins.
+  def change_support_email?
+    user.global_admin? || user.event_admin_for?(record)
   end
 
   def select?
@@ -87,6 +100,13 @@ class EventPolicy < ApplicationPolicy
     user.ops_for?(record)
   end
 
+  # Syncing the event's Slack channel invites every confirmed participant at
+  # once and can email the rest, so it's held to the same bar as choosing the
+  # channel (#manage_integrations?).
+  def sync_slack_channel?
+    manage_integrations?
+  end
+
   # Visa letter applications carry passport-grade details (nationality,
   # place of birth, home address) for people who may never get a place, so
   # only event admins review them: not ops, limited or read-only staff.
@@ -110,6 +130,15 @@ class EventPolicy < ApplicationPolicy
       user.series_member_for_event?(record)
   end
 
+  # Changing people's travel: the roles ParticipantEventPolicy#update_travel?
+  # lets edit it, so not safeguarding leads, and the event's series members.
+  def manage_travel?
+    return true if user.global_admin?
+
+    user.event_role_assignments.exists?(event: record, role: %w[event_admin ops limited]) ||
+      user.series_member_for_event?(record)
+  end
+
   def manage_groups?
     return true if user.global_admin?
 
@@ -121,15 +150,35 @@ class EventPolicy < ApplicationPolicy
   # out of the payload for it (see Api::V1::ParticipantsController#include_pii?).
   # "read_only" still gets nothing.
   def api_participants?
-    return true if user.global_admin?
+    view_participants?
+  end
 
-    user.event_role_assignments.exists?(event: record, role: %w[event_admin ops limited safeguarding_lead]) ||
-      user.series_member_for_event?(record)
+  # Whether this person may see the event's participants at all, on any
+  # surface: pages, API, MCP tools and live streams. Opening the event (show?)
+  # is not enough, since read_only staff can do that.
+  def view_participants?
+    user.can_view_participants?(record)
+  end
+
+  # Who may see safeguarding records and the flags on them, for the event as a
+  # whole (ParticipantEventPolicy#view_safeguarding? is the same rule for one
+  # registration). Series members count as event admins.
+  def view_safeguarding?
+    user.global_admin? || user.event_admin_for?(record) || user.safeguarding_lead_for?(record)
+  end
+
+  # MedicalPolicy#show_full_details? for the event as a whole, so a table of
+  # participants needn't ask it row by row.
+  def view_full_medical_records?
+    user.global_admin? || user.event_admin_for?(record) ||
+      user.event_role_assignments.exists?(event: record, role: MedicalPolicy::FULL_DETAIL_ROLES)
   end
 
   class Scope < ApplicationPolicy::Scope
+    # Global read-only staff hold read_only on every event, so they list
+    # every event; what they can do on each is still read_only's.
     def resolve
-      if user.global_admin?
+      if user.global_admin? || user.global_read_only?
         scope.all
       else
         scope.where(id: user.event_role_assignments.select(:event_id))

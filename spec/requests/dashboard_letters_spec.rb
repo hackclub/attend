@@ -31,6 +31,22 @@ RSpec.describe "Dashboard letters", type: :request do
     expect(flash[:alert]).to eq("Your invitation letter is available once your registration is complete.")
   end
 
+  it "only gives a ticket, an excuse letter or a wallet pass once the registration is complete" do
+    get dashboard_download_ticket_path(registration)
+    expect(response.media_type).to eq("application/pdf")
+    get dashboard_download_excuse_letter_path(registration)
+    expect(response.media_type).to eq("application/pdf")
+
+    registration.set_by_staff!(:rejected)
+
+    get dashboard_download_ticket_path(registration)
+    expect(response).to redirect_to(dashboard_path)
+    get dashboard_download_excuse_letter_path(registration)
+    expect(response).to redirect_to(dashboard_path)
+    get dashboard_google_wallet_path(registration)
+    expect(response).to have_http_status(:forbidden)
+  end
+
   it "leaves the invitation letter out when the series hides it" do
     series = create(:event_series)
     registration.event.update!(event_series: series)

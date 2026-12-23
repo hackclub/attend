@@ -16,10 +16,9 @@ module Api
 
       def index
         volunteers = @event.event_volunteers.includes(:user).order("users.email")
-        training = TrainingStatus.for_event(@event, include_ineligible: show_ineligible?)
 
         render json: {
-          volunteers: volunteers.map { |volunteer| volunteer_json(volunteer, training.for(volunteer.user_id)) }
+          volunteers: volunteers.map { |volunteer| volunteer_json(volunteer) }
         }
       end
 
@@ -30,7 +29,6 @@ module Api
         end
 
         user = User.find_by(email: email)
-        account_created = user.nil?
         # Same as the web: someone who has never signed in gets a shell
         # account now, which links up on their first sign-in (or their first
         # emailed-code sign-in to training).
@@ -43,15 +41,12 @@ module Api
         # added_by is nil for an API key: the mailer then says nothing about who
         # added them, rather than naming the key's owner, who may not have been
         # the one to make the call.
-        volunteer = @event.event_volunteers.build(user: user, added_by: current_user)
+        volunteer = @event.event_volunteers.build(user: user, added_by: current_user, pending_acceptance: user != current_user)
 
         if volunteer.save
           notify_volunteer(volunteer)
           audit_api_change!(:record_create, volunteer)
-          render json: {
-            volunteer: volunteer_json(volunteer, TrainingStatus.for_user_at_event(user, @event)),
-            account_created: account_created
-          }, status: :created
+          render json: { volunteer: volunteer_json(volunteer) }, status: :created
         else
           render_error(volunteer.errors.full_messages.to_sentence)
         end
@@ -77,16 +72,23 @@ module Api
         current_user.present? && EventPolicy.new(current_user, @event).manage_staff?
       end
 
-      def volunteer_json(volunteer, status)
+      def training_status
+        @training_status ||= TrainingStatus.for_event(@event, include_ineligible: show_ineligible?,
+          include_unconfirmed: current_user.present? && current_user.global_admin?)
+      end
+
+      def volunteer_json(volunteer)
         user = volunteer.user
+        status = training_status.for(user)
 
         {
           id: volunteer.id,
           created_at: volunteer.created_at.iso8601,
+          confirmed: !@event.unconfirmed_worker_ids.include?(user.id),
           user: {
             id: user.id,
             email: user.email,
-            name: user.name
+            name: (user.name unless @event.worker_hidden_from?(user, current_user))
           },
           training: {
             state: status.state.to_s,

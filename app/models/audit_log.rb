@@ -16,6 +16,7 @@ class AuditLog < ApplicationRecord
     send_invite: "send_invite",
     slack_blast: "slack_blast",
     impersonate: "impersonate",
+    sign_out_everywhere: "sign_out_everywhere",
     update_integrations: "update_integrations",
     update_travel: "update_travel",
     resend_invitation: "resend_invitation",
@@ -80,6 +81,7 @@ class AuditLog < ApplicationRecord
     trigger_airtable_sync: "trigger_airtable_sync",
     create_vote_event: "create_vote_event",
     dismiss_pickup: "dismiss_pickup",
+    restore_pickup: "restore_pickup",
     refresh_all: "refresh_all",
     revoke: "revoke",
     reinstate: "reinstate",
@@ -91,6 +93,7 @@ class AuditLog < ApplicationRecord
     confirm: "confirm",
     send_to_slack: "send_to_slack",
     escalate: "escalate",
+    escalate_to_fire_department: "escalate_to_fire_department",
     send_now: "send_now",
     approve_broadcast: "approve_broadcast",
     reject_broadcast: "reject_broadcast",
@@ -126,6 +129,7 @@ class AuditLog < ApplicationRecord
     reject_visa_letter: "reject_letter",
     downgrade_visa_letter_rejection: "downgrade_rejection",
     resend_visa_letter: "resend_letter",
+    invalidate_visa_letter: "invalidate_letter",
     # No longer recorded: the visa outcome went. Kept so earlier entries read.
     record_visa_outcome: "record_visa_outcome"
   }

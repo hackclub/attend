@@ -44,7 +44,7 @@ class MedicalToolbox < ApplicationToolbox
                                              :emergency_action_plan, :additional_notes).to_h)
     @medical.last_updated_by = current_user if @medical.respond_to?(:last_updated_by=)
     @medical.save!
-    render json: { medical: serialize_medical(@medical, full: true) }
+    render json: { medical: serialize_medical(@medical, full: Pundit.policy(current_user, @medical).show_full_details?) }
   end
 
   private

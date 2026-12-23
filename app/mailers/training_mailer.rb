@@ -9,6 +9,9 @@ class TrainingMailer < ApplicationMailer
     @badges = TrainingBadge.required_for("volunteer").ordered.to_a
     @first_name = @user.name.presence&.split&.first || @user.email.split("@").first
     @training_url = Rails.application.routes.url_helpers.training_url(host: default_host, protocol: default_protocol)
+    if volunteer.pending_acceptance?
+      @confirm_url = Rails.application.routes.url_helpers.edit_staff_profile_url(host: default_host, protocol: default_protocol)
+    end
 
     mail(
       to: @user.email,

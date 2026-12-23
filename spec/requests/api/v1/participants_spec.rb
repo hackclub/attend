@@ -626,23 +626,24 @@ RSpec.describe "Api::V1::Participants", type: :request do
       expect(JSON.parse(response.body)).not_to have_key("invite_url")
     end
 
-    it "puts the invitee on the roster as invited, reusing a person who already exists" do
-      existing = create(:participant, email: "Returning@Example.com", legal_first_name: "Rey", legal_last_name: "Turner")
+    it "puts someone Attend already knows on the roster without anything they gave other events" do
+      existing = create(:participant, email: "Returning@Example.com", legal_first_name: "Rey", legal_last_name: "Turner",
+        preferred_name: "Reyreya", phone: "+12025550147", address_line_1: "742 Evergreen Terrace", date_of_birth: Date.new(2010, 3, 9))
+      headers = sign_in_headers_for("event_admin")
 
-      post "/api/v1/events/#{event.id}/participants",
-        params: { email: "returning@example.com" }, headers: sign_in_headers_for("event_admin")
+      post "/api/v1/events/#{event.id}/participants", params: { email: "returning@example.com" }, headers: headers
 
       expect(response).to have_http_status(:created)
       body = JSON.parse(response.body)
-      expect(body["participant_id"]).to eq(existing.id)
       expect(body["status"]).to eq("invited")
+      expect(body["participant_id"]).not_to eq(existing.id)
+      expect(ParticipantEvent.find(body["participant_event_id"])).to be_invited
 
-      pe = ParticipantEvent.find(body["participant_event_id"])
-      expect(pe.participant).to eq(existing)
-      expect(pe).to be_invited
-      # Reused, not forked into a second person by the case difference.
-      expect(Participant.where("LOWER(email) = ?", "returning@example.com").count).to eq(1)
-      expect(existing.reload.legal_first_name).to eq("Rey")
+      get "/api/v1/events/#{event.id}/participants/#{body["participant_event_id"]}", headers: headers
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include("returning@example.com")
+      [ "Rey", "Turner", "2025550147", "Evergreen", "2010-03-09" ].each { |detail| expect(response.body).not_to include(detail) }
     end
 
     it "creates the person with replaceable placeholder names when none are sent" do
@@ -717,7 +718,7 @@ RSpec.describe "Api::V1::Participants", type: :request do
     end
 
     it "writes neither the invitation nor the registration when the registration cannot be created" do
-      allow(ParticipantEvent).to receive(:create_with).and_raise(ActiveRecord::RecordInvalid.new(ParticipantEvent.new))
+      allow(ParticipantEvent).to receive(:create!).and_raise(ActiveRecord::RecordInvalid.new(ParticipantEvent.new))
 
       expect {
         post "/api/v1/events/#{event.id}/participants",
@@ -764,7 +765,7 @@ RSpec.describe "Api::V1::Participants", type: :request do
       expect(event.participant_events.find_by!(participant: participant)).to be_too_old_for_event
     end
 
-    it "invites someone already on file whose birthday ages them out" do
+    it "invites someone whose birthday on file elsewhere ages them out" do
       create(:participant, email: "aged-out@example.com", date_of_birth: event.ends_at.to_date - 25.years)
 
       post "/api/v1/events/#{event.id}/participants",
@@ -784,19 +785,6 @@ RSpec.describe "Api::V1::Participants", type: :request do
 
       expect(response).to have_http_status(:conflict)
       expect(JSON.parse(response.body)["error"]).to eq("This email is already registered for this event")
-    end
-
-    it "attaches to the oldest of duplicate participant rows for an address" do
-      # Duplicate rows for one address are a known production state; the pick
-      # must not vary from one invitation to the next.
-      oldest = create(:participant, email: "dupe@example.com", created_at: 2.days.ago)
-      create(:participant, email: "Dupe@Example.com", created_at: 1.day.ago)
-
-      post "/api/v1/events/#{event.id}/participants",
-        params: { email: "dupe@example.com" }, headers: sign_in_headers_for("event_admin")
-
-      expect(response).to have_http_status(:created)
-      expect(JSON.parse(response.body)["participant_id"]).to eq(oldest.id)
     end
 
     it "409s on a second invitation rather than a duplicate registration" do
@@ -874,52 +862,20 @@ RSpec.describe "Api::V1::Participants", type: :request do
       expect(Participant.find(JSON.parse(response.body)["participant_id"]).country_of_residence).to eq("United Kingdom")
     end
 
-    it "only fills in what a returning person is missing" do
+    it "leaves the record of someone Attend already knows alone" do
       existing = create(:participant, email: "back@example.com", legal_first_name: "Unknown", legal_last_name: "Okafor",
         date_of_birth: nil, phone: "+12025550100")
 
-      invite(email: "back@example.com", first_name: "Ada", last_name: "Changed",
-        date_of_birth: "2008-01-31", phone: "+12025550199")
+      expect {
+        invite(email: "back@example.com", first_name: "Ada", last_name: "Changed",
+          date_of_birth: "2008-01-31", phone: "+12025550199")
+      }.not_to change { existing.reload.attributes }
 
       expect(response).to have_http_status(:created)
-      expect(existing.reload).to have_attributes(
-        legal_first_name: "Ada", legal_last_name: "Okafor",
-        date_of_birth: Date.new(2008, 1, 31), phone: "+12025550100"
+      expect(Participant.find(JSON.parse(response.body)["participant_id"])).to have_attributes(
+        user_id: nil, legal_first_name: "Ada", legal_last_name: "Changed",
+        date_of_birth: Date.new(2008, 1, 31), phone: "+12025550199"
       )
-    end
-
-    it "leaves a returning person's partial address alone rather than completing it from the invitation" do
-      existing = create(:participant, email: "half-address@example.com", address_line_1: "742 Evergreen Terrace",
-        city: nil, postal_code: nil)
-
-      invite(email: "half-address@example.com", address_line_1: "1 Other Road", city: "Shelbyville", postal_code: "97000")
-
-      expect(response).to have_http_status(:created)
-      expect(existing.reload).to have_attributes(address_line_1: "742 Evergreen Terrace", city: nil, postal_code: nil)
-    end
-
-    it "logs what it fills in on a returning person's record" do
-      existing = create(:participant, email: "logged@example.com", date_of_birth: nil)
-
-      invite(email: "logged@example.com", date_of_birth: "2008-01-31")
-
-      expect(response).to have_http_status(:created)
-      log = AuditLog.record_update.find_by(record: existing)
-      expect(log).to be_present
-      expect(log.event).to eq(event)
-      expect(log.changed_fields.keys).to include("date_of_birth")
-    end
-
-    it "leaves a returning person's record alone when there's nothing to fill in" do
-      existing = create(:participant, email: "complete@example.com", date_of_birth: Date.new(2008, 1, 31))
-      # An older record that wouldn't pass today's validations.
-      existing.update_columns(phone: "12345")
-
-      invite(email: "complete@example.com", date_of_birth: "2009-04-02")
-
-      expect(response).to have_http_status(:created)
-      expect(existing.reload.date_of_birth).to eq(Date.new(2008, 1, 31))
-      expect(AuditLog.record_update.where(record: existing)).not_to exist
     end
 
     it "rejects a birthday that isn't a date" do
@@ -982,6 +938,55 @@ RSpec.describe "Api::V1::Participants", type: :request do
       expect(participant.phone).to eq("+12025550100")
     end
 
+    describe "fields a role isn't allowed to see" do
+      let(:details) do
+        { date_of_birth: "1990-01-01", phone: "+12025550177", country_of_residence: "US",
+          address_line_1: "1 Example Road", address_line_2: "Flat 2", city: "Exampleton", state: "VT", postal_code: "05401" }
+      end
+
+      before { participant.update!(date_of_birth: Date.new(2010, 6, 1), country_of_residence: "CA", city: nil) }
+
+      def update_as(headers, body)
+        patch "/api/v1/events/#{event.id}/participants/#{participant_event.id}", params: body, headers: headers
+      end
+
+      def headers_for(role)
+        user = create(:event_role_assignment, event: event, role: role).user
+        { "Authorization" => "Bearer #{MobileToken.generate_for(user).token}" }
+      end
+
+      it "leaves them alone for limited staff, and still saves the rest" do
+        expect { update_as(headers_for("limited"), participant: details.merge(preferred_name: "Rob")) }
+          .not_to change { participant.reload.attributes.slice(*details.keys.map(&:to_s)) }
+
+        expect(response).to have_http_status(:ok)
+        expect(participant.preferred_name).to eq("Rob")
+      end
+
+      it "tells limited staff there was nothing to update when they send only those" do
+        update_as(headers_for("limited"), participant: { date_of_birth: "1990-01-01" })
+
+        expect(response).to have_http_status(:unprocessable_entity)
+        expect(participant.reload.date_of_birth).to eq(Date.new(2010, 6, 1))
+      end
+
+      it "doesn't say which of them are on file when limited staff fill in blanks" do
+        update_as(headers_for("limited"), fill_blanks: true, participant: details.merge(preferred_name: "Rob"))
+
+        expect(response).to have_http_status(:ok)
+        expect(response.parsed_body["skipped_fields"]).to eq([])
+        expect(participant.reload.city).to be_nil
+      end
+
+      it "still saves them for ops staff and API keys" do
+        update_as(headers_for("ops"), participant: details)
+        expect(participant.reload).to have_attributes(date_of_birth: Date.new(1990, 1, 1), city: "Exampleton")
+
+        update_as(api_key_headers, participant: { phone: "+12025550188", city: "Sampleville" })
+        expect(participant.reload).to have_attributes(phone: "+12025550188", city: "Sampleville")
+      end
+    end
+
     it "withdraws and reinstates a registration, auditing each as the web does" do
       patch "/api/v1/events/#{event.id}/participants/#{participant_event.id}",
         params: { status: "withdrawn" }, headers: auth_headers
@@ -1035,6 +1040,19 @@ RSpec.describe "Api::V1::Participants", type: :request do
 
         expect(response).to have_http_status(:forbidden)
         expect(participant_event.reload.status).to eq("rejected")
+      end
+
+      it "doesn't let a participant who is also staff change their own status" do
+        lead = User.create!(email: "api-lead@example.com", name: "API Lead")
+        EventRoleAssignment.create!(user: lead, event: event, role: "safeguarding_lead")
+        participant.update_columns(user_id: lead.id)
+        participant_event.transition_to!(:withdrawn, cause: :withdrawn)
+
+        patch "/api/v1/events/#{event.id}/participants/#{participant_event.id}",
+          params: { status: "in_progress" }, headers: { "Authorization" => "Bearer #{MobileToken.generate_for(lead).token}" }
+
+        expect(response).to have_http_status(:forbidden)
+        expect(participant_event.reload.status).to eq("withdrawn")
       end
 
       it "lets an admin and an event API key reject and un-reject" do

@@ -19,6 +19,23 @@ RSpec.describe SendIncidentReportCommentToSlackJob, :slack_requests do
     expect(body["text"]).to include("Made-up private note")
   end
 
+  it "shows a comment as typed, not as Slack links or mentions" do
+    comment = report.comments.create!(user: admin, body: "<!here> look")
+
+    described_class.perform_now(comment.id)
+
+    expect(slack_call_body("chat.postMessage")["text"]).to include("&lt;!here&gt; look")
+  end
+
+  it "posts nothing under an old post in the fire department's channel" do
+    report.update_columns(slack_channel_id: SendIncidentReportToFireDepartmentJob.channel_id)
+    comment = report.comments.create!(user: admin, body: "Made-up private note")
+
+    described_class.perform_now(comment.id)
+
+    expect(slack_call_body("chat.postMessage")).to be_nil
+  end
+
   context "under a Work Object post" do
     before { report.update_columns(slack_work_object: true) }
 
@@ -43,6 +60,17 @@ RSpec.describe SendIncidentReportCommentToSlackJob, :slack_requests do
       expect(text).to include("acknowledged")
       expect(text).not_to include("Alex Fictional")
       expect(text).not_to include("+14155550199")
+    end
+  end
+
+  it "says only that a report went to the fire department, under either kind of post" do
+    [ false, true ].each do |work_object|
+      report.update_columns(slack_work_object: work_object)
+      comment = report.comments.create!(user: admin, source: "fire_department", body: "Robin Example escalated this report to the fire department.")
+
+      described_class.perform_now(comment.id)
+
+      expect(slack_call_body("chat.postMessage")["text"]).to eq("🚒 *Robin Example* escalated this report to the fire department.")
     end
   end
 end

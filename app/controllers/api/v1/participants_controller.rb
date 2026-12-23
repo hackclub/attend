@@ -107,8 +107,8 @@ module Api
           return render json: { success: false, error: error }, status: :conflict
         end
 
-        # LOWER() to match how register_invitee finds people: an attendee who
-        # self-registered in another case is still already registered.
+        # LOWER() so an attendee stored in another case is still already
+        # registered.
         if @event.participants.where("LOWER(participants.email) = ?", email).exists?
           return render json: { success: false, error: "This email is already registered for this event" }, status: :conflict
         end
@@ -222,12 +222,15 @@ module Api
           return render_error("Nothing to update. Send a `participant` object and/or a `status`.")
         end
 
-        # update? admits ops, limited and the participant themselves; moving
-        # into or out of rejected is held to event admins. Event and series
+        # update? also admits the participant themselves, who can't change
+        # their own status; moving into or out of rejected is held to event
+        # admins. Event and series
         # API keys are issued by event admins and can already create and
         # delete registrations outright, so they keep this.
         if status && !api_key_request? && !policy(@participant_event).change_status?(status)
-          return render json: { error: "Only event admins can reject a registration or undo a rejection." }, status: :forbidden
+          return render json: {
+            error: "Only event staff can change a registration's status, and only event admins can reject one or undo a rejection."
+          }, status: :forbidden
         end
 
         if attributes[:country_of_residence].present?
@@ -250,8 +253,17 @@ module Api
           skipped_fields = sent_fields - attributes.keys
         end
 
+        if attributes[:email].present? && (refusal = participant_email_guard.refusal(participant, attributes[:email]))
+          return render_error("Email #{refusal}")
+        end
+
+        participant.assign_attributes(attributes)
+        if (refused = participant_email_guard.refused_identity_fields(participant)).any?
+          return render_error("#{refused.to_sentence} #{participant_email_guard.identity_refusal(participant)}")
+        end
+
         ActiveRecord::Base.transaction do
-          participant.update!(attributes) if attributes.any?
+          participant.save! if attributes.any?
           @participant_event.set_by_staff!(status, metadata: { via: "api" }) if status
         end
 
@@ -321,57 +333,33 @@ module Api
       # Puts the invitee on the roster immediately, in the same `invited` state
       # a CSV import leaves them in, so staff can see them and the "Incomplete
       # Onboarding" message audience can reach them before they ever sign in.
-      # Onboarding links the person to their account by email and moves them to
-      # `in_progress` the moment they open the wizard.
       #
       # `invited` specifically, never `in_progress`: ParticipantEvent#onboarding_held?
       # keys off that status, and it is what keeps the wizard shut for someone
       # whose invitation is still held by the event.
+      #
+      # Always a new participant holding only what was sent here, even when
+      # Attend already knows the address: what the person gave other events isn't
+      # this event's to see or change. Opening onboarding moves the registration
+      # onto their own record (see Participant#take_over_registration!).
       def register_invitee(email:, first_name:, last_name:, details: {})
-        # LOWER() rather than an exact match: participant emails are not
-        # normalized on write, so an existing person may be stored in another
-        # case. Missing them here would fork the same human into two records.
-        # Oldest first: duplicate rows for one address exist in production,
-        # and without an order the pick would vary between invitations.
-        participant = Participant.where("LOWER(participants.email) = ?", email).order(:created_at).first
-
-        if participant
-          # Someone Attend already knows (from another event): only fill in
-          # what's missing, never overwrite what they entered themselves.
-          # Skip the save when there's nothing to fill in: an older record
-          # may not pass today's validations, and that shouldn't fail an
-          # invite that changes nothing.
-          known = { legal_first_name: first_name.presence, legal_last_name: last_name.presence, **details }.compact
-          fills = participant.blank_attributes_only(known)
-          if fills.any?
-            participant.update!(fills)
-            # Another event's records may rely on these (age checks use the
-            # birthday), so log it the way `update` does.
-            audit_api_change!(:record_update, participant)
-          end
-        else
-          participant = Participant.create!(
-            email: email,
-            # Legal names are validated on every save, but an invitation may
-            # only carry an address. "Unknown" is the placeholder the
-            # onboarding OIDC backfill looks for, so the real name lands on
-            # first sign-in.
-            legal_first_name: first_name.presence || "Unknown",
-            legal_last_name: last_name.presence || "Unknown",
-            **details
-          )
-        end
+        participant = Participant.create!(
+          email: email,
+          # Legal names are validated on every save, but an invitation may
+          # only carry an address. The onboarding OIDC backfill looks for the
+          # placeholder, so the real name lands on first sign-in.
+          legal_first_name: first_name.presence || Participant::NAME_PLACEHOLDER,
+          legal_last_name: last_name.presence || Participant::NAME_PLACEHOLDER,
+          **details
+        )
 
         # The birthday is kept even if it ages them out; onboarding holds them
         # until staff sort it out (see ParticipantEvent#skip_age_check).
-        ParticipantEvent.create_with(status: :invited, skip_age_check: true)
-                        .find_or_create_by!(participant: participant, event: @event)
+        ParticipantEvent.create!(participant: participant, event: @event, status: :invited, skip_age_check: true)
       end
 
       # Optional details an integration can send with an invitation, so the
-      # participant's record (and the Hack Club Auth signup form they're sent
-      # to, see HackClubAuthPrefill) starts filled in. Returns
-      # [attributes, error].
+      # participant's record starts filled in. Returns [attributes, error].
       def invitee_details
         details = {}
         details[:preferred_name] = params[:preferred_name].to_s.strip if params[:preferred_name].present?
@@ -426,10 +414,10 @@ module Api
       # headshot (a file upload has no place in a JSON API). Only the keys
       # actually sent are written, so a one-field PATCH stays a one-field PATCH.
       #
-      # Date of birth, phone and address are writable by every caller that
-      # gets this far, including PII-restricted roles and API keys, which
-      # cannot read them back — an integration correcting a record it owns
-      # doesn't need to see what was there before.
+      # Date of birth, phone, country and address are left out for signed-in
+      # people in a PII-restricted role (see participant_update_params). API
+      # keys can write them though they cannot read them back — an integration
+      # correcting a record it owns doesn't need to see what was there before.
       PARTICIPANT_WRITABLE_FIELDS = %i[
         legal_first_name legal_last_name preferred_name email
         date_of_birth phone pronouns tshirt_size country_of_residence
@@ -453,10 +441,26 @@ module Api
         @event.participant_events.joins(participant: :user).where(users: { verified_slack_id: slack_id })
       end
 
+      def participant_email_guard
+        return ParticipantEmailGuard.for_user(current_user) unless api_key_request?
+
+        ParticipantEmailGuard.for_api_key(
+          current_series_from_api_key ? current_series_from_api_key.events : Event.where(id: current_event_from_api_key)
+        )
+      end
+
       def participant_update_params
         return {} if params[:participant].blank?
 
-        params.require(:participant).permit(*PARTICIPANT_WRITABLE_FIELDS).to_h.symbolize_keys
+        permitted = PARTICIPANT_WRITABLE_FIELDS
+        # As on the web and in MCP, a role that can't read these can't write
+        # them either. Dropped before anything else looks at them, so
+        # fill_blanks can't tell the caller which of them are on file.
+        unless api_key_request? || include_pii?
+          permitted -= SensitiveFields.restricted_names(Participant).map(&:to_sym)
+        end
+
+        params.require(:participant).permit(*permitted).to_h.symbolize_keys
       end
 
       # The web has dedicated withdraw/unwithdraw buttons that audit under
@@ -526,8 +530,7 @@ module Api
           has_anaphylaxis_risk: medical&.has_anaphylaxis_risk || false,
           requires_refrigeration: medical&.requires_refrigeration || false,
           cross_contamination_risk: dietary&.cross_contamination_risk || false,
-          high_support_flag: safeguarding&.high_support_flag || false,
-          can_leave_unaccompanied: safeguarding&.can_leave_unaccompanied || false,
+          **safeguarding_flags_json(safeguarding),
 
           waiver_signed: pe.waiver_signed?,
           updated_at: pe.updated_at.iso8601
@@ -567,6 +570,24 @@ module Api
         end
 
         data
+      end
+
+      # Left out, not sent as false, for callers who can't see safeguarding
+      # records, so a client can tell "not permitted" from "not flagged".
+      def safeguarding_flags_json(safeguarding)
+        return {} unless can_view_safeguarding_flags?
+
+        {
+          high_support_flag: safeguarding&.high_support_flag || false,
+          can_leave_unaccompanied: safeguarding&.can_leave_unaccompanied || false
+        }
+      end
+
+      # Memoized for the same reason as can_view_sensitive_data? below.
+      def can_view_safeguarding_flags?
+        return @can_view_safeguarding_flags if defined?(@can_view_safeguarding_flags)
+
+        @can_view_safeguarding_flags = current_user.present? && policy(@event).view_safeguarding?
       end
 
       def detailed_participant_fields(pe)
@@ -720,8 +741,7 @@ module Api
           participant_signed_at: consent.participant_signed_at&.iso8601,
           guardian_signed_at: consent.guardian_signed_at&.iso8601,
           signed_at: consent.signed_at&.iso8601,
-          document_url: consent.document_url,
-          documents: consent.signed_documents,
+          **pii_gated(Consent, document_url: consent.document_url, documents: consent.signed_documents),
           failure_reason: consent.failure_reason
         }
       end
@@ -893,10 +913,8 @@ module Api
       # nil when no invitation matches (they registered without one, it was
       # revoked, or their email has changed since), and while it is held.
       #
-      # Only for callers who pass #include_pii?. Until the invitation is
-      # accepted, opening the link shows Hack Club Auth's signup form filled in
-      # with the person's date of birth and phone (HackClubAuthPrefill), so the
-      # link is worth exactly what those fields are.
+      # Only for callers who pass #include_pii?: it is this person's private
+      # link, not something a roster needs to hand around.
       def invite_url_for(participant)
         email = participant.email.to_s.downcase
         invitation =
@@ -945,7 +963,7 @@ module Api
 
         host = request.host_with_port
         protocol = request.protocol
-        path = Rails.application.routes.url_helpers.rails_storage_proxy_path(participant.headshot, only_path: true)
+        path = Rails.application.routes.url_helpers.rails_storage_proxy_path(participant.headshot, only_path: true, expires_at: headshot_url_expiry)
         "#{protocol}#{host}#{path}"
       rescue StandardError => e
         Rails.logger.error("Failed to generate headshot URL: #{e.message}")

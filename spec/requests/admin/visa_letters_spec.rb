@@ -100,6 +100,31 @@ RSpec.describe "Admin visa letters", type: :request do
           expect(response.body).to include(application.verification_code)
           expect(response.body).not_to include("Visa outcome")
         end
+
+        it "invalidates it, emails the applicant, and reopens their form" do
+          get admin_event_visa_letter_path(event, application)
+          expect(response.body).to include("Invalidate Letter")
+
+          expect {
+            post invalidate_admin_event_visa_letter_path(event, application),
+              params: { invalidation_reason: "Your name doesn't match your passport.", invalidation_type: "soft" }
+          }.to have_enqueued_mail(VisaLetterMailer, :letter_invalidated)
+
+          expect(application.reload).to be_soft_rejected
+          expect(application).to be_letter_invalidated
+          expect(AuditLog.where(action: "invalidate_letter", record_id: application.id)).to exist
+
+          get admin_event_visa_letter_path(event, application)
+          expect(response.body).to include("Letter Invalidated", "Download withdrawn letter")
+          expect(response.body).not_to include("Resend Email")
+        end
+
+        it "won't invalidate without a reason" do
+          post invalidate_admin_event_visa_letter_path(event, application), params: { invalidation_reason: "" }
+
+          expect(application.reload).to be_letter_sent
+          expect(flash[:alert]).to eq("A reason is required.")
+        end
       end
 
       it "shows their registration once they're invited, and their letter on their participant page" do

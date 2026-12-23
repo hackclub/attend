@@ -180,17 +180,14 @@ class CsvImportService
     email = row[:email]&.downcase&.strip
     return if email.blank?
 
-    existing_participant = Participant.find_by("LOWER(email) = ?", email)
-    existing_pe = existing_participant&.participant_events&.find_by(event: @event)
-
-    if existing_pe
+    if @event.participants.where("LOWER(participants.email) = ?", email).exists?
       @skipped_count += 1
       @errors << { row: row_number, email: email, error: "Already registered for this event" }
       return
     end
 
     ActiveRecord::Base.transaction do
-      participant = find_or_create_participant(row, existing_participant)
+      participant = create_participant(row)
       participant_event = create_participant_event(participant)
 
       create_accommodation(participant_event, row)
@@ -206,7 +203,8 @@ class CsvImportService
     end
   end
 
-  def find_or_create_participant(row, existing)
+  # Mirrors ProcessImportBatchJob: always a new participant.
+  def create_participant(row)
     attrs = {
       legal_first_name: row[:legal_first_name],
       legal_last_name: row[:legal_last_name],
@@ -225,12 +223,7 @@ class CsvImportService
       slack_user_id: row[:slack_id].presence
     }.compact
 
-    if existing
-      existing.update!(attrs.except(:email))
-      existing
-    else
-      Participant.create!(attrs)
-    end
+    Participant.create!(attrs)
   end
 
   def create_participant_event(participant)
@@ -309,8 +302,11 @@ class CsvImportService
           error: "Parent email is the same as the participant's email - guardian not created"
         }
       else
-        guardian = find_or_create_guardian(row)
+        guardian = find_or_create_guardian(row, row_number)
         create_guardian_participant_event(participant_event, guardian)
+        if guardian.phone.present? && guardian.phone == participant_event.participant.phone
+          @errors << { row: row_number, email: row[:email], error: "Parent phone is the same as the participant's phone - the parent can't sign in to their portal with it" }
+        end
       end
     end
 
@@ -323,9 +319,11 @@ class CsvImportService
     row[:parent_email].to_s.strip.downcase == row[:email].to_s.strip.downcase
   end
 
-  def find_or_create_guardian(row)
+  def find_or_create_guardian(row, row_number)
     email = row[:parent_email]&.downcase&.strip
-    guardian = Guardian.find_by("LOWER(email) = ?", email)
+    # Someone on file at another event isn't this import's to rewrite: they get
+    # a separate row here (Guardian.only_on_event).
+    guardian = Guardian.only_on_event(@event).find_by("LOWER(email) = ?", email)
 
     attrs = {
       legal_first_name: row[:parent_first_name],
@@ -335,7 +333,13 @@ class CsvImportService
     }.compact
 
     if guardian
+      # The number belongs to another of their children here, which the model refuses.
+      if attrs[:phone] && attrs[:phone] != guardian.phone && guardian.participants.exists?(phone: attrs[:phone])
+        attrs.delete(:phone)
+        @errors << { row: row_number, email: row[:email], error: "Parent phone is the same as another participant's phone - kept the parent's number on file" }
+      end
       guardian.update!(attrs.except(:email))
+      Guardians::Update.tell_old_address(guardian.guardian_participant_events.first)
       guardian
     else
       Guardian.create!(attrs)

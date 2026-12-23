@@ -1,0 +1,17 @@
+Your Visa Letter Is No Longer Valid
+
+Hello <%= @application.full_name %>,
+
+The visa invitation letter we sent you for <%= @event.name %> (reference <%= @application.reference_number %>) has been withdrawn. Please don't use it: it will no longer be confirmed when it's checked.
+<% if @reason.present? %>
+Reason
+<%= @reason %>
+<% end %>
+<% if @can_reapply %>
+Correct Your Details
+Your application is open again with the details you sent before. Correct them and submit it, and we'll review it and send you a new letter.
+
+Correct My Application: <%= @apply_url %>
+<% else %>
+If you believe this was done in error, please contact us at <%= @support_email %>.
+<% end %>

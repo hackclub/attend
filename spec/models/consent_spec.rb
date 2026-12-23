@@ -128,8 +128,25 @@ RSpec.describe Consent do
       expect(consent.docuseal_host).to eq("https://old.example.com")
     end
 
+    it "closes the old form, unless the reset is rolled back" do
+      consent
+
+      expect {
+        Consent.transaction(requires_new: true) do
+          consent.reset_for_reissue!
+          raise ActiveRecord::Rollback
+        end
+      }.not_to have_enqueued_job(DocusealJobs::ArchiveSubmissionJob)
+
+      expect { consent.reload.reset_for_reissue! }
+        .to have_enqueued_job(DocusealJobs::ArchiveSubmissionJob).with("sub_old", "https://old.example.com")
+      # Nothing is left to close the second time.
+      expect { consent.reset_for_reissue! }.not_to have_enqueued_job(DocusealJobs::ArchiveSubmissionJob)
+    end
+
     it "moves the consent to another DocuSeal host when asked" do
-      consent.reset_for_reissue!(docuseal_host: "https://new.example.com")
+      expect { consent.reset_for_reissue!(docuseal_host: "https://new.example.com") }
+        .to have_enqueued_job(DocusealJobs::ArchiveSubmissionJob).with("sub_old", "https://old.example.com")
 
       expect(consent.reload.docuseal_host).to eq("https://new.example.com")
     end

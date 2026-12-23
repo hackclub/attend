@@ -4,6 +4,8 @@
       consent:          the Consent (may have uploads already)
       participant_event: the ParticipantEvent
       upload_url:       where the upload form posts
+      view_url_for:     lambda taking an upload attachment, returning the
+                        path that shows it
       remove_url_for:   lambda taking an upload attachment, returning the
                         DELETE path that removes it %>
 <% both_sign = custom_document.participant_signs? && custom_document.guardian_signs? && participant_event.requires_guardian? %>
@@ -70,11 +72,12 @@
       <ul class="space-y-1.5">
         <% consent.physical_uploads.each do |upload| %>
           <li class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-            <%= link_to upload.filename, viewable_upload_path(upload), target: "_blank", rel: "noopener", class: "portal-link break-all" %>
+            <%= link_to upload.filename, view_url_for.call(upload), target: "_blank", rel: "noopener", class: "portal-link break-all" %>
             <span class="portal-meta"><%= number_to_human_size(upload.byte_size) %></span>
             <% unless consent.signed? %>
               <%= button_to remove_url_for.call(upload), method: :delete,
                   data: { turbo_confirm: "Remove #{upload.filename}? You can upload a replacement afterwards." },
+                  form: { data: { turbo: true } }, # the confirmation needs Turbo, which the guardian portal turns off
                   form_class: "inline-flex",
                   class: "text-xs font-medium underline underline-offset-2 cursor-pointer",
                   style: "color: var(--danger);" do %>

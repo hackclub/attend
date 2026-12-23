@@ -20,11 +20,20 @@
       <p class="mb-4">Your visa invitation letter has been sent to <%= @application.email %>.</p>
       <%= link_to "Download Your Visa Letter (PDF)", visas_application_letter_path(@application), class: "portal-btn portal-btn-primary" %>
     <% when "rejected" %>
-      <h1 class="portal-title text-2xl mt-3 mb-2">Application Not Approved</h1>
+      <% if @application.letter_invalidated? %>
+        <h1 class="portal-title text-2xl mt-3 mb-2">Visa Letter Withdrawn</h1>
+        <p class="mb-4">The letter we sent you is no longer valid. Please don't use it.</p>
+      <% else %>
+        <h1 class="portal-title text-2xl mt-3 mb-2">Application Not Approved</h1>
+      <% end %>
       <% if @application.rejection_reason.present? %>
         <p class="whitespace-pre-line mb-4"><%= @application.rejection_reason %></p>
       <% end %>
-      <% if @application.soft_rejected? %>
+      <% if @application.soft_rejected? && @application.letter_invalidated? %>
+        <h2 class="portal-heading text-lg mb-1">Correct Your Details</h2>
+        <p class="mb-4">Your application is open again with the details you sent before. Correct them and submit it, and we'll review it and send you a new letter.</p>
+        <%= link_to "Correct My Application", visas_apply_path(@event.slug), class: "portal-btn portal-btn-primary" %>
+      <% elsif @application.soft_rejected? %>
         <h2 class="portal-heading text-lg mb-1">You Can Reapply</h2>
         <p class="mb-4">If you have addressed the issues mentioned above or have additional information to provide, you are welcome to submit a new application.</p>
         <%= link_to "Reapply Now", visas_apply_path(@event.slug), class: "portal-btn portal-btn-primary" %>

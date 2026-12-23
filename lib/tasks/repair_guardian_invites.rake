@@ -11,7 +11,7 @@ namespace :guardian_invites do
          the job.
       3. Guardians with an unopened invite that may contain a dead link (sent
          while the token race existed: the stored token is valid, but the link
-         that was emailed can 404). Re-sent here — same token, fresh window.
+         that was emailed can 404). Re-sent here with a fresh link.
 
     ENV:
       EVENT=<slug>          required

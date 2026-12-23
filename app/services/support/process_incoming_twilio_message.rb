@@ -53,7 +53,7 @@ module Support
         last_message_at: Time.current
       )
 
-      attach_subject_if_unset(ticket, phone)
+      attach_subject_if_unset(ticket)
 
       if new_chat
         SupportTicketMailer.new_chat(ticket_id: ticket.id, message_id: message.id).deliver_later
@@ -112,7 +112,8 @@ module Support
         status: "open",
         twilio_to_number: twilio_to_normalized,
         last_inbound_at: Time.current,
-        last_message_at: Time.current
+        last_message_at: Time.current,
+        **Ticket.placement_for(phone)
       )
     end
 
@@ -126,6 +127,7 @@ module Support
       return unless ticket.sms? || ticket.whatsapp?
 
       logs = AutomatedSmsLog.for_phone(ticket.phone_number)
+                            .for_support
                             .where(channel: ticket.channel)
                             .where(sent_at: BACKFILL_WINDOW.ago..)
                             .order(sent_at: :desc)
@@ -154,13 +156,10 @@ module Support
       Rails.logger.error("[Support::ProcessIncomingTwilioMessage] Backfill failed for ticket #{ticket.id}: #{e.class}: #{e.message}")
     end
 
-    def attach_subject_if_unset(ticket, phone)
+    def attach_subject_if_unset(ticket)
       return if ticket.subject_type.present?
 
-      participant = Participant.find_by(phone: phone)
-      guardian = Guardian.find_by(phone: phone)
-
-      subject = participant || guardian
+      subject = ticket.matching_subject
       return unless subject
 
       ticket.update_columns(

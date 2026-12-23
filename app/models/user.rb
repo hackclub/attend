@@ -10,7 +10,7 @@ class User < ApplicationRecord
   self.implicit_order_column = "created_at"
 
   has_paper_trail ignore: [
-    :oidc_claims, :remember_created_at,
+    :oidc_claims, :remember_created_at, :session_version,
     :sign_in_count, :current_sign_in_at, :last_sign_in_at,
     :current_sign_in_ip, :last_sign_in_ip
   ]
@@ -31,7 +31,8 @@ class User < ApplicationRecord
   # and so do global admins, who answer the questions.
   ADMIN_HELP_CHANNEL_ROLES = %w[event_admin ops safeguarding_lead].freeze
 
-  # Event roles that can use the admin (see #admin?). Read-only staff can't.
+  # Event roles that can use the admin (see #admin?). Read-only staff on an
+  # event can't; the global read-only role can, as it covers every event.
   ADMIN_EVENT_ROLES = %w[event_admin ops limited safeguarding_lead].freeze
 
   after_commit :invite_to_admin_help_channel, on: %i[create update],
@@ -53,6 +54,11 @@ class User < ApplicationRecord
   # save, not just when the claims change, so a copy left stale by a write
   # that skipped this callback heals on that person's next sign-in or save.
   before_save :sync_verified_slack_id
+
+  # Access to reports to HQ only means something on a global admin. Clear it
+  # when the role goes, so promoting someone again later doesn't quietly bring
+  # back access granted years earlier.
+  before_save -> { self.incident_reports_access = false }, unless: :global_admin?
 
   normalizes_phone_number :phone_number
   # Guarded on `_changed?`: sign-in refreshes claims through `user.update`,
@@ -94,7 +100,8 @@ class User < ApplicationRecord
   has_many :event_volunteers, dependent: :destroy
   # API tokens name their creator, and each kind survives that person
   # differently. Event and series keys belong to the event or series and keep
-  # working with a null creator; a global key's authority *is* its owner's
+  # working with a null creator (though taking someone off the event or series
+  # revokes theirs: EventRoleAssignment#remove!); a global key's authority *is* its owner's
   # global-admin status (re-checked per request), so it goes with them. The
   # matching ON DELETE actions are on the foreign keys too — these are what
   # make `user.destroy` work, the FKs are the backstop.
@@ -112,8 +119,59 @@ class User < ApplicationRecord
 
   validates :email, presence: true, uniqueness: true
 
+  # Devise keeps this in the session cookie and turns the cookie away once it
+  # no longer matches, so a new session_version ends every session there is.
+  def authenticatable_salt
+    session_version
+  end
+
+  # For the first sign-in since versions were recorded: from here on, cookies
+  # from before it are no longer good.
+  def ensure_session_version!
+    update_columns(session_version: SecureRandom.hex(16)) if session_version.blank?
+  end
+
+  # Signs this person out everywhere: every browser, every phone (which stops
+  # getting notifications too, until the app registers again), and every app
+  # connected through MCP. Their roles stay as they are.
+  def end_all_sessions!
+    transaction do
+      update_columns(session_version: SecureRandom.hex(16), updated_at: Time.current)
+      mobile_tokens.where(revoked_at: nil).update_all(revoked_at: Time.current)
+      push_tokens.destroy_all
+      [ Toolchest::OauthAccessToken, Toolchest::OauthAccessGrant ].each do |credentials|
+        credentials.where(resource_owner_id: id.to_s, revoked_at: nil).update_all(revoked_at: Time.current)
+      end
+    end
+    ActionCable.server.remote_connections.where(current_user: self).disconnect
+  end
+
   def global_admin?
     global_role == "global_admin"
+  end
+
+  # Reports to HQ at /admin/incidents (the public form, S0/S1 log entries,
+  # their comments and the fire department post) are confidential, so being a
+  # global admin isn't enough: each one is picked by hand with the
+  # incident_reports_access switch on their user page. The global read-only
+  # role never gets them.
+  def incident_reports_access?
+    global_admin? && super
+  end
+
+  # The global read-only role: read_only on every event, without an
+  # EventRoleAssignment on any of them. It can open any event and look at what
+  # an event-level read_only assignment can, and change nothing; the global
+  # pages (users, bans, settings) stay with global admins.
+  def global_read_only?
+    global_role == "read_only"
+  end
+
+  # What someone else added them to that they haven't confirmed yet (see
+  # AwaitsAcceptance).
+  def places_to_confirm
+    [ event_role_assignments.unconfirmed.includes(:event), series_role_assignments.unconfirmed.includes(:event_series),
+      event_volunteers.unconfirmed.includes(:event) ].flat_map(&:to_a)
   end
 
   # Every Participant row that is this person, not just the one `participant`
@@ -130,12 +188,50 @@ class User < ApplicationRecord
     scope.or(Participant.where("LOWER(participants.email) = ?", email.downcase))
   end
 
+  # Whether `participant` is this person's own record, for rules that keep staff
+  # from handling their own registration. An imported or invited one has no
+  # account until they open onboarding, so that is matched on every address
+  # known to be theirs.
+  def own_participant_record?(participant)
+    return participant.user_id == id if participant.user_id.present?
+
+    addresses = [ email, oidc_claims.to_h["email"], *person&.email_addresses&.pluck(:address),
+      *Participant.where(user_id: id).pluck(:email) ]
+    addresses.map { |address| EmailAddress.normalize(address) }.compact_blank
+      .include?(EmailAddress.normalize(participant.email_in_database || participant.email))
+  end
+
+  # Whether working on `participant` as staff would mean deciding about their
+  # own registration, such as who consents for them. Another admin does that.
+  def staffing_own_registration?(participant)
+    !global_admin? && own_participant_record?(participant)
+  end
+
+  # A role assigned on the event wins; global read-only staff otherwise hold
+  # read_only on it.
   def role_for_event(event)
-    event_role_assignments.find_by(event: event)&.role
+    event_role_assignments.find_by(event: event)&.role || ("read_only" if global_read_only?)
+  end
+
+  # Every event role this user holds on the event, counting global read-only
+  # as read_only. Series membership is not a role here; callers that let it
+  # in check series_member_for_event? themselves.
+  def event_roles_for(event)
+    return [] unless event
+
+    roles = event_role_assignments.where(event: event).pluck(:role)
+    global_read_only? ? roles | [ "read_only" ] : roles
+  end
+
+  # Whether the user holds any role on the event, global read-only included.
+  def any_event_role_for?(event)
+    return false unless event
+
+    global_read_only? || event_role_assignments.exists?(event: event)
   end
 
   def can_access_event?(event)
-    global_admin? || event_role_assignments.exists?(event: event) || series_member_for_event?(event)
+    global_admin? || any_event_role_for?(event) || series_member_for_event?(event)
   end
 
   # can_access_event? minus the read-only role: whether this person may change
@@ -144,6 +240,38 @@ class User < ApplicationRecord
     global_admin? ||
       event_role_assignments.where(event: event).where.not(role: :read_only).exists? ||
       series_member_for_event?(event)
+  end
+
+  # The event roles that may see the event's participants. read_only is left
+  # out: it opens the event itself, not the people registered for it.
+  PARTICIPANT_VIEWER_ROLES = %w[event_admin ops limited safeguarding_lead].freeze
+
+  # Whether this user may see who is registered for the event. Narrower than
+  # can_access_event?, which lets read-only staff in as well. What they may see
+  # of each person is still up to can_view_participant_pii? and the policies.
+  def can_view_participants?(event)
+    return true if global_admin?
+    return false unless event
+
+    event_role_assignments.exists?(event: event, role: PARTICIPANT_VIEWER_ROLES) ||
+      series_member_for_event?(event)
+  end
+
+  # The events whose participants this user may see, for scoping a query that
+  # spans events: can_view_participants? as a relation.
+  def participant_viewer_events
+    return Event.all if global_admin?
+
+    Event.where(id: event_role_assignments.where(role: PARTICIPANT_VIEWER_ROLES).select(:event_id))
+         .or(Event.where(event_series_id: series_role_assignments.select(:event_series_id)))
+  end
+
+  # The events this user is an event admin on: event_admin_for? as a relation.
+  def event_admin_events
+    return Event.all if global_admin?
+
+    Event.where(id: event_role_assignments.where(role: :event_admin).select(:event_id))
+         .or(Event.where(event_series_id: series_role_assignments.select(:event_series_id)))
   end
 
   # Series members act as event admins on every event in their series.
@@ -160,6 +288,24 @@ class User < ApplicationRecord
     global_admin? || series_role_assignments.exists?(event_series: series, role: :owner)
   end
 
+  # Raised when a Hack Club account signs in with an address stored on an
+  # Attend account that belongs to a different Hack Club account.
+  class HackClubAccountMismatch < StandardError; end
+
+  # The Attend account a Hack Club account signs in to: the one holding its id,
+  # or the one with its (normalized) email if no Hack Club account has signed in
+  # to that yet, e.g. one made by a staff invitation. An address can pass to
+  # someone else once its owner moves to a new one, and Attend keeps the old
+  # one until the owner next signs in, so the id decides when there is one.
+  def self.find_for_hack_club_account(account_id, email)
+    user = find_by(hack_club_account_id: account_id) if account_id.present?
+    user ||= find_by(email: email) if email.present?
+    return user if user.nil? || user.hack_club_account_id.blank? || user.hack_club_account_id == account_id
+
+    Rails.logger.warn "[OIDC] Refusing sign-in: address belongs to user #{user.id}, who has another Hack Club account"
+    raise HackClubAccountMismatch
+  end
+
   def self.from_omniauth(auth)
     Rails.logger.info "[OIDC] Auth UID: #{auth.uid}"
     if Rails.env.development?
@@ -172,8 +318,7 @@ class User < ApplicationRecord
     # or a mixed-case address from HCA misses the existing row.
     email = auth.info.email.to_s.strip.downcase.presence
 
-    user = find_by(hack_club_account_id: auth.uid)
-    user ||= find_by(email: email) if email
+    user = find_for_hack_club_account(auth.uid, email)
 
     display_name = auth.info.name.presence ||
                    [ auth.info.first_name, auth.info.last_name ].compact.join(" ").presence ||
@@ -213,7 +358,7 @@ class User < ApplicationRecord
         # Duplicate concurrent callbacks for a brand-new user both miss the
         # find_by above and both insert; the loser lands here. The winning
         # row was written by the same sign-in, so just use it.
-        user = find_by(hack_club_account_id: auth.uid) || (email && find_by(email: email))
+        user = find_for_hack_club_account(auth.uid, email)
         raise e unless user
       end
     end
@@ -386,6 +531,11 @@ class User < ApplicationRecord
     save(validate: false)
   end
 
+  # The SQL side of #incident_reports_access?.
+  def self.with_incident_reports_access
+    where(global_role: "global_admin", incident_reports_access: true)
+  end
+
   # Global admins, plus anyone with at least one Event.admin_help_events_for
   # event (the rule lives there, shared with the support bot's user lookup).
   def self.admin_help_channel_members
@@ -492,6 +642,7 @@ class User < ApplicationRecord
 
   def admin?
     global_admin? ||
+      global_read_only? ||
       self_serve_event_creator? ||
       event_role_assignments.exists?(role: ADMIN_EVENT_ROLES) ||
       series_role_assignments.exists?
@@ -503,6 +654,7 @@ class User < ApplicationRecord
   # as a participant should land them on their own dashboard, not the admin.
   def admin_for_current_events?
     global_admin? ||
+      global_read_only? ||
       series_role_assignments.exists? ||
       event_role_assignments.where(role: ADMIN_EVENT_ROLES).joins(:event).merge(Event.not_ended).exists?
   end
@@ -525,8 +677,11 @@ class User < ApplicationRecord
   # around them (guardians and emergency contacts). A participant's own email
   # address is not gated. False only for someone whose access comes entirely from
   # PII-restricted roles (see EventRoleAssignment::PII_RESTRICTED_ROLES) —
-  # holding any other role, on the event in question or anywhere when no event
-  # is given, restores the full view. Fails closed for a user with no roles.
+  # holding any other role on the event in question restores the full view. Pass
+  # that event wherever there is one: what someone holds elsewhere says nothing
+  # about the people here. With no event it answers for any event they work on,
+  # which is not enough to show a participant's details. Fails closed for a user
+  # with no roles.
   def can_view_participant_pii?(event = nil)
     return true if global_admin?
     return true if event ? series_member_for_event?(event) : series_role_assignments.exists?
@@ -566,8 +721,13 @@ class User < ApplicationRecord
     ).uniq
   end
 
-  # Access to the pending (not-yet-linked) support queue: global admins always,
-  # event staff only while one of their events is within its support window.
+  def support_staff_events
+    @support_staff_events ||= Event.where(id: support_staff_event_ids).to_a
+  end
+
+  # Access to the shared support queue, which holds tickets from senders we
+  # can't place at any event (see TicketPolicy): global admins always, event
+  # staff only while one of their events is within its support window.
   def support_inbox_triage_access?
     global_admin? ||
       event_role_assignments.where(role: SUPPORT_ROLES)

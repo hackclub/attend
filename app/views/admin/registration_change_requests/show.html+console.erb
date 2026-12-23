@@ -61,7 +61,9 @@
         <h2 class="cs-h2">Review</h2>
       </div>
       <div class="cs-container-body cs-stack">
-        <% if @change_request.signed_identity? || @change_request.guardian? %>
+        <% if current_user.staffing_own_registration?(@change_request.participant) %>
+          <p class="cs-secondary"><%= RegistrationChangeRequests::Approve::OWN_REGISTRATION %></p>
+        <% elsif @change_request.signed_identity? || @change_request.guardian? %>
           <div class="cs-alert cs-alert-warning">
             <%= cs_status_icon(:warning) %>
             <p>Approval may reset signed documents and make the registration incomplete. A replacement guardian must verify and sign again.</p>

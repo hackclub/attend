@@ -14,10 +14,10 @@ RSpec.describe SendIncidentReportToSlackJob, "DM recipients" do
       .to_return(status: 200, body: { ok: true, channel: { id: "D0FAKEDM" } }.to_json)
   end
 
-  def responder(name, vouched_slack_id: nil, profile_slack_id: nil)
+  def responder(name, vouched_slack_id: nil, profile_slack_id: nil, incident_reports_access: true)
     create(:user,
       name: name,
-      global_role: "global_admin",
+      global_role: "global_admin", incident_reports_access: incident_reports_access,
       oidc_claims: ({ "slack_id" => vouched_slack_id } if vouched_slack_id),
       slack_user_id: profile_slack_id)
   end
@@ -55,5 +55,15 @@ RSpec.describe SendIncidentReportToSlackJob, "DM recipients" do
 
     expect(dm_opened_for("U0FAKEVOUCHED")).to have_been_made.once
     expect(dm_opened_for("U0FAKESTRANGER")).not_to have_been_made
+  end
+
+  it "skips a responder who has lost incident report access" do
+    user = responder("Fake Former Responder", vouched_slack_id: "U0FAKEVOUCHED", incident_reports_access: false)
+    Setting.incident_reports_responder_user_ids = [ user.id ]
+
+    described_class.perform_now(report.id)
+
+    expect(a_request(:post, "#{slack_api}/conversations.open")).not_to have_been_made
+    expect(Setting.incident_reports_notify_email_list).to eq([])
   end
 end

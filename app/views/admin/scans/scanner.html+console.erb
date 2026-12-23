@@ -167,7 +167,7 @@
                     <span>@ <%= scan.scan_context.name %></span>
                   <% end %>
                 </p>
-                <p class="cs-small cs-muted">by <%= scan.user.display_name_or_fallback %></p>
+                <p class="cs-small cs-muted">by <%= worker_name(scan.user) %></p>
               </div>
               <%= link_to "View", admin_event_participant_path(current_event, scan.participant_event),
                   class: "cs-link min-h-[44px] min-w-[44px] flex items-center justify-center" %>

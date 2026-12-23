@@ -24,15 +24,20 @@
             <% @series_role_assignments.each do |assignment| %>
               <tr>
                 <td class="whitespace-nowrap">
-                  <div><%= assignment.user.display_name_or_fallback %></div>
+                  <% if !assignment.pending_acceptance? || current_user.global_admin? %>
+                    <div><%= assignment.user.display_name_or_fallback %></div>
+                  <% end %>
                   <div class="cs-small cs-secondary"><%= assignment.user.email %></div>
+                  <% if assignment.pending_acceptance? %>
+                    <div class="cs-small"><%= cs_status(:pending, "Waiting for them to confirm") %></div>
+                  <% end %>
                 </td>
                 <td class="whitespace-nowrap">
                   <%= cs_badge(assignment.role.titleize, assignment.role == "owner" ? "red" : "blue") %>
                 </td>
                 <td class="whitespace-nowrap"><%= cs_relative_time(assignment.created_at) %></td>
                 <td class="whitespace-nowrap text-right">
-                  <%= button_to "Remove", admin_series_member_path(@series, assignment), method: :delete, class: "cs-btn cs-btn-link", data: { turbo_confirm: "Are you sure you want to remove #{assignment.user.email} from this series?" } %>
+                  <%= button_to "Remove", admin_series_member_path(@series, assignment), method: :delete, class: "cs-btn cs-btn-link", data: { turbo_confirm: "Are you sure you want to remove #{assignment.user.email} from this series? They also stop being an event admin on its events, and API keys they issued for the series or its events stop working." } %>
                 </td>
               </tr>
             <% end %>

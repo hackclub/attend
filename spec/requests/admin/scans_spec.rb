@@ -125,6 +125,57 @@ RSpec.describe "Admin::Scans", type: :request do
     end
   end
 
+  describe "who can open the check-in pages" do
+    let(:participant_event) do
+      create(:participant_event, event: event, status: :complete,
+        participant: create(:participant, legal_first_name: "Marigold", preferred_name: "Marigold", email: "marigold@example.com"))
+    end
+    let(:paths) do
+      [ admin_event_scans_path(event), scanner_admin_event_scans_path(event),
+        search_admin_event_scans_path(event, q: "Marigold"), history_admin_event_scans_path(event, search: "marigold@") ]
+    end
+
+    before do
+      Scan.create!(participant_event: participant_event, scan_context: scan_context, user: create(:user), scanned_at: Time.current)
+    end
+
+    it "refuses read-only staff, and doesn't link there" do
+      # Read-only here, but staff elsewhere, so the admin area is open to them.
+      read_only = create(:event_role_assignment, event: event, role: "read_only").user
+      create(:event_role_assignment, user: read_only, event: create(:event), role: "ops")
+
+      [ read_only, create(:user, global_role: "read_only") ].each do |reader|
+        sign_in reader
+
+        paths.each do |path|
+          get path
+          expect(response).to redirect_to(root_path)
+          expect(response.body).not_to include("Marigold")
+        end
+
+        get admin_event_dashboard_path(event.slug)
+        expect(response).to have_http_status(:ok)
+        expect(response.body).not_to include(%(href="#{admin_event_scans_path(event)}"))
+      end
+    end
+
+    it "opens them to every role that works with participants, and to series members" do
+      staff = %w[event_admin ops limited safeguarding_lead].map { |role| create(:event_role_assignment, event: event, role: role).user }
+      event.update!(event_series: create(:event_series))
+      staff << create(:user).tap { |user| SeriesRoleAssignment.create!(user: user, event_series: event.event_series, role: "organizer") }
+
+      staff.each do |user|
+        sign_in user
+
+        paths.each do |path|
+          get path
+          expect(response).to have_http_status(:ok)
+          expect(response.body).to include("Marigold")
+        end
+      end
+    end
+  end
+
   # The scanner sends an id of its own with each scan and repeats it when it
   # retries after losing the connection.
   describe "retried scans" do

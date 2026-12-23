@@ -9,6 +9,7 @@ class StaffProfilesController < ApplicationController
   RETURN_PREFIXES = %w[/training /admin].freeze
 
   before_action :require_sign_in
+  before_action :load_places_to_confirm, only: [ :edit, :update ]
 
   def edit
     @profile = current_user.staff_profile || current_user.build_staff_profile(StaffProfile.prefill_for(current_user))
@@ -34,7 +35,76 @@ class StaffProfilesController < ApplicationController
     retry
   end
 
+  # They're working the event or series somebody added them to, so its
+  # organizers may see them (see AwaitsAcceptance).
+  def confirm_place
+    return redirect_to edit_staff_profile_path, alert: "Only they can confirm this." if impersonating?
+
+    place = place_to_confirm
+    place.update!(pending_acceptance: false)
+    redirect_to edit_staff_profile_path, notice: "Thanks — you're confirmed for #{place_name(place)}."
+  end
+
+  # They're not: it goes, along with any access it gave and the API keys they
+  # issued through it, as when an organizer removes them. Event admin roles
+  # they had confirmed before a series added them stay.
+  def decline_place
+    return redirect_to edit_staff_profile_path, alert: "Only they can decline this." if impersonating?
+
+    place = place_to_confirm
+    event_roles = api_tokens = []
+    case place
+    when EventRoleAssignment
+      api_tokens = place.remove!
+    when SeriesRoleAssignment
+      removal = place.remove!(keep_earlier_roles: true)
+      event_roles, api_tokens = removal.event_roles, removal.api_tokens
+    else
+      place.destroy!
+    end
+    audit_removed_access(api_tokens: api_tokens, event_roles: event_roles)
+    redirect_to edit_staff_profile_path, notice: decline_notice(place, event_roles, api_tokens)
+  end
+
   private
+
+  PLACES = {
+    "staff" => :event_role_assignments, "series" => :series_role_assignments, "volunteer" => :event_volunteers
+  }.freeze
+
+  def load_places_to_confirm
+    @places_to_confirm = current_user.places_to_confirm
+  end
+
+  def place_to_confirm
+    current_user.public_send(PLACES.fetch(params[:kind])).unconfirmed.find(params[:id])
+  end
+
+  def place_name(place)
+    place.is_a?(SeriesRoleAssignment) ? place.event_series.name : place.event.name
+  end
+  helper_method :place_name
+
+  def decline_notice(place, event_roles, api_tokens)
+    parts = [ "You've been removed from #{place_name(place)}." ]
+    if event_roles.any?
+      parts << "You're no longer an event admin on #{event_roles.map { |role| role.event.name }.to_sentence}."
+    end
+    parts << "API keys you issued were revoked: #{api_tokens.map(&:name).to_sentence}." if api_tokens.any?
+    parts.join(" ")
+  end
+
+  # The same rows Admin::BaseController#audit_removed_access writes.
+  def audit_removed_access(api_tokens:, event_roles: [])
+    metadata = { ip: request.remote_ip, user_agent: request.user_agent, controller: controller_name }
+    event_roles.each do |assignment|
+      AuditLog.log!(action: :remove_team_member, record: assignment, actor: current_user, event: assignment.event,
+        metadata: metadata.merge(role: assignment.role))
+    end
+    api_tokens.each do |token|
+      AuditLog.log!(action: :revoke, record: token, actor: current_user, event: token.try(:event), metadata: metadata)
+    end
+  end
 
   # Volunteers often have no Hack Club account, so signed-out visitors get
   # the page offering both Hack Club Auth and an emailed code.
