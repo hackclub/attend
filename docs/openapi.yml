@@ -375,8 +375,10 @@ paths:
       x-mint:
         href: /api-reference/push-tokens/register-a-push-token
       description: >-
-        Upsert a push-notification token for the current user. Platform is
-        auto-detected (`expo` for Expo tokens, otherwise `unknown`).
+        Upsert a push-notification token for the current user. A token already
+        registered to someone else moves to the current user, so a shared phone
+        gets the alerts of whoever signed in last. Platform is auto-detected
+        (`expo` for Expo tokens).
       requestBody:
         required: true
         content:
