@@ -107,9 +107,9 @@ RSpec.describe "What an Airtable sync includes", type: :request do
     base = "https://api.airtable.com/v0"
     stub_request(:get, "#{base}/meta/bases/appFictional/tables").to_return(status: 200, headers: { "Content-Type" => "application/json" },
       body: { tables: [ { id: "tblOurs", name: "Ours", fields: Airtable::SyncService::SYNC_COLUMNS.map { |c| { name: c } } } ] }.to_json)
-    stub_request(:get, %r{\A#{base}/appFictional/tblOurs}).to_return(status: 200, headers: { "Content-Type" => "application/json" },
+    stub_request(:get, %r{\A#{Regexp.escape(base)}/appFictional/tblOurs}).to_return(status: 200, headers: { "Content-Type" => "application/json" },
       body: { records: [ { id: "recOurs", fields: { "Participant Event ID" => participant_event.id, **SENSITIVE_CELLS } } ] }.to_json)
-    write = stub_request(:patch, %r{\A#{base}/appFictional/tblOurs}).to_return(status: 200, body: "{}")
+    write = stub_request(:patch, %r{\A#{Regexp.escape(base)}/appFictional/tblOurs}).to_return(status: 200, body: "{}")
     allow_any_instance_of(Airtable::RecordsSync).to receive(:sleep)
 
     Airtable::SyncService.new(Event.find(event.id)).sync_via_records
