@@ -40,8 +40,8 @@ Toolchest.configure do |config|
   end
 
   # MCP is staff-only. Anyone who isn't staff (participants, guardians, signed-up
-  # users with no role) can't reach the consent screen: toolchest bounces them back
-  # to the client with an access_denied error on both GET and POST /oauth/authorize.
+  # users with no role) can't reach the consent screen: ToolchestStaffOnlyConsent
+  # shows them a page saying so on both GET and POST /oauth/authorize.
   config.authorize_link { |user| user.present? && user.admin? }
 
   # Resolve an access token back to the Attend user it was issued for. Everything a

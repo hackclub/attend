@@ -70,7 +70,9 @@ class Admin::DashboardController < Admin::BaseController
     @event = Event.find_by!(slug: params[:slug])
     authorize @event, :manage_integrations?
 
-    if @event.airtable_sync_configured?
+    if @event.airtable_sync_configured? && !@event.airtable_sync_owner_has_access?
+      redirect_to admin_event_integrations_path(@event), alert: AIRTABLE_OWNER_LOST
+    elsif @event.airtable_sync_configured?
       # "Sync Now" is a deliberate retry, so it also lifts a pause left by an
       # earlier failure — otherwise the scheduled job would skip this event and
       # the button would look like it did nothing. A sync that isn't paused is
@@ -110,15 +112,22 @@ class Admin::DashboardController < Admin::BaseController
 
     set_current_event(@event)
 
-    if @event.update(integration_params)
-      if airtable_settings_saved?
-        # Whoever last touched the credentials is who we email if the sync
-        # later pauses itself or keeps failing.
-        @event.update_column(:airtable_config_updated_by_id, current_user.id)
-        @event.resume_airtable_sync!
+    @event.assign_attributes(integration_params)
+
+    if slack_channel_allowed? && @event.save
+      # Pasting the token that is already saved changes nothing, except that
+      # it takes over a sync that is held back because of who set it up.
+      token_pasted = integration_params[:airtable_api_key].present?
+      held_back = !@event.airtable_sync_owner_has_access? || !@event.airtable_sync_set_up_by_event_admin?
+      airtable_saved = airtable_settings_saved? || (token_pasted && held_back)
+      if airtable_saved
+        @event.record_airtable_config_saver!(current_user, token_pasted: token_pasted)
+        @event.resume_airtable_sync! if !@event.airtable_sync_configured? || @event.airtable_sync_owner_has_access?
       end
 
-      if airtable_settings_saved? && @event.airtable_sync_configured?
+      if airtable_saved && @event.airtable_sync_configured? && !@event.airtable_sync_owner_has_access?
+        redirect_to settings_tab_path, alert: "Integration settings updated. #{AIRTABLE_OWNER_LOST}"
+      elsif airtable_saved && @event.airtable_sync_configured?
         AirtableJobs::SyncAllJob.perform_later(@event.id)
         redirect_to settings_tab_path, notice: "Integration settings updated. Airtable sync started."
       elsif documents_tab?
@@ -138,6 +147,16 @@ class Admin::DashboardController < Admin::BaseController
 
   private
 
+  # Only a new channel is checked, and only once the rest of the form is
+  # valid, as it asks Slack who's in it. An invalid form is left to save to refuse.
+  def slack_channel_allowed?
+    return true unless @event.will_save_change_to_slack_channel_id? && @event.valid?
+
+    problem = EventSlackChannelCheck.new(@event, current_user).problem
+    @event.errors.add(:slack_channel_id, problem) if problem
+    problem.nil?
+  end
+
   # Both the Integrations and the Waivers & documents tabs save through
   # update_integrations; the form says which one to go back to.
   def documents_tab?
@@ -153,6 +172,9 @@ class Admin::DashboardController < Admin::BaseController
   def load_event_api_tokens
     @event_api_tokens = @event.event_api_tokens.active.order(created_at: :desc)
   end
+
+  AIRTABLE_OWNER_LOST = "Airtable sync is off, because the account it uses belongs to someone who no longer " \
+    "manages this event's integrations. Connect Airtable or save a new token to start it again.".freeze
 
   AIRTABLE_SETTINGS = %i[
     airtable_api_key
@@ -176,7 +198,9 @@ class Admin::DashboardController < Admin::BaseController
     @airtable_sync_stale = current_event.airtable_sync_stale?
     @airtable_sync_paused = current_event.airtable_sync_paused?
     @airtable_sync_paused_at = current_event.airtable_sync_paused_at
-    @airtable_config_owner = current_event.airtable_config_last_saved_by if @airtable_sync_paused
+    @airtable_owner_lost = @airtable_sync_configured && !current_event.airtable_sync_owner_has_access?
+    @airtable_blank_columns = Airtable::SyncService::EVENT_ADMIN_COLUMNS if @airtable_sync_configured && !current_event.airtable_sync_set_up_by_event_admin?
+    @airtable_config_owner = current_event.airtable_sync_owner if @airtable_sync_paused
     @airtable_participant_count = current_event.participant_events.active.count if @airtable_sync_configured
     @airtable_connection = current_event.airtable_connection
     @airtable_oauth_configured = Airtable::Oauth.new.configured?
@@ -240,12 +264,16 @@ class Admin::DashboardController < Admin::BaseController
       .order(created_at: :desc)
       .limit(5)
 
-    # High support participants (materialized: the view reads it five times)
-    @high_support_participants = @active_participant_events
-      .joins(:safeguarding_info)
-      .where(safeguarding_infos: { high_support_flag: true })
-      .includes(:participant)
-      .to_a
+    # High support participants (materialized: the view reads it five times).
+    # nil for anyone who can't see safeguarding records, and the page then
+    # shows neither the count nor the names.
+    if policy(current_event).view_safeguarding?
+      @high_support_participants = @active_participant_events
+        .joins(:safeguarding_info)
+        .where(safeguarding_infos: { high_support_flag: true })
+        .includes(:participant)
+        .to_a
+    end
 
     # Recent activity. Incident rows go through the same filter the audit log
     # applies: "Create Incident, 3 minutes ago, <reporter>" still gives away an

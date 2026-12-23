@@ -13,6 +13,15 @@ startTurboScriptNonce()
 startIncompleteDateTimeMessages()
 startLoadingStates()
 
+// The incident form used to leave unfinished reports here, for whoever opened
+// it next in this browser. Now it keeps them for one login only, in the tab
+// (incident_report_controller.js), so remove any left behind.
+try {
+  localStorage.removeItem("incident_report_draft")
+} catch (_e) {
+  // storage turned off
+}
+
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/service-worker", { scope: "/" })
 }

@@ -30,9 +30,9 @@ RSpec.describe SensitiveFields do
       expect(Admin::AuditLogsHelper::EMAIL_FIELDS).to match_array(%w[email invited_via_email])
     end
 
-    it "keeps the anonymized MCP response lists as they were" do
+    it "pins the anonymized MCP response lists" do
       expect(Mcp::ResponseFilter::NAME_KEYS).to eq(%w[
-        legal_name full_name preferred_name display_name participant_name
+        legal_name legal_first_name legal_last_name full_name preferred_name display_name participant_name
         guardian_name author sent_by reported_by last_updated_by assigned_to
         closed_by created_by from staff_names roommate_name occupant_name
         emergency_contact_name next_of_kin
@@ -46,7 +46,7 @@ RSpec.describe SensitiveFields do
         date_of_birth dob
         address street_address address_line1 address_line2 mailing_address
         postal_code postcode zip zipcode city state
-        passport_number national_id ip_address
+        passport_number national_id ip_address public_profile_url
       ].to_set)
     end
 
@@ -56,6 +56,7 @@ RSpec.describe SensitiveFields do
       expect(described_class.restricted_names(Guardian)).to include("email", "phone")
       expect(described_class.restricted_names(GuardianParticipantEvent)).to match_array(%w[phone_override invited_via_email])
       expect(described_class.restricted_names(Travel)).to eq(%w[origin_address])
+      expect(described_class.restricted_names(Consent)).to match_array(%w[document_url documents])
       expect(described_class.restricted_names(Event)).to eq([])
       expect(described_class.restricted_names(Participant)).to be_frozen.and be(described_class.restricted_names(Participant))
       # A restricted role keeps an emergency contact's number and loses the rest.

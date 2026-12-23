@@ -101,7 +101,7 @@
                 <p class="cs-small cs-muted">
                   <%= cs_relative_time(scan.scanned_at) %>
                   <% if scan.scan_context %>@ <%= scan.scan_context.name %><% end %>
-                  · by <%= scan.user.display_name_or_fallback %>
+                  · by <%= worker_name(scan.user) %>
                 </p>
               </div>
               <%= link_to "View", admin_event_participant_path(current_event, scan.participant_event), class: "cs-link" %>
@@ -130,9 +130,9 @@
             </tr>
           </thead>
           <tbody>
-            <% @top_staff_today.each do |(user_id, user_name, user_email), count| %>
+            <% @top_staff_today.each do |user, count| %>
               <tr>
-                <td class="truncate"><%= user_name.presence || user_email %></td>
+                <td class="truncate"><%= worker_name(user) %></td>
                 <td class="text-right tabular-nums font-bold"><%= count %></td>
               </tr>
             <% end %>

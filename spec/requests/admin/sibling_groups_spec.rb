@@ -28,6 +28,13 @@ RSpec.describe "Admin::SiblingGroups", type: :request do
 
   before { sign_in user }
 
+  # The setup page needs the plan an event admin starts.
+  def open_setup_page
+    event.main_rooming_context.create_rooming_plan!(event: event, created_by_user: user, room_capacity: 2, status: :draft)
+    get setup_admin_event_rooming_wizard_path(event.slug)
+    expect(response).to have_http_status(:ok)
+  end
+
   describe "POST create" do
     it "creates a group from this event's participants" do
       expect {
@@ -107,6 +114,51 @@ RSpec.describe "Admin::SiblingGroups", type: :request do
       expect(response).to have_http_status(:redirect) # app-wide RecordNotFound handling
       expect(SiblingGroup.exists?(group.id)).to be(true)
     end
+  end
+
+  describe "a group that also holds someone who isn't at this event" do
+    let(:elsewhere) do
+      create(:participant_event, event: other_event, participant: create(:participant, preferred_name: "Elsewhere")).participant
+    end
+    let!(:group) { sibling_group_for(mine_a, mine_b, elsewhere, label: "Mixed") }
+
+    it "shows only the members at this event" do
+      open_setup_page
+
+      listed = Nokogiri::HTML(response.body).at_css("#sibling_group_#{group.id}").text
+      expect(listed).to include(mine_a.display_name, mine_b.display_name)
+      expect(response.body).not_to include("Elsewhere")
+    end
+
+    it "can't be renamed or removed here" do
+      patch admin_event_sibling_group_path(event_slug: event.slug, id: group.id), params: { label: "Renamed" }, as: :json
+      expect(response).to have_http_status(:forbidden)
+
+      delete admin_event_sibling_group_path(event_slug: event.slug, id: group.id)
+      expect(response).to redirect_to(setup_admin_event_rooming_wizard_path(event.slug))
+
+      expect(group.reload.label).to eq("Mixed")
+      expect(group.participants.count).to eq(3)
+    end
+
+    it "can still be removed by a global admin" do
+      sign_in create(:user, global_role: "global_admin")
+
+      delete admin_event_sibling_group_path(event_slug: event.slug, id: group.id), as: :json
+
+      expect(SiblingGroup.exists?(group.id)).to be(false)
+    end
+  end
+
+  it "doesn't list a group with only one member at this event" do
+    group = sibling_group_for(mine_a, theirs_a)
+
+    open_setup_page
+    expect(response.body).not_to include("sibling_group_#{group.id}")
+    expect(response.body).not_to include("(already in a group)")
+
+    delete admin_event_sibling_group_path(event_slug: event.slug, id: group.id), as: :json
+    expect(SiblingGroup.exists?(group.id)).to be(true)
   end
 
   it "refuses rooming changes on an event the user has no role on" do

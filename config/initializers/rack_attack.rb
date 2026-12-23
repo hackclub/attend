@@ -37,10 +37,18 @@ class Rack::Attack
     end
   end
 
+  # The photos on a guardian's document review page, one request each. They
+  # load together, so they'd use up the portal's own limit below.
+  guardian_upload = %r{\A/guardian/invite/[^/]+/documents/[^/]+/uploads/[^/]+\z}
+
   throttle("guardian/invite", limit: 10, period: 1.minute) do |req|
-    if req.path.start_with?("/guardian/invite") && req.get?
+    if req.path.start_with?("/guardian/invite") && req.get? && !req.path.match?(guardian_upload)
       req.ip
     end
+  end
+
+  throttle("guardian/uploads", limit: 120, period: 1.minute) do |req|
+    req.ip if req.get? && req.path.match?(guardian_upload)
   end
 
   # Each connect starts an OAuth round trip to GitHub or itch.io.
@@ -68,5 +76,5 @@ class Rack::Attack
 end
 
 ActiveSupport::Notifications.subscribe("throttle.rack_attack") do |name, start, finish, request_id, payload|
-  Rails.logger.warn "[Rack::Attack] Throttled #{payload[:request].ip} - #{payload[:request].path}"
+  Rails.logger.warn "[Rack::Attack] Throttled #{payload[:request].ip} - #{CredentialPaths.redact(payload[:request].path)}"
 end

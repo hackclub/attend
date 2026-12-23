@@ -5,7 +5,7 @@ class GroupsToolbox < ApplicationToolbox
   end
   def index
     require_event!
-    authorize! current_event, :show?
+    authorize! current_event, :view_participants?
     render json: {
       event: current_event.name,
       url: event_groups_url(current_event),
@@ -18,7 +18,7 @@ class GroupsToolbox < ApplicationToolbox
   end
   def show
     @group = find_group!
-    authorize! @group.event, :show?
+    authorize! @group.event, :view_participants?
     render json: serialize_group(@group, members: true)
   end
 

@@ -45,6 +45,12 @@
             <dt class="cs-kv-label">Going to</dt>
             <dd class="cs-kv-value"><%= reviewable.audience_label %> by <%= reviewable.channel_labels %></dd>
           </div>
+          <% if reviewable.try(:event) %>
+            <div>
+              <dt class="cs-kv-label">Emailed as</dt>
+              <dd class="cs-kv-value"><%= reviewable.event.effective_support_email %></dd>
+            </div>
+          <% end %>
           <% if reviewable.subject.present? %>
             <div>
               <dt class="cs-kv-label">Subject</dt>

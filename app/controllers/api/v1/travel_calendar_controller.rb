@@ -1,6 +1,8 @@
 module Api
   module V1
     class TravelCalendarController < BaseController
+      include Pundit::Authorization
+
       before_action :set_event
       before_action :authorize_event
 
@@ -25,7 +27,7 @@ module Api
         if api_key_request?
           require_api_key_event_scope!(@event)
         else
-          require_event_access!(@event)
+          authorize @event, :view_participants?
         end
       end
 

@@ -14,7 +14,7 @@ module Docuseal
 
     # Failure reasons that no amount of retrying fixes: the event's template
     # config is wrong, so an organiser has to change it first.
-    CONFIG_FAILURE_PREFIXES = %w[template_not_configured template_not_found].freeze
+    CONFIG_FAILURE_PREFIXES = %w[template_not_configured template_not_found template_from_another_event].freeze
 
     module_function
 

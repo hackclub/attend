@@ -55,12 +55,18 @@ class Participant < ApplicationRecord
   # and the admin edit form can both rewrite a participant's email, and landing
   # it on their own guardian's address collapses the two people into one inbox.
   validate :email_differs_from_guardians, if: :will_save_change_to_email?
+  validate :phone_differs_from_guardians, if: :will_save_change_to_phone?
   validates :public_profile_slug, presence: true, if: :public_profile_enabled?
   validates :public_profile_slug,
     uniqueness: true,
     length: { in: 3..40 },
     format: { with: PUBLIC_PROFILE_SLUG_FORMAT, message: "can only contain lowercase letters, numbers, and hyphens" },
     allow_blank: true
+  validates :public_profile_name, length: { maximum: 100 }
+  # Checked when the profile is turned on or renamed, so a profile from before
+  # there was a name to choose can still be edited (and shows a neutral one).
+  validate :public_profile_name_is_chosen,
+    if: -> { public_profile_enabled? && (public_profile_enabled_changed? || public_profile_name_changed?) }
   validates :public_profile_bio, length: { maximum: 500 }
   validates :public_profile_location, length: { maximum: 100 }
   validates :public_profile_website,
@@ -71,6 +77,7 @@ class Participant < ApplicationRecord
     allow_blank: true
   validate :public_profile_photo_content_type
 
+  normalizes :public_profile_name, with: ->(value) { value.squish.presence }
   # Accept pasted profile URLs and strip them down to bare handles.
   normalizes :public_profile_github, with: ->(value) {
     value.strip.sub(%r{\Ahttps?://(www\.)?github\.com/}i, "").delete_prefix("@").delete_suffix("/").presence
@@ -115,6 +122,7 @@ class Participant < ApplicationRecord
   # date of birth decides whether a guardian is needed at all.
   after_update_commit :sync_registration_statuses,
     if: -> { saved_change_to_legal_first_name? || saved_change_to_legal_last_name? || saved_change_to_date_of_birth? }
+  after_update :clear_adult_freedoms, if: :saved_change_to_date_of_birth?
   # Runs on the HCA sign-in sync too: that saves with validate: false, which
   # still fires commit callbacks. See Invitation.follow_email_change!.
   after_update_commit :move_invitations_to_new_email, if: :saved_change_to_email?
@@ -130,8 +138,67 @@ class Participant < ApplicationRecord
     value.blank? || value == NAME_PLACEHOLDER
   end
 
+  # The record an account signing in with `email` may take as its own (one a
+  # CSV import made, say). Only ever an unowned one: the email on a record can
+  # be edited by people other than its owner, so matching it proves nothing
+  # about who the record belongs to.
+  #
+  # One holding only registrations nobody has opened belongs to the events that
+  # made it, and claiming it would show those events everything typed for
+  # another. So: a record with a registration the person did open, then the one
+  # +event+ alone made, then one nothing is registered on, the oldest each time.
+  def self.unclaimed_with_email(email, event:)
+    records = where(user_id: nil).where("LOWER(email) = ?", email.to_s.downcase)
+      .includes(participant_events: :event).order(:created_at).to_a
+
+    records.find { |record| record.participant_events.any?(&:opened_by_participant?) } ||
+      records.find do |record|
+        registration = record.participant_events.first
+        record.participant_events.one? && registration.event_id == event&.id && !registration.inactive? && !registration.onboarding_held?
+      end ||
+      records.find { |record| record.participant_events.none? }
+  end
+
+  # Makes this unclaimed record +account+'s own. Registrations at other events
+  # that it holds and nobody has opened go onto records of their own first.
+  # False when another account got there before.
+  def claim!(account)
+    with_lock do
+      return false if user_id.present?
+
+      opened, unopened = participant_events.to_a.partition(&:opened_by_participant?)
+      unopened.each(&:move_to_own_participant!) if opened.any?
+
+      # Imported rows can hold data the model would now reject (a phone with no
+      # country code), and that shouldn't stop them signing in: the profile step
+      # asks them to fix it when they save.
+      update_attribute(:user, account)
+    end
+  end
+
+  # Whether any of this person's registrations, whatever its status, is at an
+  # event outside +events+ (a relation, e.g. User#event_admin_events). The
+  # record is one row for all their events, so a caller who runs only some of
+  # them shouldn't decide things for the rest.
+  def registered_outside?(events)
+    participant_events.where.not(event_id: events.select(:id)).exists?
+  end
+
+  # Whether the record holds anything a PII-restricted role or an API key can't
+  # read: birthday, contact details, or what comes with a registration.
+  def details_on_file?
+    SensitiveFields.restricted_names(self.class).any? { |name| public_send("#{name}_in_database").present? } ||
+      headshot.attached? ||
+      REGISTRATION_DETAILS.any? { |association| participant_events.where.associated(association).exists? }
+  end
+
+  REGISTRATION_DETAILS = %i[
+    medical dietary accessibility safeguarding_info accommodation
+    emergency_contacts guardian_participant_events travels
+  ].freeze
+
   # One postal address split across columns. Country isn't part of it:
-  # country_of_residence stands on its own (age rules, the HCA prefill).
+  # country_of_residence stands on its own (age rules).
   ADDRESS_FIELDS = %i[address_line_1 address_line_2 city state postal_code].freeze
 
   # The subset of +attributes+ this participant has no real value for yet:
@@ -155,6 +222,60 @@ class Participant < ApplicationRecord
         current.blank?
       end
     end
+  end
+
+  # What an event's invitation or import can hold about someone. Not their
+  # Slack ID, which only counts when it comes from Slack or Hack Club Auth.
+  INVITED_DETAILS = (ParticipantMergeService::PROFILE_FIELDS - %i[slack_user_id]).freeze
+
+  # Moves a registration an event made by inviting or importing this person's
+  # address onto their own record. The event starts it on a participant of its
+  # own, so it sees and edits only what it supplied, until the person opens
+  # onboarding. Callers must have proof the address is theirs: the email Hack
+  # Club Auth confirmed for the signed-in account, never one from a form or
+  # this record.
+  #
+  # What the event supplied fills in blanks here and overwrites nothing. Returns
+  # the registration, or nil if it turned out to have an owner by now.
+  def take_over_registration!(registration)
+    registration.with_lock do
+      invited = registration.participant
+      next if invited == self
+      return if invited.user_id.present?
+
+      registration.update!(participant: self)
+      invited.carry_sibling_groups_to(self, registration.event)
+      fill_in_from(invited)
+      headshot.attach(invited.headshot.blob) if invited.headshot.attached? && !headshot.attached?
+      invited.discard_after_takeover_by(self) if invited.participant_events.reload.none? && invited.connected_accounts.none?
+    end
+
+    registration
+  end
+
+  IDENTITY_FIELDS = %i[legal_first_name legal_last_name date_of_birth].freeze
+
+  # The identity fields this participant has a real value for. Once a
+  # registration rests on them they only change through staff; one still
+  # missing can always be filled in.
+  def identity_fields_on_file
+    IDENTITY_FIELDS.reject do |field|
+      value = public_send(:"#{field}_in_database")
+      field == :date_of_birth ? value.nil? : self.class.name_placeholder?(value)
+    end
+  end
+
+  # Whether a registration other than +participant_event+ was submitted, or
+  # signed for, with the name and birthday on file. Events that are over don't
+  # count: nothing there still turns on either.
+  def identity_relied_on_outside?(participant_event)
+    others = participant_events.where.not(id: participant_event.id)
+      .where(event_id: Event.where(ends_at: nil).or(Event.where(ends_at: Time.current..)).select(:id))
+    return true if others.where.not(code_of_conduct_accepted_at: nil).exists?
+
+    Consent.where(participant_event_id: others.select(:id))
+      .where("signed_at IS NOT NULL OR participant_signed_at IS NOT NULL OR guardian_signed_at IS NOT NULL")
+      .exists?
   end
 
   # True until the participant has given us any real legal name.
@@ -218,8 +339,21 @@ class Participant < ApplicationRecord
   # Invitations this participant can act on. Held ones are left out: the
   # participant hasn't been told about the event yet, and the dashboard must
   # not be the way they find out.
+  #
+  # Matched on the account's email, as onboarding does: that one is confirmed by
+  # Hack Club Auth, while the one on this record may have been typed in.
   def pending_invitations
-    Invitation.pending.sent.for_email(email).where.not(event_id: event_ids)
+    address = user&.email || email
+
+    Invitation.pending.sent.for_email(address).where.not(event_id: event_ids)
+      .where.not(event_id: ParticipantEvent.unclaimed_with_email(address).where(status: ParticipantEvent::INACTIVE_STATUSES).select(:event_id))
+  end
+
+  # Registrations events made for this person's address that they haven't opened
+  # and could start now, with or without a working invitation link.
+  def registrations_to_open
+    ParticipantEvent.unclaimed_with_email(user&.email || email).where(status: %i[invited in_progress])
+      .where.not(event_id: event_ids).order(:created_at).reject(&:onboarding_held?)
   end
 
   # Events that may appear on the public profile: fully registered, actually
@@ -243,12 +377,13 @@ class Participant < ApplicationRecord
   # Staffing comes from the linked user's event role assignments rather than a
   # participant_event. The same privacy rule applies — only events that have
   # already ended may appear. Staff don't check in through scans, so the role
-  # assignment itself qualifies.
+  # assignment itself qualifies, once the person has confirmed it if somebody
+  # else gave it to them.
   def public_profile_eligible_staff_role_assignments
     return EventRoleAssignment.none if user_id.blank?
 
     EventRoleAssignment
-      .where(user_id: user_id)
+      .where(user_id: user_id, pending_acceptance: false)
       .joins(:event)
       .where(events: { ends_at: ..Time.current })
   end
@@ -289,6 +424,14 @@ class Participant < ApplicationRecord
     displayable_image?(headshot)
   end
 
+  PUBLIC_PROFILE_NAMELESS = "Hack Clubber"
+
+  # The name on the public profile. Never the legal name: that one was given
+  # for registration, and only the person themselves can choose to publish it.
+  def public_profile_display_name
+    public_profile_name.presence || preferred_name.presence || PUBLIC_PROFILE_NAMELESS
+  end
+
   # The photo shown on the public profile: the participant's uploaded photo,
   # falling back to the official event headshot.
   def public_profile_display_photo
@@ -297,7 +440,55 @@ class Participant < ApplicationRecord
     headshot if headshot.attached?
   end
 
+  # For a registration at +event+ that has just moved from this record to
+  # +other+, so siblings there stay grouped. This record leaves the group unless
+  # it is still with one of them at another event: a group that holds someone who
+  # isn't at the event is one its staff can't change (SiblingGroup#reaches_beyond?).
+  def carry_sibling_groups_to(other, event)
+    sibling_memberships.reload.each do |membership|
+      group = membership.sibling_group
+      next if other.sibling_memberships.exists?(sibling_group_id: group.id)
+
+      siblings_registered = ParticipantEvent.where(participant_id: group.sibling_memberships.where.not(participant_id: id).select(:participant_id))
+      next unless siblings_registered.where(event_id: event.id).exists?
+
+      if siblings_registered.where(event_id: participant_events.select(:event_id)).exists?
+        other.sibling_memberships.create!(sibling_group: group)
+      else
+        membership.update!(participant: other)
+      end
+    end
+  end
+
+  # The end of #take_over_registration!: nothing is registered on this row any
+  # more, so what still points at it follows the registration and it goes.
+  def discard_after_takeover_by(owner)
+    sibling_memberships.each do |membership|
+      next if owner.sibling_memberships.exists?(sibling_group_id: membership.sibling_group_id)
+
+      membership.update!(participant: owner)
+    end
+    Ticket.where(subject: self).update_all(subject_id: owner.id)
+    EmailLog.where(emailable: self).update_all(emailable_id: owner.id)
+
+    reload.destroy!
+  end
+
   private
+
+  # An older record may not pass today's validations, and that shouldn't stop
+  # someone registering, so then it is left as it is.
+  def fill_in_from(invited)
+    known = invited.slice(*INVITED_DETAILS).reject { |_field, value| self.class.name_placeholder?(value) }
+    fills = blank_attributes_only(known)
+
+    return if update(fills)
+
+    # A supplied value that isn't accepted here, such as a phone number an
+    # import gave both them and their guardian, is left out on its own.
+    restore_attributes(errors.attribute_names.map(&:to_s) & fills.keys)
+    restore_attributes unless save
+  end
 
   def known_legal_names
     [ legal_first_name, legal_last_name ].reject { |name| self.class.name_placeholder?(name) }
@@ -333,6 +524,22 @@ class Participant < ApplicationRecord
     participant_events.find_each { |participant_event| participant_event.sync_status!(cause: :data_changed) }
   end
 
+  # An adult is marked free to leave alone (SafeguardingInfo's adult
+  # defaults). A birthday corrected to a minor's takes that back: it was never
+  # a guardian's answer. A freedom waiver a guardian signed stands.
+  def clear_adult_freedoms
+    previously = Participant.new(date_of_birth: date_of_birth_before_last_save)
+
+    participant_events.includes(:event, :safeguarding_info).each do |participant_event|
+      info = participant_event.safeguarding_info
+      next unless info && participant_event.requires_guardian?
+      next if ParticipantEvent.new(event: participant_event.event, participant: previously).requires_guardian?
+      next if participant_event.freedom_waiver_signed?
+
+      info.update!(can_leave_unaccompanied: false, freedom_waiver_granted: false)
+    end
+  end
+
   # Most- to least-committed registration.
   SLACK_CONNECT_STATUS_ORDER = %w[complete awaiting_guardian in_progress invited withdrawn rejected].freeze
 
@@ -359,6 +566,11 @@ class Participant < ApplicationRecord
 
   def move_invitations_to_new_email
     from, to = saved_change_to_email
+    # Once there's an account, only an address it has had is known to be this
+    # person's. Any other one was typed onto the record, and an invitation sent
+    # there may be somebody else's, whoever is replacing it now.
+    return if user && [ user.email, user.previous_email_at_sign_in ].exclude?(from)
+
     Invitation.follow_email_change!(from: from, to: to, event_ids: participant_events.pluck(:event_id))
   end
 
@@ -371,6 +583,19 @@ class Participant < ApplicationRecord
     errors.add(:email, "cannot be the same as a parent or guardian's email address")
   end
 
+  def public_profile_name_is_chosen
+    return if public_profile_name.present? || preferred_name.present?
+
+    errors.add(:public_profile_name, "is needed: choose the name to show on your page")
+  end
+
+  def phone_differs_from_guardians
+    return if phone.blank? || new_record?
+    return unless guardians.where(phone: phone).exists?
+
+    errors.add(:phone, "cannot be the same as a parent or guardian's phone number")
+  end
+
   # Blank becomes nil: the profile form posts "" for the slug while the
   # profile is off, and the unique index only lets one row hold "".
   def normalize_public_profile_slug
@@ -378,7 +603,7 @@ class Participant < ApplicationRecord
   end
 
   def generate_public_profile_slug
-    base = display_name.to_s.downcase
+    base = public_profile_display_name.downcase
       .gsub(/[^a-z0-9\s-]/, "")
       .strip
       .gsub(/[\s-]+/, "-")

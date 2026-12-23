@@ -2,6 +2,7 @@ Rails.application.config.filter_parameters += [
   # Authentication & security
   :passw, :email, :secret, :token, :_key, :crypt, :salt, :certificate, :otp, :ssn,
   /\Acode\z/, # OAuth authorization codes (ConnectedAccountsController)
+  /\Ainvite\z/, # the token in a participant's invitation link (OnboardingController)
 
   # Identity fields
   :name, :first_name, :last_name, :legal_first_name, :legal_last_name, :preferred_name,

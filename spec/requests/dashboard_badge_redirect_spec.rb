@@ -3,7 +3,7 @@ require "rails_helper"
 RSpec.describe "Dashboard badge link settings", type: :request do
   include Devise::Test::IntegrationHelpers
 
-  let(:user) { create(:user, slack_user_id: "U01ABCDEF") }
+  let(:user) { create(:user, oidc_claims: { "slack_id" => "U01ABCDEF" }) }
   let!(:participant) { create(:participant, user: user) }
 
   before { sign_in user }
@@ -28,7 +28,7 @@ RSpec.describe "Dashboard badge link settings", type: :request do
     end
 
     it "asks for a Slack link instead when the account has no Slack ID" do
-      user.update!(slack_user_id: nil)
+      user.update!(oidc_claims: {})
 
       get dashboard_profile_path
 
@@ -72,7 +72,7 @@ RSpec.describe "Dashboard badge link settings", type: :request do
     end
 
     it "refuses to save for an account with no Slack ID" do
-      user.update!(slack_user_id: nil)
+      user.update!(oidc_claims: {})
 
       patch dashboard_badge_redirect_path, params: { badge_redirect: { url: "https://example.com" } }
 
@@ -86,6 +86,44 @@ RSpec.describe "Dashboard badge link settings", type: :request do
       patch dashboard_badge_redirect_path, params: { badge_redirect: { url: "https://mine.example.com" } }
 
       expect(other.reload.url).to eq("https://theirs.example.com")
+    end
+
+    context "when a staff member has typed someone else's Slack ID into their settings" do
+      before do
+        create(:event_role_assignment, user: user, event: create(:event), role: :event_admin)
+        patch dashboard_staff_profile_path, params: { user: { slack_user_id: "U0OTHER" } }
+        expect(user.reload.slack_user_id).to eq("U0OTHER")
+      end
+
+      it "still only manages their own badge" do
+        owner = create(:user, oidc_claims: { "slack_id" => "U0OTHER" })
+        other = create(:badge_redirect, slack_id: "U0OTHER", url: "https://theirs.example.com", user: owner)
+
+        get dashboard_profile_path
+        expect(response.body).to include("https://badge.hackclub.com/t/U01ABCDEF")
+        expect(response.body).not_to include("https://badge.hackclub.com/t/U0OTHER")
+
+        patch dashboard_badge_redirect_path, params: { badge_redirect: { url: "https://mine.example.com" } }
+
+        expect(other.reload).to have_attributes(url: "https://theirs.example.com", user: owner)
+        expect(BadgeRedirect.for_slack_id("U01ABCDEF").url).to eq("https://mine.example.com")
+      end
+
+      it "has no badge to manage without a Slack ID on their Hack Club account" do
+        user.update!(oidc_claims: {})
+
+        patch dashboard_badge_redirect_path, params: { badge_redirect: { url: "https://mine.example.com" } }
+
+        expect(BadgeRedirect.count).to eq(0)
+      end
+    end
+
+    it "lets the badge's owner take back a link saved from another account" do
+      badge_redirect = create(:badge_redirect, slack_id: "U01ABCDEF", url: "https://theirs.example.com", user: create(:user))
+
+      patch dashboard_badge_redirect_path, params: { badge_redirect: { url: "https://mine.example.com" } }
+
+      expect(badge_redirect.reload).to have_attributes(url: "https://mine.example.com", user: user)
     end
   end
 end

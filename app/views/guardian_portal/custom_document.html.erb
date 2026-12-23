@@ -43,6 +43,7 @@
         consent: @consent,
         participant_event: @participant_event,
         upload_url: guardian_portal_upload_physical_document_path(token: @token, custom_document_id: @custom_document.id),
+        view_url_for: ->(upload) { guardian_portal_physical_upload_path(token: @token, custom_document_id: @custom_document.id, upload_id: upload.id) },
         remove_url_for: ->(upload) { guardian_portal_remove_physical_upload_path(token: @token, custom_document_id: @custom_document.id, upload_id: upload.id) } %>
 
   <% elsif @custom_document.physical? %>
@@ -59,15 +60,16 @@
 
     <div class="space-y-4 mb-6">
       <% @consent.physical_uploads.each do |upload| %>
+        <% upload_path = guardian_portal_physical_upload_path(token: @token, custom_document_id: @custom_document.id, upload_id: upload.id) %>
         <div class="portal-card overflow-hidden">
           <% if upload.image? %>
-            <%= link_to viewable_upload_path(upload), target: "_blank", rel: "noopener", class: "block" do %>
-              <%= image_tag viewable_upload_path(upload), class: "w-full h-auto", loading: "lazy",
+            <%= link_to upload_path, target: "_blank", rel: "noopener", class: "block" do %>
+              <%= image_tag upload_path, class: "w-full h-auto", loading: "lazy",
                     alt: "Photo of the signed #{@custom_document.name}" %>
             <% end %>
           <% else %>
             <div class="p-4 flex flex-wrap items-baseline gap-x-2">
-              <%= link_to upload.filename, viewable_upload_path(upload), target: "_blank", rel: "noopener", class: "portal-link" %>
+              <%= link_to upload.filename, upload_path, target: "_blank", rel: "noopener", class: "portal-link" %>
               <span class="portal-meta text-sm"><%= number_to_human_size(upload.byte_size) %></span>
             </div>
           <% end %>
@@ -85,6 +87,9 @@
 
     <%= form_with url: guardian_portal_verify_physical_document_path(token: @token, custom_document_id: @custom_document.id),
         method: :post, data: { turbo: false }, class: "portal-card p-5 sm:p-6" do %>
+      <% @consent.physical_uploads.each do |upload| %>
+        <%= hidden_field_tag "reviewed_upload_ids[]", upload.id, id: nil %>
+      <% end %>
       <label class="portal-check-row" for="confirm_accurate">
         <input type="checkbox" name="confirm_accurate" id="confirm_accurate" value="1" required class="portal-check mt-0.5">
         <span class="text-sm">

@@ -53,6 +53,7 @@ class ChangeRequestsToolbox < ApplicationToolbox
   def approve
     load_request!
     authorize! @change_request, :approve?
+    refuse_identity_change_outside_connection!
 
     # Approve updates @change_request in place; reloading it would clear the
     # previous_changes the audit log reads.
@@ -114,6 +115,16 @@ class ChangeRequestsToolbox < ApplicationToolbox
     Current.event = @change_request.participant_event.event
   end
 
+  # A new legal name or birthday goes on the participant, so it reaches every
+  # event they are registered for, not just this request's.
+  def refuse_identity_change_outside_connection!
+    return if permitted_event_ids.nil? || !@change_request.signed_identity?
+    return unless @change_request.participant.registered_outside?(Event.where(id: permitted_event_ids))
+
+    halt error: "This participant is also registered for an event this connection can't reach, so it can't " \
+      "change their identity. Review the request in Attend instead."
+  end
+
   def serialize_request(r, full: false)
     pe = r.participant_event
     data = {
@@ -131,7 +142,7 @@ class ChangeRequestsToolbox < ApplicationToolbox
     return data unless full
 
     data.merge(
-      requested_changes: redact_requested_changes(r.requested_changes),
+      requested_changes: redact_requested_changes(r),
       requester_note: r.requester_note,
       staff_response: r.staff_response,
       follow_up_reason: r.follow_up_reason
@@ -139,9 +150,9 @@ class ChangeRequestsToolbox < ApplicationToolbox
   end
 
   # Guardian contact details and dates of birth are PII.
-  def redact_requested_changes(changes)
-    return changes if view_pii?
+  def redact_requested_changes(request)
+    return request.requested_changes if view_registration_pii?(request.participant_event)
 
-    (changes || {}).except(*SensitiveFields.names(models: [ Participant, Guardian ], kinds: %i[phone birth_date]))
+    (request.requested_changes || {}).except(*SensitiveFields.names(models: [ Participant, Guardian ], kinds: %i[phone birth_date]))
   end
 end

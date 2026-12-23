@@ -1,4 +1,4 @@
-<% content_for :title, "Authorize #{@client_name}" %>
+<% content_for :title, "Authorize an app at #{mcp_return_address}" %>
 <style>
   .tc-wrap { display: flex; align-items: center; justify-content: center; padding: 2.5rem 1rem; min-height: 70vh; }
   .tc-card { width: 100%; max-width: 34rem; background: #14151d; border: 1px solid rgba(255,255,255,.10);
@@ -67,8 +67,11 @@
         </svg>
       </span>
       <div>
-        <h1 class="tc-title">Authorize <%= @client_name %></h1>
-        <p class="tc-sub">wants to access your Attend account as <%= @current_resource_owner.try(:email) || "you" %></p>
+        <h1 class="tc-title">Authorize an app at <%= mcp_return_address %></h1>
+        <p class="tc-sub">
+          It calls itself <strong><%= @client_name %></strong> and wants to access your Attend account
+          as <%= @current_resource_owner.try(:email) || "you" %>
+        </p>
       </div>
     </div>
 
@@ -77,8 +80,11 @@
     <% end %>
 
     <div class="tc-trust">
+      <span class="tc-badge sensitive" style="margin-left: 0">unverified</span>
+      Attend hasn't checked who runs this app: anyone can register one, under any name.
       After you authorize, you'll be sent to <code><%= @redirect_uri %></code>.
-      Only continue if you started this from a tool you trust.
+      Only continue if you started this yourself from a tool you trust. If you opened it from a link
+      someone sent you, press Deny.
     </div>
 
     <%= form_tag @authorize_url, method: :post, data: { turbo: false } do %>
@@ -88,7 +94,10 @@
       <%= hidden_field_tag "original_scope", @original_scope %>
 
       <% if @scope_list&.any? %>
-        <p class="tc-label">This will be allowed to:</p>
+        <p class="tc-label">
+          This will be allowed to:
+          <% if @optional %><br><span class="tc-note">Making changes and sensitive records are off until you tick them.</span><% end %>
+        </p>
         <ul class="tc-scopes">
           <% @scope_list.each do |s|
             sensitive = s[:description].to_s.include?("(sensitive)")
@@ -96,7 +105,7 @@
             <li>
               <label class="tc-scope <%= "tc-sensitive" if sensitive %>">
                 <% if @optional %>
-                  <%= check_box_tag "scope[]", s[:name], true, disabled: s[:required], id: "scope_#{s[:name].parameterize}" %>
+                  <%= check_box_tag "scope[]", s[:name], s[:required] || mcp_scope_ticked?(s[:name]), disabled: s[:required], id: "scope_#{s[:name].parameterize}" %>
                   <% if s[:required] %><%= hidden_field_tag "scope[]", s[:name] %><% end %>
                 <% else %>
                   <%= hidden_field_tag "scope[]", s[:name] %>
@@ -189,7 +198,7 @@
 
     <p class="tc-foot">
       You can change or revoke access anytime.
-      <% if @optional %>Uncheck anything you don't want to grant.<% end %>
+      <% if @optional %>Tick only what you want to grant.<% end %>
     </p>
   </div>
 </div>

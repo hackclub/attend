@@ -94,12 +94,23 @@ class VisaLetterApplication < ApplicationRecord
   # get it confirmed, and the applicant can't download it again. A soft one
   # reopens their form, with their details, to correct and send for review;
   # a hard one doesn't. Approving it again issues a new letter under the same
-  # reference number.
+  # reference number, with a verification code of its own.
   def invalidate_letter!(by:, reason:, type: :soft, notes: nil)
     raise InvalidTransition, "only a sent letter can be invalidated" unless letter_sent?
 
     update!(status: :rejected, rejection_type: type, rejection_reason: reason,
       reviewed_by: by, reviewed_at: Time.current, admin_notes: notes.presence || admin_notes)
+  end
+
+  # Every application whose letter, current or withdrawn, carries this code.
+  def self.with_verification_code(code)
+    find_by(verification_code: code) || find_by("withdrawn_verification_codes @> ARRAY[?]::varchar[]", code)
+  end
+
+  # Whether a letter printed with this code was withdrawn, whatever has become
+  # of the application since: corrected, waiting for review, or issued again.
+  def withdrawn_code?(code)
+    code.in?(withdrawn_verification_codes) || (letter_issued_on.present? && !letter_sent?)
   end
 
   # A rejection of a letter that had been sent (#invalidate_letter!), rather
@@ -122,6 +133,7 @@ class VisaLetterApplication < ApplicationRecord
     raise InvalidTransition, "only an approved application can be issued a letter" unless approved?
     raise InvalidTransition, "there's no active visa letter template for #{event.name}" if template.nil?
 
+    retire_verification_code if letter_issued_on.present?
     snapshot_letter_details(issued_on)
     pdf = VisaLetterPdfService.new(self, template: template).generate
     self.letter_pdf = { io: StringIO.new(pdf), filename: "visa-letter-#{reference_number}.pdf", content_type: "application/pdf" }
@@ -291,6 +303,14 @@ class VisaLetterApplication < ApplicationRecord
       candidate = "HC-#{SecureRandom.alphanumeric(8).upcase}"
       break candidate unless self.class.exists?(reference_number: candidate)
     end
+  end
+
+  # A letter that replaces a withdrawn one gets a new code, so the paper that
+  # was withdrawn never checks out as this one.
+  def retire_verification_code
+    self.withdrawn_verification_codes += [ verification_code ]
+    self.verification_code = nil
+    assign_verification_code
   end
 
   def assign_verification_code

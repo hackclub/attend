@@ -62,6 +62,13 @@ module Api
         consent = find_consent(data)
         return unless consent
 
+        if consent.lacks_guardian_signer?
+          Rails.logger.warn("[Docuseal] Not counting consent #{consent.id} as signed: its form had no guardian on it")
+          consent.restart_with_guardian_signer!
+          DocusealJobs::CreateCustomDocumentJob.perform_later(consent.id) if consent.pending?
+          return
+        end
+
         documents = Consent.documents_from_docuseal(data["documents"])
         consent.update!(
           status: :signed,
@@ -74,8 +81,8 @@ module Api
         complete_ready_guardians(consent)
         check_onboarding_completion(consent)
 
-        # Send completion notification when waiver is fully signed
-        if consent.waiver?
+        # Whichever of the two finishes last sends the completion notification
+        if consent.waiver? || consent.freedom_waiver?
           notify_waiver_fully_signed(consent)
         end
       end
@@ -118,9 +125,6 @@ module Api
           # Guardians who have signed everything are done even if they never
           # press "Submit and finish".
           complete_ready_guardians(consent)
-
-          # Send waiver completion notification when all guardian waivers are signed
-          notify_waiver_completion(consent)
         end
       end
 
@@ -285,24 +289,6 @@ module Api
         end
       end
 
-      def notify_waiver_completion(consent)
-        participant_event = consent.participant_event
-        unless participant_event
-          Rails.logger.info("[Loops] notify_waiver_completion: no participant_event for consent #{consent.id}")
-          return
-        end
-
-        guardian_participant_event = participant_event.guardian_participant_events.first
-        unless guardian_participant_event
-          Rails.logger.info("[Loops] notify_waiver_completion: no guardian_participant_event for participant_event #{participant_event.id}")
-          return
-        end
-
-        return unless GuardianMailer.should_notify_waiver_completion?(guardian_participant_event: guardian_participant_event)
-
-        GuardianMailer.waiver_completion(guardian_participant_event: guardian_participant_event).deliver_later
-      end
-
       def notify_waiver_fully_signed(consent)
         participant_event = consent.participant_event
         return unless participant_event
@@ -314,6 +300,10 @@ module Api
             Rails.logger.info("[Loops] notify_waiver_fully_signed: no guardian_participant_event for participant_event #{participant_event.id}")
             return
           end
+
+          # The freedom waiver may still be waiting for the guardian. Its own
+          # completion sends this once it's in.
+          return unless GuardianMailer.should_notify_waiver_completion?(guardian_participant_event: guardian_participant_event)
 
           GuardianMailer.waiver_completion(guardian_participant_event: guardian_participant_event).deliver_later
           Rails.logger.info("Waiver fully signed notification sent to guardian for participant_event #{participant_event.id}")

@@ -4,7 +4,7 @@ RSpec.describe "Dashboard public profile settings", type: :request do
   include Devise::Test::IntegrationHelpers
 
   let(:user) { create(:user) }
-  let!(:participant) { create(:participant, user: user, legal_first_name: "Grace", legal_last_name: "Hopper") }
+  let!(:participant) { create(:participant, user: user, legal_first_name: "Grace", legal_last_name: "Hopper", preferred_name: "Gracie", pronouns: "she/her") }
 
   before { sign_in user }
 
@@ -33,6 +33,25 @@ RSpec.describe "Dashboard public profile settings", type: :request do
       expect(response.body).to include("Public profile")
       expect(response.body).to include("Make my profile public")
     end
+
+    it "offers to show the pronouns on file, and says which name will show" do
+      get dashboard_profile_path
+
+      expect(response.body).to include("Show my pronouns", "Display she/her, from your registration")
+      expect(response.body).to include("Leave blank to show your preferred name, Gracie.")
+    end
+
+    it "previews the uploaded photo to its owner, without a lasting link to it" do
+      participant.public_profile_photo.attach(io: StringIO.new(png_bytes), filename: "photo.png", content_type: "image/png")
+
+      get dashboard_profile_path
+      expect(response.body).to include(dashboard_public_profile_photo_path)
+      expect(response.body).not_to include("photo.png")
+
+      get dashboard_public_profile_photo_path
+      expect(response).to have_http_status(:ok)
+      expect(response.body.b).to eq(png_bytes)
+    end
   end
 
   describe "PATCH /dashboard/public_profile" do
@@ -42,7 +61,19 @@ RSpec.describe "Dashboard public profile settings", type: :request do
       expect(response).to redirect_to(dashboard_profile_path)
       participant.reload
       expect(participant).to be_public_profile_enabled
-      expect(participant.public_profile_slug).to eq("grace-hopper")
+      expect(participant.public_profile_slug).to eq("gracie")
+    end
+
+    it "asks for a name to show before publishing someone we only know by their legal name" do
+      participant.update!(preferred_name: nil)
+
+      patch dashboard_public_profile_path, params: { participant: { public_profile_enabled: "1", public_profile_name: "" } }
+      expect(flash[:alert]).to include("choose the name to show on your page")
+      expect(participant.reload).not_to be_public_profile_enabled
+
+      patch dashboard_public_profile_path, params: { participant: { public_profile_enabled: "1", public_profile_name: "Ace" } }
+      expect(participant.reload).to be_public_profile_enabled
+      expect(participant.public_profile_name).to eq("Ace")
     end
 
     it "saves with the profile off when another row already holds a blank slug" do
@@ -76,6 +107,7 @@ RSpec.describe "Dashboard public profile settings", type: :request do
           public_profile_slug: "gracie",
           public_profile_bio: "hi!",
           public_profile_show_photo: "1",
+          public_profile_show_pronouns: "1",
           public_profile_location: "Shelburne, VT",
           public_profile_github: "https://github.com/gracehopper"
         }
@@ -85,6 +117,7 @@ RSpec.describe "Dashboard public profile settings", type: :request do
       expect(participant.public_profile_slug).to eq("gracie")
       expect(participant.public_profile_bio).to eq("hi!")
       expect(participant).to be_public_profile_show_photo
+      expect(participant).to be_public_profile_show_pronouns
       expect(participant.public_profile_location).to eq("Shelburne, VT")
       expect(participant.public_profile_github).to eq("gracehopper")
     end

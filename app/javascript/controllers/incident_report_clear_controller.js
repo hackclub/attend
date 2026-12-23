@@ -4,7 +4,7 @@ import { Controller } from "@hotwired/stimulus"
 export default class extends Controller {
   connect() {
     try {
-      localStorage.removeItem("incident_report_draft")
+      sessionStorage.removeItem("incident_report_draft")
     } catch (_e) {
       // ignore
     }

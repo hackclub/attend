@@ -24,14 +24,41 @@ class Guardian < ApplicationRecord
   # own consent by reading their "guardian's" mail. Only checked when the email
   # actually changes, so pre-existing rows can still be edited otherwise.
   validate :email_differs_from_participants, if: :will_save_change_to_email?
+  validate :phone_differs_from_participants, if: :will_save_change_to_phone?
+
+  # A new number has to be confirmed again before it opens anything (see
+  # GuardianParticipantEvent.opened_by_phone).
+  after_update :clear_phone_confirmations, if: :saved_change_to_phone?
 
   # Stored stripped and downcased; see the note on Participant.
   normalizes :email, with: EmailAddress::NORMALIZER
 
   normalizes_phone_number :phone
 
+  # Guardians linked to this event's registrations and to no other event's.
+  # Staff who type a guardian's email prove nothing about that guardian, so
+  # they may only reuse (and rewrite) a row that belongs to their own event;
+  # for anyone already on file elsewhere they get a row of their own.
+  scope :only_on_event, ->(event) {
+    links = GuardianParticipantEvent.joins(:participant_event)
+    where(id: links.where(participant_events: { event_id: event.id }).select(:guardian_id))
+      .where.not(id: links.where.not(participant_events: { event_id: event.id }).select(:guardian_id))
+  }
+
+  def events_other_than(event)
+    Event.where(id: participant_events.select(:event_id)).where.not(id: event.id)
+  end
+
   def full_name
     "#{legal_first_name} #{legal_last_name}"
+  end
+
+  # One row serves every registration that names this guardian. Whether any
+  # besides this one do, so its details aren't this participant's alone.
+  def linked_outside?(participant_event)
+    return false unless persisted?
+
+    guardian_participant_events.where.not(participant_event_id: participant_event.id).exists?
   end
 
   private
@@ -43,5 +70,16 @@ class Guardian < ApplicationRecord
     return unless conflict
 
     errors.add(:email, "cannot be the same as the participant's email address")
+  end
+
+  def phone_differs_from_participants
+    return if phone.blank? || new_record?
+    return unless participants.where(phone: phone).exists?
+
+    errors.add(:phone, "cannot be the same as the participant's phone number")
+  end
+
+  def clear_phone_confirmations
+    guardian_participant_events.where.not(phone_confirmed_at: nil).update_all(phone_confirmed_at: nil)
   end
 end

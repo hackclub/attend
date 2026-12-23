@@ -27,10 +27,21 @@ module DocusealJobs
         return
       end
 
+      # A minor's guardian signs the same form, and can't be added to one that
+      # already exists. The consent stays pending until they're on file; opening
+      # the document after that creates the form.
+      return if custom_document.guardian_signs? && guardian.nil? && participant_event.requires_guardian?
+
       signers = resolve_signers(custom_document, guardian)
 
       client = Docuseal::Client.for(consent)
       template = client.get_template(custom_document.docuseal_template_id)
+      if Docuseal::DefaultTemplateSetup.made_for_another_event?(template, event)
+        consent.update!(status: :failed, failure_reason:
+          "template_from_another_event: DocuSeal template #{custom_document.docuseal_template_id} was made for another event")
+        return
+      end
+
       submitter_roles = template["submitters"]&.map { |s| s["name"] } || []
 
       participant_role, guardian_role = custom_document.signer_roles(submitter_roles, signers: signers)
@@ -108,7 +119,7 @@ module DocusealJobs
     private
 
     # Which parties end up on the DocuSeal submission. Dual-signer documents
-    # fall back to participant-only when there is no guardian.
+    # fall back to participant-only for adults, who have no guardian.
     def resolve_signers(custom_document, guardian)
       case custom_document.signer_type
       when "participant"

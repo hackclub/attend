@@ -92,7 +92,7 @@ module Docuseal
       guardian_participant_events = reissues.filter_map(&:guardian_participant_event).uniq
 
       ActiveRecord::Base.transaction do
-        reissues.each { |reissue| reissue.consent.reset_for_reissue!(docuseal_host: @event.docuseal_host) }
+        reissues.each { |reissue| reissue.consent.reset_for_reissue!(docuseal_host: @event.docuseal_host, archive: false) }
 
         # A signed waiver going back to pending is a new blocking step, so the
         # db status has to follow the live display (see

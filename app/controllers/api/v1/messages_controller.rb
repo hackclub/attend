@@ -194,12 +194,17 @@ module Api
         PaperTrail.request.whodunnit = current_user&.id
       end
 
+      # Reads that belong to the composer, and name the people it would reach.
+      COMPOSER_READS = %w[options preview].freeze
+
       # The web composer is behind EventPolicy#update?: any role on the event
-      # but read_only, which can read what was sent and nothing more.
+      # but read_only, which can read what was sent (not to whom, see
+      # #message_json) and nothing more.
       def set_event
         @event = Event.find_by(id: params[:event_id]) || Event.find_by!(slug: params[:event_id])
         Current.event = @event
-        authorize @event, request.get? || request.head? ? :show? : :update?
+        reading = (request.get? || request.head?) && COMPOSER_READS.exclude?(action_name)
+        authorize @event, reading ? :show? : :update?
       end
 
       def set_message
@@ -257,7 +262,9 @@ module Api
       end
 
       def message_json(message)
-        deliveries = message.message_deliveries.includes(:guardian, participant_event: { participant: :user }).order(:status, :created_at)
+        # Read-only staff get the counts but not the people.
+        show_people = policy(@event).view_participants?
+        deliveries = show_people ? message.message_deliveries.includes(:guardian, participant_event: { participant: :user }).order(:status, :created_at) : []
         show_pii = current_user.can_view_participant_pii?(@event)
         new_recipient_count = message.can_send_to_new_recipients? ? message.new_recipients.count : 0
         editable = message.draft? || message.scheduled?
@@ -265,7 +272,7 @@ module Api
         message_summary_json(message).merge(
           body: message.body,
           body_html: message.body_as_html,
-          participant_event_ids: message.audience_filters["participant_event_ids"] || [],
+          participant_event_ids: (message.audience_filters["participant_event_ids"] if show_people) || [],
           group_ids: message.audience_filters["group_ids"] || [],
           opened_count: message.channels.include?("email") ? message.message_deliveries.for_channel("email").read.count : nil,
           pending_count: message.message_deliveries.pending.count,

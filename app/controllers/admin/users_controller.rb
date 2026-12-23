@@ -2,7 +2,7 @@ module Admin
   class UsersController < BaseController
     global_page
     before_action :require_global_admin
-    before_action :set_user, only: [ :show, :edit, :update ]
+    before_action :set_user, only: [ :show, :edit, :update, :sign_out_everywhere ]
 
     def index
       scope = User.all
@@ -84,6 +84,12 @@ module Admin
         flash.now[:alert] = @user.errors.full_messages.to_sentence
         render :edit, status: :unprocessable_entity
       end
+    end
+
+    def sign_out_everywhere
+      @user.end_all_sessions!
+      AuditLog.log!(action: "sign_out_everywhere", record: @user, actor: current_user, metadata: admin_audit_metadata)
+      redirect_to admin_user_path(@user), notice: "#{@user.display_name_or_fallback} is signed out everywhere."
     end
 
     private

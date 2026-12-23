@@ -1,6 +1,9 @@
 module Admin
   class ParticipantsController < BaseController
     include TravelLegDateMerging
+    include ServesPrivateFiles
+
+    helper_method :can_view_full_medical?, :can_view_safeguarding?, :hidden_table_field?
 
     before_action :require_event_selected
     before_action :set_participant_event, except: [ :index, :table, :new_invite, :send_invite, :revoke_invite, :send_held_invitations, :sync_slack_channel_preview, :sync_slack_channel ]
@@ -60,7 +63,9 @@ module Admin
         when "missing_medical"
           @participant_events = @participant_events.left_joins(:medical).where(medicals: { id: nil })
         when "high_support"
-          @participant_events = @participant_events.joins(:safeguarding_info).where(safeguarding_infos: { high_support_flag: true })
+          if can_view_safeguarding?
+            @participant_events = @participant_events.joins(:safeguarding_info).where(safeguarding_infos: { high_support_flag: true })
+          end
         when "anaphylaxis"
           @participant_events = @participant_events.joins(:medical).where(medicals: { has_anaphylaxis_risk: true })
         when "over_age_limit"
@@ -116,8 +121,11 @@ module Admin
       authorize ParticipantEvent
 
       @sort_field = params[:sort] || "legal_last_name"
+      # Rows in birthday order narrow down a date this viewer only sees as an age.
+      @sort_field = "legal_last_name" if @sort_field == "date_of_birth" && !can_view_participant_pii?
       @sort_direction = params[:direction] == "desc" ? "desc" : "asc"
       @group_by = params[:group_by].presence || "status"
+      @group_by = "status" if hidden_table_field?(@group_by)
       @search = params[:search].to_s.strip.presence
 
       @scan_contexts = current_event.scan_contexts.to_a
@@ -178,6 +186,12 @@ module Admin
         return
       end
 
+      if current_user.staffing_own_registration?(@participant_event.participant)
+        redirect_to admin_event_participant_path(current_event, @participant_event),
+          alert: "This is your own registration, so another admin has to link a guardian to it."
+        return
+      end
+
       guardian_email = params[:guardian_email].to_s.strip.downcase
       participant_email = @participant_event.participant.email.to_s.strip.downcase
 
@@ -187,15 +201,30 @@ module Admin
         return
       end
 
-      guardian = Guardian.where(email: guardian_email).order(:created_at).first ||
+      if @participant_event.guardians.exists?(email: guardian_email)
+        redirect_to admin_event_participant_path(current_event, @participant_event),
+          alert: "Guardian already linked to this participant."
+        return
+      end
+
+      # A guardian on file at another event is never picked up or rewritten
+      # from here: this registration gets a row of its own (Guardian.only_on_event).
+      guardian = Guardian.only_on_event(current_event).where(email: guardian_email).order(:created_at).first ||
         Guardian.new(email: guardian_email)
+      if Guardians::Update.own_guardian?(current_user, guardian)
+        redirect_to admin_event_participant_path(current_event, @participant_event), alert: Guardians::Update::OWN_REGISTRATION
+        return
+      end
+
       guardian.assign_attributes(
         legal_first_name: params[:guardian_first_name],
         legal_last_name: params[:guardian_last_name],
         phone: params[:guardian_phone]
       )
 
+      on_file = guardian.persisted?
       if guardian.save
+        Guardians::Update.tell_old_address(guardian.guardian_participant_events.first) if on_file
         gpe = @participant_event.guardian_participant_events.create(
           guardian: guardian,
           relationship: params[:guardian_relationship]
@@ -223,7 +252,17 @@ module Admin
       authorize @participant_event, :update?
       @participant = @participant_event.participant
 
-      if @participant.update(participant_params)
+      @participant.assign_attributes(participant_params)
+      guard = ParticipantEmailGuard.for_user(current_user)
+      email_refusal = guard.refusal(@participant, @participant.email)
+      identity_refusals = guard.refused_identity_fields(@participant)
+      if email_refusal || identity_refusals.any?
+        @participant.errors.add(:email, email_refusal) if email_refusal
+        identity_refusals.each { |field| @participant.errors.add(field, guard.identity_refusal(@participant)) }
+        return render :edit, status: :unprocessable_entity
+      end
+
+      if @participant.save
         @record = @participant
         redirect_to admin_event_participant_path(current_event, @participant_event), notice: "Participant updated successfully."
       else
@@ -287,7 +326,7 @@ module Admin
         return
       end
 
-      redirect_to rails_blob_path(@participant_event.um_proof, disposition: "inline")
+      send_private_file(@participant_event.um_proof)
     end
 
     def accommodation
@@ -312,22 +351,16 @@ module Admin
 
     def medical
       authorize @participant_event, :view_medical?
-      unless can_access_medical?
-        redirect_to admin_event_participant_path(current_event, @participant_event), alert: "You are not authorized to view medical information."
-        return
-      end
 
       @medical = @participant_event.medical || @participant_event.build_medical
       @dietary = @participant_event.dietary || @participant_event.build_dietary
       @accessibility = @participant_event.accessibility || @participant_event.build_accessibility
+
+      render :medical_read_only unless policy(@participant_event).update_medical?
     end
 
     def update_medical
       authorize @participant_event, :update_medical?
-      unless can_access_medical?
-        redirect_to admin_event_participant_path(current_event, @participant_event), alert: "You are not authorized to update medical information."
-        return
-      end
 
       @medical = @participant_event.medical || @participant_event.build_medical
       @dietary = @participant_event.dietary || @participant_event.build_dietary
@@ -393,7 +426,7 @@ module Admin
     # DocuSeal's links can expire, and consents signed before every document
     # was stored only have the first one on file.
     def consent_document
-      authorize @participant_event, :view_consents?
+      authorize @participant_event, :open_consent_documents?
       consent = @participant_event.consents.find(params[:consent_id])
 
       document = consent.refresh_documents_from_docuseal![params[:index].to_i]
@@ -403,6 +436,14 @@ module Admin
         redirect_to consents_admin_event_participant_path(current_event, @participant_event),
           alert: "That document isn't available from DocuSeal."
       end
+    end
+
+    # One of the photos or scans of a document signed on paper.
+    def consent_upload
+      authorize @participant_event, :open_consent_documents?
+      consent = @participant_event.consents.find(params[:consent_id])
+
+      send_private_file(consent.physical_uploads.attachments.find(params[:upload_id]))
     end
 
     def reset_waiver
@@ -471,6 +512,15 @@ module Admin
           return
         end
 
+        unless GuardianMailer.should_notify_waiver_completion?(guardian_participant_event: guardian_participant_event)
+          redirect_to consents_admin_event_participant_path(current_event, @participant_event),
+            alert: "Cannot resend: the freedom waiver is not signed yet."
+          return
+        end
+
+        # The email links the signed copies, and DocuSeal's links to them can
+        # have expired since the waivers were signed.
+        @participant_event.consents.where(consent_type: %w[waiver freedom_waiver]).signed.each(&:refresh_documents_from_docuseal!)
         GuardianMailer.waiver_completion(guardian_participant_event: guardian_participant_event).deliver_later
         redirect_to consents_admin_event_participant_path(current_event, @participant_event),
           notice: "Waiver completion email resent to guardian."
@@ -534,7 +584,10 @@ module Admin
       pe = @participant_event
       participant = pe.participant
       gpes = pe.guardian_participant_events.to_a
-      guardian_ids = gpes.map(&:guardian_id).compact
+      # A guardian's versions hold what they changed at every event they're part of.
+      guardians, shared_guardians = pe.guardians.partition { |guardian| Guardians::Update.editable_by?(current_user, guardian, current_event) }
+      guardian_ids = guardians.map(&:id)
+      @guardian_history_hidden = shared_guardians.any?
       gpe_ids = gpes.map(&:id)
 
       keys = []
@@ -554,7 +607,9 @@ module Admin
       keys << [ "Consent", pe.consents.pluck(:id) ]
       keys << [ "RegistrationChangeRequest", policy_scope(pe.registration_change_requests).pluck(:id) ]
       keys << [ "Note", policy_scope(pe.notes).pluck(:id) ]
-      keys << [ "EmergencyContact", EmergencyContact.where(participant_event_id: pe.id).or(EmergencyContact.where(guardian_participant_event_id: gpe_ids)).pluck(:id) ]
+      if policy(pe).view_safeguarding?
+        keys << [ "EmergencyContact", EmergencyContact.where(participant_event_id: pe.id).or(EmergencyContact.where(guardian_participant_event_id: gpe_ids)).pluck(:id) ]
+      end
       keys << [ "RoomAssignment", pe.room_assignments.ids ]
       keys << [ "RoommatePreference", pe.roommate_preferences.pluck(:id) ]
       keys << [ "RoommateExclusion", pe.roommate_exclusions.pluck(:id) ]
@@ -608,6 +663,17 @@ module Admin
 
     def resync_airtable
       authorize @participant_event, :resync_external?
+      if current_event.airtable_base_id.present? && !current_event.airtable_credentials?
+        redirect_to admin_event_participant_path(current_event, @participant_event),
+          alert: "Airtable isn't connected for this event. Connect it under Settings, Integrations first."
+        return
+      end
+      if current_event.airtable_credentials? && !current_event.airtable_sync_owner_has_access?
+        redirect_to admin_event_participant_path(current_event, @participant_event),
+          alert: Admin::DashboardController::AIRTABLE_OWNER_LOST
+        return
+      end
+
       AirtableJobs::PushRecordJob.perform_later(@participant_event.id)
       redirect_to admin_event_participant_path(current_event, @participant_event), notice: "Airtable sync queued."
     end
@@ -711,8 +777,7 @@ module Admin
     def resend_guardian_invite
       result = Guardians::ResendInvite.call(operation_context,
         participant_event: @participant_event,
-        guardian_participant_event: params[:guardian_participant_event_id],
-        rotate_token: true)
+        guardian_participant_event: params[:guardian_participant_event_id])
       participant_path = admin_event_participant_path(current_event, @participant_event)
 
       if result.success?
@@ -725,10 +790,10 @@ module Admin
     end
 
     # "Copy Portal Link" for a guardian who has no working link: none minted
-    # yet, or one whose window has lapsed. The page used to mint or restamp it
+    # yet, or one whose window has lapsed. The page used to mint it
     # while rendering; now that takes this POST, and the page comes back with
-    # a live link in the button. Same guards as the button: staff of this
-    # event, invites not locked, and a guardian who still has a portal to do.
+    # a live link in the button. Same guards as the button: an event
+    # admin, invites not locked, and a guardian who still has a portal to do.
     def guardian_portal_link
       authorize @participant_event, :guardian_portal_link?
 
@@ -857,7 +922,7 @@ module Admin
           # event's default, and this is a staff member overriding it for one
           # named person.
           Invitation.issue!(event: current_event, email: email, name: name, group_ids: group_ids, send: false)
-          participant = Participant.find_by("LOWER(email) = ?", email)
+          participant = current_event.participants.find_by("LOWER(participants.email) = ?", email)
           ParticipantMailer.invitation(email: email, name: name, event: current_event, participant: participant).deliver_later
           redirect_to admin_event_participants_path(current_event, status: "pending_invitations"), notice: "Invitation sent to #{email}."
         elsif current_event.onboarding_invites_held?
@@ -908,17 +973,19 @@ module Admin
         return
       end
 
-      slack_service = SlackService.new
-      @invite_url = slack_service.authorization_url(
-        participant_event_id: @participant_event.id,
-        redirect_uri: slack_oauth_callback_url
-      )
+      @invite_url = slack_connect_url(@participant_event.signed_id(purpose: :slack_connect))
     end
 
     def invite_to_slack_channel
       authorize @participant_event, :update?
 
       participant = @participant_event.participant
+
+      unless @participant_event.complete?
+        redirect_to admin_event_participant_path(current_event, @participant_event),
+          alert: "Participant must complete onboarding before joining the Slack channel."
+        return
+      end
 
       participant.user&.sync_slack_id_to_participant if params[:prefill]
 
@@ -928,16 +995,27 @@ module Admin
         return
       end
 
-      unless current_event.slack_channel_id.present?
+      unless current_event.slack_channel_for_invites.present?
         redirect_to admin_event_participant_path(current_event, @participant_event),
           alert: "No Slack channel configured for this event."
+        return
+      end
+
+      # The sync leaves out anyone banned, so adding one is always this: a
+      # decision about one person, by someone who runs the event's Slack.
+      # Anyone else is sent to them without being told about the ban.
+      can_decide = policy(current_event).sync_slack_channel?
+      if @participant_event.participant_banned? && !(params[:include_banned] && can_decide)
+        redirect_to admin_event_participant_path(current_event, @participant_event),
+          alert: can_decide ? "#{participant.display_name} is banned from events, so they weren't added to the Slack channel." :
+            "#{participant.display_name} wasn't added to the Slack channel. Ask an event admin to add them."
         return
       end
 
       begin
         slack_service = SlackService.new
         result = slack_service.invite_to_channel(
-          channel_id: current_event.slack_channel_id,
+          channel_id: current_event.slack_channel_for_invites,
           user_id: participant.slack_user_id
         )
 
@@ -960,9 +1038,9 @@ module Admin
     end
 
     def sync_slack_channel_preview
-      authorize ParticipantEvent, :index?
+      authorize current_event, :sync_slack_channel?
 
-      unless current_event.slack_channel_id.present?
+      unless current_event.slack_channel_for_invites.present?
         render json: { error: "No Slack channel configured for this event." }, status: :unprocessable_entity
         return
       end
@@ -986,9 +1064,9 @@ module Admin
     end
 
     def sync_slack_channel
-      authorize ParticipantEvent, :index?
+      authorize current_event, :sync_slack_channel?
 
-      unless current_event.slack_channel_id.present?
+      unless current_event.slack_channel_for_invites.present?
         redirect_to admin_event_participants_path(current_event),
           alert: "No Slack channel configured for this event."
         return
@@ -1208,21 +1286,33 @@ module Admin
       )
     end
 
-    def can_access_medical?
-      return true if current_user.global_admin?
+    # Whether this viewer gets conditions, medications and emergency plans, or
+    # stops at allergies and dietary needs. Memoized: the table asks per row.
+    def can_view_full_medical?
+      return @can_view_full_medical if defined?(@can_view_full_medical)
 
-      role = current_user.role_for_event(current_event)
-      %w[event_admin ops limited safeguarding_lead].include?(role)
+      @can_view_full_medical = policy(current_event).view_full_medical_records?
     end
 
     def require_safeguarding_access
-      return if current_user.global_admin?
+      return if can_view_safeguarding?
 
-      role = current_user.role_for_event(current_event)
-      unless %w[safeguarding_lead event_admin].include?(role)
-        redirect_to admin_event_participant_path(current_event, @participant_event),
-          alert: "Only safeguarding leads and event admins can access this information."
-      end
+      redirect_to admin_event_participant_path(current_event, @participant_event),
+        alert: "Only safeguarding leads and event admins can access this information."
+    end
+
+    def can_view_safeguarding?
+      return @can_view_safeguarding if defined?(@can_view_safeguarding)
+
+      @can_view_safeguarding = policy(current_event).view_safeguarding?
+    end
+
+    SAFEGUARDING_TABLE_FIELDS = %w[high_support freedom_waiver_granted].freeze
+
+    # Filter and group keys the table ignores for this viewer: picking people
+    # out by a flag tells you the flag, whether or not its column is shown.
+    def hidden_table_field?(field)
+      SAFEGUARDING_TABLE_FIELDS.include?(field) && !can_view_safeguarding?
     end
 
     # What grouping reads: the blocking-step and onboarding groups walk most
@@ -1294,7 +1384,7 @@ module Admin
     def apply_table_filters(scope)
       return scope unless params[:filters].present?
 
-      filters = parse_filters(params[:filters])
+      filters = parse_filters(params[:filters]).reject { |filter| hidden_table_field?(filter[:field]) }
       filter_logic = params[:filter_logic] || "and"
 
       if filter_logic == "or"
@@ -1716,7 +1806,8 @@ module Admin
 
     def send_waiver_reset_email(waiver_type:)
       if @participant_event.requires_guardian?
-        guardian_participant_event = @participant_event.guardian_participant_events.first
+        # Only the guardian the waiver is issued to can sign it.
+        guardian_participant_event = @participant_event.consents.find_by(consent_type: waiver_type)&.signing_guardian_participant_event
         return unless guardian_participant_event
 
         GuardianMailer.waiver_reset(

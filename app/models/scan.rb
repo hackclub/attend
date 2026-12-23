@@ -32,22 +32,17 @@ class Scan < ApplicationRecord
     ParticipantEvent.where(id: participant_event_ids).distinct.pluck(:event_id)
   end
 
+  # Only what the scanner page lists. The device that scanned gets the person's
+  # status and safety flags in its own response.
   def broadcast_scan
-    medical = participant_event.medical
-
     ActionCable.server.broadcast(
       "event_scans_#{event.id}",
       {
         scan_id: id,
         scanned_at: scanned_at.iso8601,
-        scanned_by: user.name,
-        participant: {
-          id: participant.id,
-          display_name: participant.display_name,
-          full_name: participant.full_name,
-          status: participant_event.status,
-          has_anaphylaxis_risk: medical&.has_anaphylaxis_risk || false
-        }
+        # One message for every listener, so what someone with no say would see.
+        scanned_by: event.worker_hidden_from?(user, nil) ? user.email : user.name,
+        participant: { display_name: participant.display_name }
       }
     )
   end

@@ -16,7 +16,7 @@ module Admin
       end
 
       user = User.find_by(email: email) || User.create!(email: email, name: email.split("@").first.titleize)
-      @record = current_event.event_volunteers.build(user: user, added_by: current_user)
+      @record = current_event.event_volunteers.build(user: user, added_by: current_user, pending_acceptance: user != current_user)
 
       if @record.save
         TrainingMailer.volunteer_added(volunteer: @record).deliver_later unless user == current_user

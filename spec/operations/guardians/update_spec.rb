@@ -13,7 +13,7 @@ RSpec.describe Guardians::Update do
   end
 
   def context_for(user, surface:)
-    Operation::Context.new(surface: surface, user: user, event: event, pii_scope: surface == :mcp ? :any : :event)
+    Operation::Context.new(surface: surface, user: user, event: event)
   end
 
   def update(context, attributes, reference: link, **options)
@@ -41,6 +41,31 @@ RSpec.describe Guardians::Update do
     expect(log.to_json).not_to include("parent@example", "Shelbyville", "Springfield")
   end
 
+  it "tells the old address when staff change the email or phone, and only then" do
+    ops = context_for(staff("ops"), surface: :html)
+    notice = [ GuardianMailer, :contact_details_changed ]
+
+    expect { update(ops, { email: "new@example.com", phone: "+12025550188" }, require_policy: false) }
+      .to have_enqueued_mail(*notice).once
+      .with(guardian_participant_event: link, email: "parent@example.con", changed: %w[email phone], by_staff: true)
+    expect { update(ops, { email: "new@example.com", city: "Shelbyville" }, require_policy: false) }.not_to have_enqueued_mail(*notice)
+    expect { update(ops, { email: participant.email }, require_policy: false) }.not_to have_enqueued_mail(*notice)
+
+    guardian.reload.update!(phone: nil)
+    expect { update(ops, { phone: "+12025550188" }, require_policy: false) }.not_to have_enqueued_mail(*notice)
+  end
+
+  it "says in that email that the event's staff made the change, without the new details" do
+    mail = GuardianMailer.contact_details_changed(guardian_participant_event: link, email: "old@example.com",
+      changed: %w[email], by_staff: true)
+
+    expect(mail.to).to eq([ "old@example.com" ])
+    [ mail.text_part, mail.html_part ].each do |part|
+      expect(CGI.unescapeHTML(part.body.decoded)).to include("changed by the event's staff", "If you asked for that")
+      expect(part.body.decoded).not_to include("portal link", guardian.email)
+    end
+  end
+
   it "leaves the link alone when the email didn't change or the guardian has finished" do
     token = link.generate_invite_token!
 
@@ -50,6 +75,29 @@ RSpec.describe Guardians::Update do
     link.update!(status: :completed, completed_at: Time.current)
     update(context_for(global_admin, surface: :html), { email: "parent@example.com" })
     expect(link.reload.invite_token_digest).to be_present
+  end
+
+  it "refuses a guardian another event's registration links to, except for an admin of both events" do
+    other_event = create(:guardian_participant_event, guardian: guardian).participant_event.event
+    admin = staff("event_admin")
+
+    %i[html mcp].each do |surface|
+      result = update(context_for(admin, surface: surface), { email: "changed@example.com" })
+      expect(result.code).to eq(:linked_to_other_event)
+    end
+    EventRoleAssignment.create!(user: admin, event: other_event, role: "ops")
+    expect(update(context_for(admin, surface: :html), { email: "changed@example.com" }).code).to eq(:linked_to_other_event)
+    expect(guardian.reload.email).to eq("parent@example.con")
+
+    EventRoleAssignment.create!(user: admin, event: other_event, role: "event_admin")
+    expect(update(context_for(admin, surface: :mcp), { email: "changed@example.com" })).to be_success
+    expect(update(context_for(global_admin, surface: :html), { email: "other@example.com" })).to be_success
+  end
+
+  it "still lets event staff correct a guardian shared by siblings at their own event" do
+    create(:guardian_participant_event, guardian: guardian, participant_event: create(:participant_event, event: event))
+
+    expect(update(context_for(staff("event_admin"), surface: :html), { email: "parent@example.com" })).to be_success
   end
 
   it "accepts the link's id, looked up inside the registration" do

@@ -22,7 +22,7 @@ module Admin
       authorize @incident
 
       filing = hq_filing_for(@incident)
-      return render :new, status: :unprocessable_entity unless valid_with_filing?(filing)
+      return render :new, status: :unprocessable_entity unless IncidentHqFiling.valid_with_incident?(filing, @incident)
 
       if @incident.save
         report = filing&.call
@@ -39,11 +39,12 @@ module Admin
     def update
       authorize @incident
 
-      @incident.assign_attributes(incident_params)
+      return render :edit, status: :unprocessable_entity unless @incident.assign_with_links(incident_params)
+
       # Raising an entry to S0 or S1 files it with HQ, the same as logging it
       # there.
       filing = hq_filing_for(@incident)
-      return render :edit, status: :unprocessable_entity unless valid_with_filing?(filing)
+      return render :edit, status: :unprocessable_entity unless IncidentHqFiling.valid_with_incident?(filing, @incident)
 
       if @incident.save
         filing&.call
@@ -92,27 +93,8 @@ module Admin
       fields.is_a?(ActionController::Parameters) ? fields.permit(:emergency_services_called, :reporter_phone) : {}
     end
 
-    # An IncidentHqFiling when this save has to file the entry with HQ: it is
-    # logged at S0 or S1, or raised to either, and has no report yet.
     def hq_filing_for(incident)
-      return unless IncidentHqFiling.required_for?(incident)
-      # An edit files only when it moves the level into S0/S1, so closing an
-      # S0 logged before filing was automatic doesn't demand a report now.
-      return if incident.persisted? && (incident.filed_with_hq? || !incident.severity_changed?)
-
-      IncidentHqFiling.new(incident: incident, user: current_user, **hq_report_params.to_h.symbolize_keys)
-    end
-
-    # Checks the entry and, when one is due, its HQ report before anything is
-    # saved, so the organizer sees every problem at once and a log entry is
-    # never left at S0/S1 without a report.
-    def valid_with_filing?(filing)
-      incident_ok = @incident.valid?
-      return incident_ok unless filing
-
-      filing_ok = filing.valid?
-      filing.errors.full_messages.each { |m| @incident.errors.add(:base, "HQ report: #{m}") } unless filing_ok
-      incident_ok && filing_ok
+      IncidentHqFiling.due_for(incident, user: current_user, **hq_report_params.to_h.symbolize_keys)
     end
 
     def create_notice(filing, report)

@@ -242,6 +242,19 @@ class Setting < ApplicationRecord
       set(ADMIN_HELP_SLACK_CHANNEL_ID, channel_id.to_s.strip)
     end
 
+    # Every channel Attend itself posts to or keeps members in, including any
+    # that already holds incident reports. An event's participants must never
+    # be invited to one of these (Event#slack_channel_for_invites).
+    def internal_slack_channel_ids
+      [
+        admin_help_slack_channel_id, DEFAULT_ADMIN_HELP_SLACK_CHANNEL_ID,
+        org_support_slack_channel_id, DEFAULT_ORG_SUPPORT_SLACK_CHANNEL_ID,
+        SendIncidentToSlackJob::CONDUCT_CHANNEL_ID,
+        SendIncidentReportToSlackJob.channel_id,
+        *IncidentReport.where.not(slack_channel_id: nil).distinct.pluck(:slack_channel_id)
+      ].compact_blank.map { |id| id.strip.upcase }.uniq
+    end
+
     # Counts from the last full sync, e.g. { "at" => ..., "added" => 3 }.
     def admin_help_slack_last_sync
       JSON.parse(get(ADMIN_HELP_SLACK_LAST_SYNC).presence || "{}")

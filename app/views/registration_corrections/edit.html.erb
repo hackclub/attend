@@ -9,7 +9,10 @@
     <%= form_with model: @participant, url: dashboard_event_correction_path(@participant_event, section: :contact), method: :patch, class: "portal-card p-5 space-y-4" do |f| %>
       <%= f.text_field :preferred_name, class: "portal-input", placeholder: "Preferred name" %>
       <%= f.text_field :pronouns, class: "portal-input", placeholder: "Pronouns" %>
-      <%= f.email_field :email, class: "portal-input", required: true %>
+      <div>
+        <%= f.email_field :email, class: "portal-input", disabled: true, "aria-label": "Email", aria: { describedby: "participant-email-hint" } %>
+        <p id="participant-email-hint" class="mt-1 portal-hint text-sm">This is the email on your Hack Club account. To change it, update it there, then sign out of Attend and back in.</p>
+      </div>
       <%= f.telephone_field :phone, class: "portal-input", placeholder: "Phone" %>
       <%= f.text_field :address_line_1, class: "portal-input", placeholder: "Address line 1" %>
       <%= f.text_field :address_line_2, class: "portal-input", placeholder: "Address line 2" %>

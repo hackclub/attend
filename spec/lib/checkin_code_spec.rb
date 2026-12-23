@@ -118,7 +118,10 @@ RSpec.describe CheckinCode do
   # Every place a participant gets their QR code from puts the same code in
   # it, so a scanner never sees an unsigned one from a fresh ticket.
   describe "the tickets that carry it" do
-    before { described_class.keyring = { 1 => key } }
+    before do
+      described_class.keyring = { 1 => key }
+      complete_registration(participant_event)
+    end
 
     let(:code) { described_class.for(participant_event) }
 

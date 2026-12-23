@@ -59,7 +59,7 @@
       <span class="sr-only">Scanned by</span>
       <%= select_tag :user_id,
           options_for_select(
-            [["All staff", ""]] + @staff_users.map { |u| [u.display_name_or_fallback, u.id] },
+            [["All staff", ""]] + @staff_users.map { |u| [worker_name(u), u.id] },
             params[:user_id]
           ),
           class: "cs-select" %>
@@ -119,7 +119,7 @@
               </div>
             </td>
             <td class="cs-secondary">
-              <%= scan.user.display_name_or_fallback %>
+              <%= worker_name(scan.user) %>
             </td>
             <td class="cs-secondary whitespace-nowrap">
               <%= cs_absolute_time_tag(scan.scanned_at, data: { controller: "cs-local-time" }) %>
@@ -188,7 +188,7 @@
             <label for="edit-scan-user" class="cs-field-label">Scanned by</label>
             <select id="edit-scan-user" name="scan[user_id]" class="cs-select">
               <% @staff_users.each do |user| %>
-                <option value="<%= user.id %>"><%= user.display_name_or_fallback %> (<%= user.email %>)</option>
+                <option value="<%= user.id %>"><%= worker_name(user) %> (<%= user.email %>)</option>
               <% end %>
             </select>
           </div>

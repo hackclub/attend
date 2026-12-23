@@ -72,6 +72,7 @@ Rails.application.routes.draw do
 
   # Opt-in public participant profiles (attend.hackclub.com/p/:slug)
   get "p/:slug/markers", to: "public_profiles#markers", as: :public_profile_markers, constraints: { slug: /[A-Za-z0-9-]+/ }, defaults: { format: :json }
+  get "p/:slug/photo", to: "public_profiles#photo", as: :public_profile_photo, constraints: { slug: /[A-Za-z0-9-]+/ }
   get "p/:slug", to: "public_profiles#show", as: :public_profile, constraints: { slug: /[A-Za-z0-9-]+/ }
 
   # Public verification of a training badge its holder chose to share
@@ -116,6 +117,7 @@ Rails.application.routes.draw do
         patch :merge
       end
 
+      get "attachments/:id", to: "tickets#attachment", as: :attachment
       resources :messages, only: :create, module: :tickets
       resources :notes, only: %i[create destroy], module: :tickets
     end
@@ -141,12 +143,14 @@ Rails.application.routes.draw do
 
   get "dashboard", to: "dashboard#index"
   get "dashboard/profile", to: "dashboard#profile", as: :dashboard_profile
+  get "dashboard/public_profile/photo", to: "dashboard#public_profile_photo", as: :dashboard_public_profile_photo
   patch "dashboard/public_profile", to: "dashboard#update_public_profile", as: :dashboard_public_profile
   patch "dashboard/staff_profile", to: "dashboard#update_staff_profile", as: :dashboard_staff_profile
   patch "dashboard/badge_redirect", to: "dashboard#update_badge_redirect", as: :dashboard_badge_redirect
   delete "dashboard/staff_profile/avatar", to: "dashboard#destroy_staff_avatar", as: :dashboard_staff_profile_avatar
   delete "dashboard/mcp_connections/:id", to: "dashboard#revoke_mcp_connection", as: :dashboard_mcp_connection
   patch "dashboard/mcp_connections/:id", to: "dashboard#update_mcp_connection", as: :update_dashboard_mcp_connection
+  delete "dashboard/sessions", to: "dashboard/sessions#destroy", as: :dashboard_sessions
   post "theme", to: "themes#update", as: :update_theme
   get "dashboard/events/:id", to: "dashboard#show", as: :dashboard_event
   get "dashboard/events/:id/google_wallet", to: "dashboard#google_wallet", as: :dashboard_google_wallet
@@ -157,6 +161,7 @@ Rails.application.routes.draw do
   post "dashboard/events/:id/documents/:custom_document_id/add", to: "dashboard#add_optional_document", as: :dashboard_add_optional_document
   delete "dashboard/events/:id/documents/:custom_document_id/add", to: "dashboard#withdraw_optional_document", as: :dashboard_withdraw_optional_document
   post "dashboard/events/:id/documents/:custom_document_id/upload", to: "dashboard#upload_physical_document", as: :dashboard_upload_physical_document
+  get "dashboard/events/:id/documents/:custom_document_id/uploads/:upload_id", to: "dashboard#physical_upload", as: :dashboard_physical_upload
   delete "dashboard/events/:id/documents/:custom_document_id/uploads/:upload_id", to: "dashboard#remove_physical_upload", as: :dashboard_remove_physical_upload
   post "dashboard/events/:id/resend_guardian_invite", to: "dashboard#resend_guardian_invite", as: :dashboard_resend_guardian_invite
   get "dashboard/events/:id/travel/edit", to: "dashboard#edit_travel", as: :dashboard_event_travel_edit
@@ -177,7 +182,10 @@ Rails.application.routes.draw do
   end
 
   # What everyone who works an event tells us about themselves (StaffProfile).
-  resource :staff_profile, only: [ :edit, :update ], path: "staff-profile", path_names: { edit: "" }
+  resource :staff_profile, only: [ :edit, :update ], path: "staff-profile", path_names: { edit: "" } do
+    patch "places/:kind/:id", action: :confirm_place, as: :place, constraints: { kind: /staff|series|volunteer/ }
+    delete "places/:kind/:id", action: :decline_place, constraints: { kind: /staff|series|volunteer/ }
+  end
 
   # Staff training: courses that award badges, which event roles can be
   # required to hold (see TrainingBadge). Open to anyone signed in, so
@@ -258,7 +266,9 @@ Rails.application.routes.draw do
     get "/invite/:token/consents/:consent_id/status", to: "guardian_portal#signing_status", as: :guardian_portal_signing_status
     post "/invite/:token/documents/:custom_document_id/verify", to: "guardian_portal#verify_physical_document", as: :guardian_portal_verify_physical_document
     post "/invite/:token/documents/:custom_document_id/upload", to: "guardian_portal#upload_physical_document", as: :guardian_portal_upload_physical_document
+    get "/invite/:token/documents/:custom_document_id/uploads/:upload_id", to: "guardian_portal#physical_upload", as: :guardian_portal_physical_upload
     delete "/invite/:token/documents/:custom_document_id/uploads/:upload_id", to: "guardian_portal#remove_physical_upload", as: :guardian_portal_remove_physical_upload
+    post "/invite/:token/fresh_link", to: "guardian_fresh_links#create", as: :guardian_portal_fresh_link
     get "/invite/:token/expired", to: "guardian_portal#expired", as: :guardian_portal_expired
     get "/invite/:token/withdrawn", to: "guardian_portal#withdrawn", as: :guardian_portal_withdrawn
 
@@ -335,6 +345,7 @@ Rails.application.routes.draw do
           get :safeguarding
           patch :safeguarding, action: :update_safeguarding
           get :consents
+          get "consents/:consent_id/uploads/:upload_id", action: :consent_upload, as: :consent_upload
           get "consents/:consent_id/documents/:index", action: :consent_document, as: :consent_document, constraints: { index: /\d+/ }
           delete :reset_waiver
           delete :reset_freedom_waiver
@@ -427,6 +438,7 @@ Rails.application.routes.draw do
       resources :scan_contexts, except: [ :show ]
       resource :travel, only: [ :show ], controller: "travel_calendar" do
         post :dismiss_pickup
+        post :restore_pickup
       end
       resource :airport_mode, only: [ :show ], controller: "airport_mode"
       # Stays: during the event, the night before, the night after. Each is
@@ -528,6 +540,7 @@ Rails.application.routes.draw do
     end
 
     resources :users, only: [ :index, :show, :new, :create, :edit, :update ] do
+      post :sign_out_everywhere, on: :member
       resource :impersonation, only: [ :create ]
       resources :passports, only: [ :create, :destroy ] do
         post :confirm, on: :member
@@ -652,6 +665,7 @@ Rails.application.routes.draw do
     patch "incidents/settings", to: "incident_settings#update"
 
     get "incidents/:id", to: "incident_reports#show", as: :incident_report
+    get "incidents/:id/attachments/:attachment_id", to: "incident_reports#attachment", as: :incident_report_attachment
     post "incidents/:id/fire_department", to: "incident_reports#escalate_to_fire_department", as: :escalate_incident_report_to_fire_department
     post "incidents/:incident_id/comments", to: "incident_report_comments#create", as: :incident_report_comments
 

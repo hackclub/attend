@@ -57,9 +57,24 @@ module Airtable
       "Emergency Contact Phone"
     ].freeze
 
+    # What ops may not export (Exports::FieldRegistry::TIER_ROLES) and the
+    # sync therefore leaves blank unless an event admin set it up. The columns
+    # stay, so the next sync clears whatever an earlier one put in them.
+    EVENT_ADMIN_COLUMNS = [
+      "Gender Identity",
+      "Uses Wheelchair",
+      "Step Free Required",
+      "High Support",
+      "Freedom Waiver Granted",
+      "Can Leave Unaccompanied",
+      "Emergency Contact Name",
+      "Emergency Contact Phone"
+    ].freeze
+
     def initialize(event)
       @event = event
       @client = Client.for_event(event)
+      @blank_columns = event.airtable_sync_set_up_by_event_admin? ? [] : EVENT_ADMIN_COLUMNS
     end
 
     # --- Sync API (CSV-based full sync) ---
@@ -73,7 +88,7 @@ module Airtable
     def serialize_all_to_csv(participant_events)
       CSV.generate do |csv|
         csv << SYNC_COLUMNS
-        participant_events.each { |pe| csv << serialize_row(pe) }
+        participant_events.each { |pe| csv << serialize_row(pe).values }
       end
     end
 
@@ -81,8 +96,7 @@ module Airtable
 
     def sync_via_records
       rows = load_participant_events.to_h do |pe|
-        cells = SYNC_COLUMNS.zip(serialize_row(pe)).to_h { |column, value| [ column, value&.to_s ] }
-        [ pe.id.to_s, cells ]
+        [ pe.id.to_s, serialize_row(pe).transform_values { |value| value&.to_s } ]
       end
       RecordsSync.new(@event, @client).call(rows)
     end
@@ -156,7 +170,12 @@ module Airtable
             .to_a
     end
 
+    # { column => value }, in SYNC_COLUMNS order.
     def serialize_row(pe)
+      SYNC_COLUMNS.zip(row_values(pe)).to_h.merge(@blank_columns.index_with(nil))
+    end
+
+    def row_values(pe)
       participant = pe.participant
       travel_in = pe.travel_inbound
       travel_out = pe.travel_outbound
