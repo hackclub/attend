@@ -36,7 +36,7 @@
         <div class="cs-alert cs-alert-warning">
           <%= cs_status_icon(:warning) %>
           <p>
-            <strong>Note:</strong> This link expires in 1 hour. The participant will be asked to authorize access to their Slack identity.
+            <strong>Note:</strong> This link only works for the participant, signed in to Attend with the account they registered with. They will be asked to authorize access to their Slack identity.
             <% if @participant_event.event.slack_channel_id.present? %>
               Once connected, they will automatically be invited to the event's Slack channel.
             <% end %>

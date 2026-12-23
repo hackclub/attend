@@ -7,7 +7,7 @@ module Admin
     before_action :authorize_rooming!
 
     def index
-      @sibling_groups = event_sibling_groups.includes(:participants)
+      @sibling_groups = event_sibling_groups.preload(participants: :participant_events)
 
       @event_participants = @event.participants.includes(:sibling_groups).order(:legal_last_name, :legal_first_name)
     end
@@ -47,6 +47,8 @@ module Admin
 
     def update
       sibling_group = event_sibling_groups.find(params[:id])
+      return refuse_shared_group unless may_change?(sibling_group)
+
       sibling_group.update!(label: params[:label])
 
       head :ok
@@ -54,6 +56,8 @@ module Admin
 
     def destroy
       sibling_group = event_sibling_groups.find(params[:id])
+      return refuse_shared_group unless may_change?(sibling_group)
+
       sibling_group.destroy
 
       respond_to do |format|
@@ -65,16 +69,26 @@ module Admin
     private
 
     # Sibling groups aren't owned by an event; a group is in scope when at
-    # least one of its members is registered for the event in the URL. Every
+    # least two of its members are registered for the event in the URL. Every
     # action looks groups up through this so one event's rooming staff can't
     # reach another event's groups by id.
     def event_sibling_groups
-      SiblingGroup.where(
-        id: SiblingMembership
-          .joins(participant: :participant_events)
-          .where(participant_events: { event_id: @event.id })
-          .select(:sibling_group_id)
-      )
+      SiblingGroup.for_event(@event)
+    end
+
+    # Renaming or removing a group changes it for everyone in it, so one that
+    # also holds someone from outside this event isn't this event's to change.
+    def may_change?(sibling_group)
+      current_user.global_admin? || !sibling_group.reaches_beyond?(@event)
+    end
+
+    def refuse_shared_group
+      message = "This group includes someone who isn't at this event, so it can't be changed here."
+
+      respond_to do |format|
+        format.json { render json: { error: message }, status: :forbidden }
+        format.any { redirect_to setup_admin_event_rooming_wizard_path(@event.slug), alert: message, status: :see_other }
+      end
     end
 
     def set_event

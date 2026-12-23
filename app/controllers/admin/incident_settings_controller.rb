@@ -8,6 +8,11 @@ module Admin
     end
 
     def update
+      if SendIncidentReportToSlackJob.fire_department_channel?(params[:incident_reports_slack_channel_id])
+        return redirect_to admin_incident_report_settings_path,
+          alert: "Nothing was saved. That's the fire department's Slack channel, and reports are confidential to HQ. Use a channel only HQ's responders are in."
+      end
+
       Setting.incident_reports_slack_channel_id = params[:incident_reports_slack_channel_id]
       Setting.incident_reports_responder_user_ids = params[:responder_user_ids]
       Setting.incident_reports_custom_events = params[:incident_reports_custom_events]

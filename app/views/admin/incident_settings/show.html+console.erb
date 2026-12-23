@@ -12,6 +12,16 @@
     </div>
   </div>
 
+  <% if @effective_channel_id.blank? %>
+    <div class="cs-alert cs-alert-warning">
+      <%= cs_status_icon(:warning) %>
+      <div>
+        <p class="cs-alert-title">Reports aren't posted to a Slack channel</p>
+        <p>No channel is set for them, so only the responders selected below hear about a new report, by email and Slack DM. Add a channel under Delivery to post them there too.</p>
+      </div>
+    </div>
+  <% end %>
+
   <%= form_with url: admin_incident_report_settings_path, method: :patch, class: "cs-stack", html: { novalidate: true }, data: { controller: "cs-form-validation" } do %>
     <section class="cs-container">
       <div class="cs-container-header">
@@ -91,8 +101,8 @@
       </div>
       <div class="cs-container-body">
         <%= cs_field id: "incident_reports_slack_channel_id", label: "Slack channel ID", optional: true,
-              description: "A summary of each report is posted to this Slack channel. Leave blank to use the default.",
-              constraint: safe_join([ "Use the channel ID, not its name. For example: C0123ABCD. Currently posting to: ", content_tag(:strong, @effective_channel_id) ]) do |aria| %>
+              description: "A summary of each report, with the reporter's name and contact details, is posted to this Slack channel, so use one that only HQ's responders are in. It can't be the fire department's channel. Leave blank to use the one in the app's credentials, if there is one.",
+              constraint: safe_join([ "Use the channel ID, not its name. For example: C0123ABCD. Currently posting to: ", content_tag(:strong, @effective_channel_id || "no channel") ]) do |aria| %>
           <input type="text" id="incident_reports_slack_channel_id" name="incident_reports_slack_channel_id"
             value="<%= @slack_channel_id %>"
             class="cs-input"

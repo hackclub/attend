@@ -102,6 +102,17 @@ RSpec.describe Support::MergeTickets do
     expect(target.reload.event).to eq(event)
   end
 
+  it "merges a ticket holding an unknown contact type without copying it" do
+    target = make_ticket
+    source = make_ticket
+    source.update_columns(subject_type: "Nonsense", subject_id: SecureRandom.uuid)
+
+    merge!(source: source, target: target)
+
+    expect(source.reload.merged_into).to eq(target)
+    expect(target.reload.subject_type).to be_nil
+  end
+
   it "carries the latest activity timestamps onto the target" do
     target = make_ticket(status: "closed", last_message_at: 3.days.ago, last_inbound_at: 3.days.ago)
     source = make_ticket(last_message_at: 1.hour.ago, last_inbound_at: 1.hour.ago)

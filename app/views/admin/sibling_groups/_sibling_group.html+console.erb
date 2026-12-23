@@ -4,11 +4,15 @@
       <%= sibling_group.label.presence || "Sibling group" %>
     </span>
     <span class="cs-secondary ml-2">
-      <%= sibling_group.participants.map(&:display_name).join(", ") %>
+      <%= sibling_group.participants_at(@event).map(&:display_name).join(", ") %>
     </span>
   </div>
-  <%= link_to "Remove",
-              admin_event_sibling_group_path(@event.slug, sibling_group),
-              data: { turbo_method: :delete, turbo_confirm: "Remove this sibling group?" },
-              class: "cs-btn cs-btn-link" %>
+  <% if current_user.global_admin? || !sibling_group.reaches_beyond?(@event) %>
+    <%= link_to "Remove",
+                admin_event_sibling_group_path(@event.slug, sibling_group),
+                data: { turbo_method: :delete, turbo_confirm: "Remove this sibling group?" },
+                class: "cs-btn cs-btn-link" %>
+  <% else %>
+    <span class="cs-small cs-muted">Includes someone who isn't at this event</span>
+  <% end %>
 </div>

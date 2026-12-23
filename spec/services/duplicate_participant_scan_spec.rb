@@ -26,6 +26,14 @@ RSpec.describe DuplicateParticipantScan do
     expect(scan_for("afnan@example.com").duplicate_emails).to eq([ "afnan@example.com" ])
   end
 
+  it "flags an invitation the person hasn't accepted yet" do
+    own = participant(email: "invited@example.com", user: create(:user, email: "invited@example.com"))
+    create(:participant_event, participant: own)
+    create(:participant_event, participant: participant(email: "invited@example.com"), status: :invited)
+
+    expect(scan_for("invited@example.com").groups.sole.flags).to eq([ "invitation not accepted yet" ])
+  end
+
   describe "picking the row to keep" do
     it "keeps the row the sign-in account points at, even with no registrations" do
       user = User.create!(email: "afnan@example.com", name: "Afnan")
@@ -101,7 +109,7 @@ RSpec.describe DuplicateParticipantScan do
     it "flags a duplicate that owns the public profile the merge would delete" do
       user = User.create!(email: "afnan@example.com", name: "Afnan")
       participant(email: user.email, user: user)
-      registered = participant(email: user.email, public_profile_enabled: true, public_profile_slug: "afnan")
+      registered = participant(email: user.email, public_profile_enabled: true, public_profile_name: "Afnan", public_profile_slug: "afnan")
       create(:participant_event, participant: registered)
 
       expect(scan_for("afnan@example.com").groups.sole.flags).to include("duplicate owns the public profile")
@@ -109,7 +117,7 @@ RSpec.describe DuplicateParticipantScan do
 
     it "does not flag the profile when the surviving row owns it" do
       user = User.create!(email: "afnan@example.com", name: "Afnan")
-      participant(email: user.email, user: user, public_profile_enabled: true, public_profile_slug: "afnan")
+      participant(email: user.email, user: user, public_profile_enabled: true, public_profile_name: "Afnan", public_profile_slug: "afnan")
       participant(email: user.email)
 
       expect(scan_for("afnan@example.com").groups.sole.flags).to be_empty

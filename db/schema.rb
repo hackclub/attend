@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_16_200000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_23_140200) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -526,6 +526,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_200000) do
     t.string "role", null: false
     t.datetime "updated_at", null: false
     t.uuid "user_id", null: false
+    t.boolean "pending_acceptance", default: false, null: false
     t.index ["event_id"], name: "index_event_role_assignments_on_event_id"
     t.index ["user_id", "event_id", "role"], name: "index_event_role_assignments_on_user_id_and_event_id_and_role", unique: true
     t.index ["user_id"], name: "index_event_role_assignments_on_user_id"
@@ -548,6 +549,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_200000) do
     t.uuid "event_id", null: false
     t.datetime "updated_at", null: false
     t.uuid "user_id", null: false
+    t.boolean "pending_acceptance", default: false, null: false
     t.index ["added_by_id"], name: "index_event_volunteers_on_added_by_id"
     t.index ["event_id", "user_id"], name: "index_event_volunteers_on_event_id_and_user_id", unique: true
     t.index ["user_id"], name: "index_event_volunteers_on_user_id"
@@ -685,6 +687,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_200000) do
     t.string "status", default: "pending"
     t.boolean "travel_permission"
     t.datetime "updated_at", null: false
+    t.datetime "invite_token_issued_at"
+    t.datetime "phone_confirmed_at"
     t.index ["guardian_id", "participant_event_id"], name: "index_guardian_participant_events_uniqueness", unique: true
     t.index ["guardian_id"], name: "index_guardian_participant_events_on_guardian_id"
     t.index ["invite_token_digest"], name: "index_guardian_participant_events_on_invite_token_digest"
@@ -835,6 +839,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_200000) do
     t.text "summary", null: false
     t.datetime "updated_at", null: false
     t.uuid "user_id"
+    t.datetime "emergency_calls_placed_at"
+    t.string "emergency_calls_job_id"
     t.index ["created_at"], name: "index_incident_reports_on_created_at"
     t.index ["event_id"], name: "index_incident_reports_on_event_id"
     t.index ["incident_id"], name: "index_incident_reports_on_incident_id", unique: true
@@ -978,6 +984,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_200000) do
     t.string "token_digest", null: false
     t.datetime "updated_at", null: false
     t.uuid "user_id", null: false
+    t.datetime "signed_in_at"
     t.index ["token_digest"], name: "index_mobile_tokens_on_token_digest", unique: true
     t.index ["user_id", "revoked_at"], name: "index_mobile_tokens_on_user_id_and_revoked_at"
     t.index ["user_id"], name: "index_mobile_tokens_on_user_id"
@@ -1067,6 +1074,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_200000) do
     t.datetime "updated_at", null: false
     t.uuid "user_id"
     t.uuid "person_id"
+    t.string "public_profile_name"
+    t.boolean "public_profile_show_pronouns", default: false, null: false
     t.index ["email"], name: "index_participants_on_email"
     t.index ["email"], name: "index_participants_on_email_trgm", opclass: :gin_trgm_ops, using: :gin
     t.index ["legal_first_name"], name: "index_participants_on_legal_first_name_trgm", opclass: :gin_trgm_ops, using: :gin
@@ -1401,6 +1410,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_200000) do
     t.string "role", null: false
     t.datetime "updated_at", null: false
     t.uuid "user_id", null: false
+    t.boolean "pending_acceptance", default: false, null: false
     t.index ["event_series_id"], name: "index_series_role_assignments_on_event_series_id"
     t.index ["user_id", "event_series_id"], name: "index_series_role_assignments_on_user_id_and_event_series_id", unique: true
     t.index ["user_id"], name: "index_series_role_assignments_on_user_id"
@@ -1563,6 +1573,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_200000) do
     t.string "subject_type"
     t.string "twilio_to_number"
     t.datetime "updated_at", null: false
+    t.uuid "sender_event_ids", default: [], null: false, array: true
     t.index ["assigned_to_id"], name: "index_tickets_on_assigned_to_id"
     t.index ["channel", "phone_number", "status"], name: "idx_tickets_by_phone_chan_status"
     t.index ["closed_by_id"], name: "index_tickets_on_closed_by_id"
@@ -1603,7 +1614,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_200000) do
     t.string "scopes"
     t.string "token", null: false
     t.datetime "updated_at", null: false
+    t.string "family_id"
     t.index ["application_id"], name: "index_toolchest_oauth_access_tokens_on_application_id"
+    t.index ["family_id"], name: "index_toolchest_oauth_access_tokens_on_family_id"
     t.index ["refresh_token"], name: "index_toolchest_oauth_access_tokens_on_refresh_token", unique: true
     t.index ["token"], name: "index_toolchest_oauth_access_tokens_on_token", unique: true
   end
@@ -1889,6 +1902,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_200000) do
     t.string "verified_slack_id"
     t.uuid "person_id"
     t.boolean "incident_reports_access", default: false, null: false
+    t.string "session_version"
     t.index ["email"], name: "index_users_on_email", unique: true
     t.index ["global_role"], name: "index_users_on_global_role"
     t.index ["hack_club_account_id"], name: "index_users_on_hack_club_account_id", unique: true
@@ -1940,6 +1954,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_200000) do
     t.uuid "user_id"
     t.string "verification_code", null: false
     t.uuid "visa_letter_invitation_id"
+    t.string "withdrawn_verification_codes", default: [], null: false, array: true
     t.index ["email"], name: "index_visa_letter_applications_on_email"
     t.index ["event_id", "status"], name: "index_visa_letter_applications_on_event_id_and_status"
     t.index ["event_id", "user_id"], name: "index_visa_letter_applications_on_event_id_and_user_id", unique: true, where: "(user_id IS NOT NULL)"
@@ -1948,6 +1963,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_200000) do
     t.index ["user_id"], name: "index_visa_letter_applications_on_user_id"
     t.index ["verification_code"], name: "index_visa_letter_applications_on_verification_code", unique: true
     t.index ["visa_letter_invitation_id"], name: "index_visa_letter_applications_on_visa_letter_invitation_id"
+    t.index ["withdrawn_verification_codes"], name: "index_visa_letter_applications_on_withdrawn_verification_codes", using: :gin
   end
 
   create_table "visa_letter_invitations", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|

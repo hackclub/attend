@@ -211,6 +211,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: The account is on an active ban (staff are exempt).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
     delete:
       tags: [Authentication]
       summary: Revoke the current token (log out)
@@ -234,7 +239,9 @@ paths:
       summary: Rotate the current token
       x-mint:
         href: /api-reference/authentication/rotate-the-current-token
-      description: Revoke the current mobile token and issue a fresh one.
+      description: >-
+        Revoke the current mobile token and issue a fresh one. Works for 90
+        days after signing in; after that, sign in again with `POST /session`.
       responses:
         "200":
           description: New token issued.
@@ -248,6 +255,11 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "401":
           description: Unauthorized.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: The account is on an active ban (staff are exempt).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -460,7 +472,9 @@ paths:
                         name: { type: string }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403":
-          description: An API key (`API key is not authorized for the inbox`).
+          description: >-
+            An API key (`API key is not authorized for the inbox`), or the
+            account is on an active ban (staff are exempt).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -499,6 +513,13 @@ paths:
                 properties:
                   message: { $ref: "#/components/schemas/InboxMessage" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: >-
+            An API key (`API key is not authorized for the inbox`), or the
+            account is on an active ban (staff are exempt).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "404":
           description: >-
             No such message delivered to this user, or the account has no
@@ -873,7 +894,7 @@ paths:
 
         `name` and `support_email` — exactly what the web's new-event form
         requires. `support_email` must be on `@hackclub.com`,
-        `@events.hackclub.com`, or `@haven.hackclub.com`: it is the from and
+        `@events.hackclub.com`, or `@cocoa.hackclub.com`: it is the from and
         reply-to address on every participant and guardian email, so it has to
         be an address Hack Club controls.
 
@@ -898,8 +919,9 @@ paths:
 
         The key's owner is given an explicit `event_admin` role on the new
         event, mirroring what the web does for the series member who creates
-        one. The creation is written to the audit log, attributed to the key's
-        owner with the key's name in the metadata.
+        one, unless they have left the series since. The creation is written to
+        the audit log, attributed to the key's owner with the key's name in the
+        metadata.
       parameters:
         - $ref: "#/components/parameters/SeriesIdNested"
       requestBody:
@@ -970,7 +992,7 @@ paths:
                 missing_required:
                   value: { error: name and support_email are required }
                 bad_support_email:
-                  value: { error: "Support email must be a @hackclub.com, @events.hackclub.com, or @haven.hackclub.com address" }
+                  value: { error: "Support email must be a @hackclub.com, @events.hackclub.com, or @cocoa.hackclub.com address" }
 
   /series/{series_id}/events/{id}:
     get:
@@ -1103,6 +1125,11 @@ paths:
           integrations page before opening registration (the response says so
           too). Only the ids you send are written, so setting one never clears
           the other; send an empty string to detach one.
+          A template Attend cloned for another event is never issued: waivers
+          sent from one are marked failed.
+
+          With a user token this needs access to the event's integrations:
+          event admin, ops, or a member of its series.
       parameters:
         - $ref: "#/components/parameters/EventId"
       requestBody:
@@ -1230,9 +1257,9 @@ paths:
       x-mint:
         href: /api-reference/event-staff/add-a-staff-member
       description: >-
-        Gives someone a role on the event and emails them about it. Someone who
-        has never signed in to Attend gets a shell account now, which links up
-        on their first sign-in — `account_created` says whether that happened.
+        Gives someone a role on the event and emails them about it. The role
+        works straight away. Until they confirm they're working the event, the
+        reply says `confirmed: false` and holds only the email you sent.
       parameters:
         - $ref: "#/components/parameters/EventId"
       requestBody:
@@ -1254,9 +1281,6 @@ paths:
                 type: object
                 properties:
                   staff_member: { $ref: "#/components/schemas/StaffMember" }
-                  account_created:
-                    type: boolean
-                    description: Whether a new Attend account was created for this email.
         "422":
           description: >-
             Invalid email, unknown role, or this person already holds that role.
@@ -1273,6 +1297,9 @@ paths:
       summary: Change a staff member's role
       x-mint:
         href: /api-reference/event-staff/change-a-staff-members-role
+      description: >-
+        If the new role means the person no longer runs the event, the API keys
+        they issued for it are revoked.
       parameters:
         - $ref: "#/components/parameters/EventId"
         - $ref: "#/components/parameters/StaffAssignmentId"
@@ -1310,7 +1337,8 @@ paths:
       description: >-
         Removes this event role. Access that comes from a *series* role can't be
         removed here — it is inherited, so removing the row would either do
-        nothing or silently contradict the series.
+        nothing or silently contradict the series. If the person no longer
+        runs the event, the API keys they issued for it are revoked.
       parameters:
         - $ref: "#/components/parameters/EventId"
         - $ref: "#/components/parameters/StaffAssignmentId"
@@ -1359,9 +1387,9 @@ paths:
       description: >-
         Puts someone on the event's volunteer roster and emails them the
         training they need to complete. This grants no access to the event.
-        Someone who has never signed in to Attend gets a shell account now,
-        which links up on their first sign-in — `account_created` says whether
-        that happened. Volunteers without a Hack Club account can sign in to
+        Until they confirm they're volunteering, the reply says
+        `confirmed: false` and holds only the email you sent, with no name or
+        training. Volunteers without a Hack Club account can sign in to
         training with a code emailed to them.
       parameters:
         - $ref: "#/components/parameters/EventId"
@@ -1383,9 +1411,6 @@ paths:
                 type: object
                 properties:
                   volunteer: { $ref: "#/components/schemas/Volunteer" }
-                  account_created:
-                    type: boolean
-                    description: Whether a new Attend account was created for this email.
         "422":
           description: Invalid email, or this person is already a volunteer at the event.
           content:
@@ -1468,13 +1493,14 @@ paths:
 
 
         `date_of_birth`, `phone`, `country` and the address fields are optional
-        too. Everything sent is stored on the participant; the name, birthday,
-        phone and country also prefill the Hack Club Auth signup form when they
-        open the invitation and don't have an account yet. If the email already
-        belongs to someone Attend knows (from another event), only the fields
-        they have no value for are filled in; nothing they entered is
-        overwritten. The address counts as one value: if any part of one is on
-        file, none of the address fields sent are written.
+        too. Everything sent is stored on the participant; the name also
+        prefills the Hack Club Auth signup form when they open the invitation
+        and don't have an account yet. If the email belongs
+        to someone Attend already knows, the event sees only what you sent
+        until they open onboarding. Then the fields their own record has no
+        value for are filled in from it; nothing they entered is overwritten.
+        The address counts as one value: if any part of one is on file, none of
+        the address fields sent are used.
 
 
         While the event is holding onboarding invitations
@@ -1532,7 +1558,12 @@ paths:
                   participant_id:
                     type: string
                     format: uuid
-                    description: The person created or matched for this invitation.
+                    description: >-
+                      The participant created for this invitation. It holds only
+                      what you sent, even if Attend already knows the address.
+                      Once they open onboarding, their registration moves to
+                      their own record and this id changes; use
+                      `participant_event_id`, which doesn't.
                   participant_event_id:
                     type: string
                     format: uuid
@@ -1742,10 +1773,11 @@ paths:
         progress puts it. No other status can be set: the rest follow what the
         registration still needs, so a request for one is refused with a 422.
 
-        Date of birth, phone number and address are writable by every caller
-        that gets this far, including API keys and PII-restricted roles, which
-        cannot read them back: the response is redacted exactly as a read
-        would be.
+        PII-restricted roles (`limited`) can't change what they can't read:
+        date of birth, phone number, country and address are ignored when they
+        send them, and sending nothing else is a 422. API keys can write these
+        fields but not read them back: the response is redacted exactly as a
+        read would be.
 
         To backfill details without overwriting anything the participant
         entered themselves, send `fill_blanks: true`. Only fields that are
@@ -1776,10 +1808,25 @@ paths:
                 participant:
                   type: object
                   properties:
-                    legal_first_name: { type: string }
+                    legal_first_name:
+                      type: string
+                      description: >-
+                        Refused with a `422`, like `legal_last_name` and
+                        `date_of_birth`, when it would replace the value on
+                        file of someone who is also registered for an upcoming
+                        event you don't run, or your own unless you are a
+                        global admin.
                     legal_last_name: { type: string }
                     preferred_name: { type: string }
-                    email: { type: string, format: email }
+                    email:
+                      type: string
+                      format: email
+                      description: >-
+                        Refused with a `422` once the person has signed in with
+                        Hack Club (their email then follows their Hack Club
+                        account) or if they are registered for events you don't
+                        run. API keys, ops and limited staff can only correct it
+                        while no personal details are on file.
                     date_of_birth:
                       type: string
                       format: date
@@ -2261,7 +2308,8 @@ paths:
       description: >-
         Day-grouped inbound and outbound travel for participants with completed
         registrations, across all transport modes. Includes pickup-state
-        summaries and accepts an event API key.
+        summaries and accepts an event API key. People need a role that may see
+        the event's participants, so `read_only` staff get a 403.
       parameters:
         - $ref: "#/components/parameters/EventIdUuid"
       responses:
@@ -2387,8 +2435,9 @@ paths:
       description: >-
         Every broadcast on the event, drafts included, newest first. Open to
         anyone with access to the event (any event role, a series role on its
-        series, or a global admin) — the same rule as the web composer. API
-        keys are refused: a message is attributed to the person who sends it.
+        series, or a global admin). Composing takes a role other than
+        `read_only`, as on the web. API keys are refused: a message is
+        attributed to the person who sends it.
       parameters:
         - $ref: "#/components/parameters/EventId"
       responses:
@@ -2463,7 +2512,8 @@ paths:
         The composer's pick lists: audiences (the groups audience only when the
         event has groups enabled), channels (SMS is flagged `disabled` when
         Twilio is switched off in settings), the event's groups and
-        participants, and the defaults a new message starts from.
+        participants, and the defaults a new message starts from. Refused to
+        `read_only` staff, who can't compose.
       parameters:
         - $ref: "#/components/parameters/EventId"
       responses:
@@ -2534,6 +2584,8 @@ paths:
         on every delivery to a guardian, and that delivery's `error_message`
         has the recipient's contact details replaced with `[hidden]`. A
         participant's own email address and Slack ID are still shown.
+        `read_only` staff get the message and its counts, with `recipients` and
+        `participant_event_ids` empty.
       parameters:
         - $ref: "#/components/parameters/EventId"
         - $ref: "#/components/parameters/MessageId"
@@ -2630,7 +2682,8 @@ paths:
         Step two of the composer: how many people the message would reach (and
         up to 20 of their names), and how it renders on each channel it uses.
         Channel renderings are `null` for channels the message doesn't use.
-        Only drafts and scheduled messages can be previewed.
+        Only drafts and scheduled messages can be previewed. Refused to
+        `read_only` staff.
       parameters:
         - $ref: "#/components/parameters/EventId"
         - $ref: "#/components/parameters/MessageId"
@@ -2859,7 +2912,8 @@ paths:
         as `hq_report` for older clients.
 
         A medical incident must name at least one participant and one helping
-        staff member, and list the medication when `medication_dispensed` is
+        staff member (a caller who can't see the event's participants, such as
+        read-only staff, may leave the participant out for a handler to add), and list the medication when `medication_dispensed` is
         true.
       parameters:
         - $ref: "#/components/parameters/EventId"
@@ -2924,8 +2978,9 @@ paths:
         What the log and edit forms offer: categories, the S0–S3 incident
         scale, statuses, the roles an incident can be shared with and the
         default share, plus the participants and staff on this event an
-        incident can name. `reporter_phone` prefills the HQ report's callback
-        number from the caller's Hack Club account.
+        incident can name. `participants` is empty for read-only staff, who
+        can't see who is registered. `reporter_phone` prefills the HQ report's
+        callback number from the caller's Hack Club account.
       parameters:
         - $ref: "#/components/parameters/EventId"
       responses:
@@ -2985,8 +3040,9 @@ paths:
       description: >-
         One incident, for someone it is shared with by role or who reported it.
         A reporter who holds none of its roles gets a receipt: what they
-        submitted and where it stands, with `actions_taken` `null` and an empty
-        `timeline` — the casework belongs to the people handling it.
+        submitted and where it stands, with `actions_taken` and
+        `medication_dispensed` `null` and `medications` and `timeline` empty —
+        the casework belongs to the people handling it.
         `permissions` says what the caller can do next.
       parameters:
         - $ref: "#/components/parameters/EventId"
@@ -3010,8 +3066,8 @@ paths:
         href: /api-reference/incidents/update-an-incident
       description: >-
         Edits the incident, including who it is shared with. Needs a role the
-        incident is shared with — reporting it is not enough. Send only the
-        fields you want to change. If the incident was posted to Slack, the
+        incident is shared with — reporting it is not enough, and neither is a
+        read-only role. Send only the fields you want to change. If the incident was posted to Slack, the
         change is posted to its thread. Raising an incident to S0 or S1 files
         it with Hack Club HQ, so send `hq_report` with it.
       parameters:
@@ -3417,8 +3473,9 @@ components:
           schema: { $ref: "#/components/schemas/ValidationError" }
     MessagesForbidden:
       description: >-
-        The caller has no access to this event, or is an API key (`API key is
-        not authorized for messages`).
+        The caller has no access to this event, is `read_only` on it where the
+        operation needs more, or is an API key (`API key is not authorized for
+        messages`).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -3531,19 +3588,31 @@ components:
             from the event.
         series_role: { type: string, nullable: true }
         created_at: { type: string, format: date-time }
+        confirmed:
+          type: boolean
+          description: >-
+            False until the person confirms they're working the event. Their
+            name and anything else about them is `null` until then, except to
+            global admins.
         user:
           type: object
           properties:
             id: { type: string }
             email: { type: string, format: email }
             name: { type: string, nullable: true }
-            global_admin: { type: boolean }
+            global_admin: { type: boolean, nullable: true }
 
     Volunteer:
       type: object
       properties:
         id: { type: string }
         created_at: { type: string, format: date-time }
+        confirmed:
+          type: boolean
+          description: >-
+            False until the person confirms they're working the event. Their
+            name and anything else about them is `null` until then, except to
+            global admins.
         user:
           type: object
           properties:
@@ -3555,8 +3624,9 @@ components:
           properties:
             state:
               type: string
-              enum: [trained, expiring, untrained, not_required, ineligible]
+              enum: [trained, expiring, untrained, not_required, ineligible, unconfirmed]
               description: >-
+                `unconfirmed` is all that's said until they confirm.
                 `expiring` means a required badge lapses soon. `ineligible`
                 (a criminal-record declaration the Hack Club Safety Team hasn't
                 cleared) is only reported to event admins — API keys and other
@@ -3772,7 +3842,7 @@ components:
           format: email
           description: >-
             Must be `@hackclub.com`, `@events.hackclub.com`, or
-            `@haven.hackclub.com` — it is the from and reply-to address on every
+            `@cocoa.hackclub.com` — it is the from and reply-to address on every
             participant and guardian email.
           example: sunbeam@hackclub.com
         timezone:
@@ -4132,6 +4202,8 @@ components:
         A participant registration. Sensitive fields (allergies, medical,
         dietary, safeguarding, emergency and guardian contacts) are only present
         for global admins and safeguarding leads.
+        `high_support_flag` and `can_leave_unaccompanied` are also present for event
+        admins and series members, and omitted for everyone else.
       properties:
         participant_id: { type: integer }
         participant_event_id: { type: integer }
@@ -4141,7 +4213,12 @@ components:
         slack_user_id: { type: string, nullable: true }
         phone: { type: string, nullable: true }
         pronouns: { type: string, nullable: true }
-        headshot_url: { type: string, nullable: true }
+        headshot_url:
+          type: string
+          nullable: true
+          description: |
+            Stops working one to two weeks after it's returned. Read it again
+            from the API rather than storing it.
         status: { $ref: "#/components/schemas/ParticipantStatus" }
         checked_in_at: { type: string, format: date-time, nullable: true }
         nfc_badge_token: { type: string, nullable: true }
@@ -4176,9 +4253,7 @@ components:
             person's current email: they registered without one, it was
             revoked, or their email has changed since they were invited. Also
             `null` while the event holds onboarding invitations and theirs
-            hasn't been sent. Omitted for callers who can't see participant PII, like `phone`:
-            until the invitation is accepted, the link shows Hack Club Auth's
-            signup form prefilled with the person's date of birth and phone.
+            hasn't been sent. Omitted for callers who can't see participant PII, like `phone`.
         allergies:
           type: string
           nullable: true
@@ -4265,7 +4340,18 @@ components:
                   participant_signed_at: { type: string, format: date-time, nullable: true }
                   guardian_signed_at: { type: string, format: date-time, nullable: true }
                   signed_at: { type: string, format: date-time, nullable: true }
-                  document_url: { type: string, nullable: true }
+                  document_url:
+                    type: string
+                    nullable: true
+                    description: "Omitted for callers who can't see participant PII, like `phone`: the signed file has it."
+                  documents:
+                    type: array
+                    description: "Every signed file. Omitted like `document_url`."
+                    items:
+                      type: object
+                      properties:
+                        name: { type: string, nullable: true }
+                        url: { type: string }
                   failure_reason: { type: string, nullable: true }
             guardians:
               type: array
@@ -4447,7 +4533,8 @@ components:
     Incident:
       description: >-
         The full incident. For a reporter who holds none of the roles it is
-        shared with, `actions_taken` is `null` and `timeline` is empty.
+        shared with, `actions_taken` and `medication_dispensed` are `null` and
+        `medications` and `timeline` are empty.
       allOf:
         - $ref: "#/components/schemas/IncidentSummary"
         - type: object
@@ -4461,9 +4548,13 @@ components:
               type: array
               description: The event roles this incident is shared with.
               items: { $ref: "#/components/schemas/EventRole" }
-            medication_dispensed: { type: boolean }
+            medication_dispensed:
+              type: boolean
+              nullable: true
+              description: Casework — `null` for a reporter outside the shared roles.
             medications:
               type: array
+              description: Casework — empty for a reporter outside the shared roles.
               items:
                 type: object
                 properties:
@@ -4561,7 +4652,7 @@ components:
           items: { $ref: "#/components/schemas/EventRole" }
         participant_event_ids:
           type: array
-          description: Participants involved, by participant_event id. Required (non-empty) for a medical incident.
+          description: Participants involved, by participant_event id. Required (non-empty) when logging a medical incident, unless the caller can't see the event's participants. The last one can't be taken off a medical incident.
           items: { type: string, format: uuid }
         helping_staff_ids:
           type: array
@@ -4728,7 +4819,10 @@ components:
             time without a UTC offset is read in the event's time zone.
         participant_event_ids:
           type: array
-          description: With `audience=specific_participants` only.
+          description: >-
+            With `audience=specific_participants` only. Someone whose
+            registration is withdrawn or rejected after they were picked is
+            left out when the message sends.
           items: { type: string, format: uuid }
         group_ids:
           type: array

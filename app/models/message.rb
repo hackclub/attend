@@ -109,6 +109,12 @@ class Message < ApplicationRecord
   # Typed on the event's clock (see EventLocalTimes).
   event_local_times :scheduled_at
 
+  # In audience_filters: the specific participants staff picked when their
+  # registration was already withdrawn or rejected.
+  PICKED_WHILE_INACTIVE_KEY = "picked_while_inactive_ids"
+
+  before_save :remember_picked_while_inactive, if: :will_save_change_to_audience_filters?
+
   after_save :attach_images_in_body, if: :saved_change_to_body?
   # Prepended so it runs before the deliveries are destroyed.
   before_destroy :remember_unsent_images, prepend: true
@@ -164,7 +170,10 @@ class Message < ApplicationRecord
       audience_participant_events.where(status: %w[invited in_progress awaiting_guardian])
     when :specific_participants
       ids = audience_filters["participant_event_ids"] || []
-      audience_participant_events.where(id: ids)
+      # Someone withdrawn or rejected after they were picked is left out;
+      # someone picked while already withdrawn or rejected was meant.
+      audience_participant_events.active.where(id: ids)
+        .or(audience_participant_events.where(id: ids & picked_while_inactive_ids))
     when :attendees_in_groups
       group_ids = audience_filters["group_ids"] || []
       return ParticipantEvent.none if group_ids.empty?
@@ -208,9 +217,11 @@ class Message < ApplicationRecord
 
   # The guardian-registration links a guardian audience covers, group filter
   # included: a guardian is in the audience through the children listed here,
-  # which is also who {{participant_first_name}} names.
+  # which is also who {{participant_first_name}} names. Withdrawn and rejected
+  # registrations are left out, as they are of the attendee audiences.
   def guardian_links
-    links = GuardianParticipantEvent.joins(:participant_event).where(participant_events: { event_id: audience_event_ids })
+    links = GuardianParticipantEvent.joins(:participant_event).merge(ParticipantEvent.active)
+      .where(participant_events: { event_id: audience_event_ids })
     links = case audience.to_sym
     when :guardians_of_confirmed then links.where(participant_events: { status: "complete" })
     when :guardians_pending then links.where.not(status: "completed").or(links.where(status: nil))
@@ -233,6 +244,18 @@ class Message < ApplicationRecord
     return scope if group_ids.empty?
 
     scope.where(id: GroupMembership.where(group_id: group_ids).select(:participant_event_id))
+  end
+
+  # Read from what was saved, plus anyone added since then, so an unsaved
+  # message previews the same people it will go to.
+  def picked_while_inactive_ids
+    return audience_filters[PICKED_WHILE_INACTIVE_KEY] || [] unless will_save_change_to_audience_filters?
+
+    before = audience_filters_in_database || {}
+    picked = audience_filters["participant_event_ids"] || []
+    added = picked - (before["participant_event_ids"] || [])
+    (picked & (before[PICKED_WHILE_INACTIVE_KEY] || [])) |
+      audience_participant_events.where(id: added, status: ParticipantEvent::INACTIVE_STATUSES).ids
   end
 
   def filter_group_ids
@@ -509,6 +532,12 @@ class Message < ApplicationRecord
   end
 
   private
+
+  def remember_picked_while_inactive
+    ids = picked_while_inactive_ids
+    filters = audience_filters.except(PICKED_WHILE_INACTIVE_KEY)
+    self.audience_filters = ids.any? ? filters.merge(PICKED_WHILE_INACTIVE_KEY => ids) : filters
+  end
 
   # A series broadcast's copy settled (or was cancelled): the broadcast may
   # be done too.

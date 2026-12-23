@@ -3,6 +3,7 @@
 # numbers belong to guardians.
 class StartGuardianPortalVerificationJob < ApplicationJob
   queue_as :default
+  self.log_arguments = false # a guardian's phone number
 
   def perform(phone, channel)
     TwilioVerifyService.new.start(to: phone, channel: channel)

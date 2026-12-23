@@ -30,7 +30,7 @@ class SendIncidentUpdateToSlackJob < ApplicationJob
 
   def build_update_text(user, changes)
     slack_id = user.oidc_claims&.dig("slack_id") || user.participant&.slack_user_id
-    user_mention = slack_id.present? ? "<@#{slack_id}>" : user.display_name_or_fallback
+    user_mention = slack_id.present? ? "<@#{slack_id}>" : InlineMarkup.escape(user.display_name_or_fallback)
 
     change_descriptions = []
 
@@ -91,8 +91,6 @@ class SendIncidentUpdateToSlackJob < ApplicationJob
   end
 
   def truncate_for_slack(text, max_length = 150)
-    return text if text.length <= max_length
-
-    "#{text[0, max_length - 3]}..."
+    InlineMarkup.escape(text.truncate(max_length))
   end
 end

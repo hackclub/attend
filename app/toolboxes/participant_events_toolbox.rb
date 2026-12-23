@@ -12,7 +12,7 @@ class ParticipantEventsToolbox < ApplicationToolbox
   end
   def index
     require_event!
-    authorize! current_event, :show?
+    authorize! current_event, :view_participants?
     # scans/scan_context feed the checked_in flag on every serialized row.
     scope = current_event.participant_events.includes(:participant, scans: :scan_context)
     scope = scope.where(status: params[:status]) if params[:status].present?
@@ -60,10 +60,10 @@ class ParticipantEventsToolbox < ApplicationToolbox
       enum: ParticipantEvent::STAFF_SETTABLE_STATUSES
   end
   def set_status
-    @participant_event = ParticipantEvent.find(params[:participant_event_id])
-    authorize! @participant_event, :update?
-    # update? admits ops, limited and the participant themselves; rejecting
-    # or un-rejecting is held to event admins.
+    load_participant_event!
+    # Not update?, which also admits the participant themselves. Rejecting or
+    # un-rejecting is held to event admins on top.
+    authorize! @participant_event, :staff_update?
     unless Pundit.policy!(current_user, @participant_event).change_status?(params[:status])
       halt error: "Only event admins can reject a registration or undo a rejection."
     end
@@ -79,10 +79,11 @@ class ParticipantEventsToolbox < ApplicationToolbox
     param :participant_event_id, :string, "ParticipantEvent ID"
   end
   def check_in
-    @participant_event = ParticipantEvent.find(params[:participant_event_id])
-    authorize! @participant_event, :update?
-
+    load_participant_event!
     event = @participant_event.event
+    # The scanner's rule: any role on the event that isn't read-only.
+    authorize! event, :update?
+
     scan_context = event.scan_contexts.find_by(checks_in: true)
     if scan_context.nil?
       halt error: "#{event.name} has no check-in scan context configured — add one under the event's scan contexts first."
@@ -154,7 +155,8 @@ class ParticipantEventsToolbox < ApplicationToolbox
 
   # --- Guardians -------------------------------------------------------------
   # The same operations as the guardian card on the admin participant page.
-  # Guardian contact details are PII, so these need a role that can see it.
+  # Guardian contact details are PII, so these need a role on the event that can
+  # see it.
 
   tool "List a registration's guardians with their contact details and invite state.",
     access: :read, scope: "participants:read" do
@@ -174,8 +176,10 @@ class ParticipantEventsToolbox < ApplicationToolbox
   end
 
   tool "Correct a guardian's name, email or phone (e.g. a mistyped address). If the email changes " \
-       "and the guardian hasn't finished, their next invite is a fresh one. Does not send anything — " \
-       "follow with participant_events_resend_guardian_invite.",
+       "and the guardian hasn't finished, their next invite is a fresh one. Sends the guardian nothing at the new " \
+       "address — follow with participant_events_resend_guardian_invite — but a changed email or phone is " \
+       "reported to the old address. A guardian who is also linked to a registration " \
+       "at another event can only be changed by someone who is an admin there too.",
     access: :write, scope: "participants:write" do
     param :participant_event_id, :string, "ParticipantEvent ID"
     param :guardian_participant_event_id, :string, "Guardian link ID, from participant_events_guardians"
@@ -195,7 +199,8 @@ class ParticipantEventsToolbox < ApplicationToolbox
       Guardians::Update.call(operation_context,
         participant_event: @participant_event,
         guardian_participant_event: params[:guardian_participant_event_id],
-        attributes: attributes),
+        attributes: attributes,
+        within: permitted_event_ids),
       nothing_to_update: "Pass at least one of email, legal_first_name, legal_last_name, phone."
     )
 
@@ -210,7 +215,7 @@ class ParticipantEventsToolbox < ApplicationToolbox
     }
   end
 
-  tool "Email a guardian their portal invite again (sends a real email).",
+  tool "Email a guardian their portal invite again (sends a real email). The link sent before stops working.",
     access: :write, scope: "participants:write" do
     param :participant_event_id, :string, "ParticipantEvent ID"
     param :guardian_participant_event_id, :string, "Guardian link ID, from participant_events_guardians"
@@ -218,13 +223,10 @@ class ParticipantEventsToolbox < ApplicationToolbox
   def resend_guardian_invite
     load_participant_event!
 
-    # On this surface the link already sent keeps working and is emailed
-    # again; the admin UI's resend rotates it (see Guardians::ResendInvite).
     gpe = operation_value!(
       Guardians::ResendInvite.call(operation_context,
         participant_event: @participant_event,
-        guardian_participant_event: params[:guardian_participant_event_id],
-        rotate_token: false),
+        guardian_participant_event: params[:guardian_participant_event_id]),
       email_undeliverable: "The guardian's email is bouncing — correct it with participant_events_update_guardian first."
     )
 
@@ -331,7 +333,7 @@ class ParticipantEventsToolbox < ApplicationToolbox
   end
 
   def require_pii_access!(what)
-    halt error: "Your role can't #{what}." unless view_pii?
+    halt error: "Your role can't #{what}." unless view_registration_pii?(@participant_event)
   end
 
   def serialize_guardian_link(gpe)
@@ -340,7 +342,7 @@ class ParticipantEventsToolbox < ApplicationToolbox
       guardian_participant_event_id: gpe.id,
       name: person_name(g&.full_name),
       email: g&.email,
-      phone: SensitiveFields.visible(Guardian, { phone: g&.phone }, pii: view_pii?)[:phone],
+      phone: SensitiveFields.visible(Guardian, { phone: g&.phone }, pii: view_registration_pii?(gpe.participant_event))[:phone],
       relationship: gpe.relationship,
       primary: gpe.is_primary_guardian,
       status: gpe.status,
@@ -367,7 +369,7 @@ class ParticipantEventsToolbox < ApplicationToolbox
   # Returns who was emailed, for the response.
   def send_waiver_reset_email(waiver_type)
     if @participant_event.requires_guardian?
-      gpe = @participant_event.guardian_participant_events.first
+      gpe = @consent.signing_guardian_participant_event
       return "nobody (no guardian on file)" unless gpe
 
       GuardianMailer.waiver_reset(guardian_participant_event: gpe, waiver_type: waiver_type).deliver_later

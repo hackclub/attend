@@ -244,9 +244,16 @@ RSpec.describe "Api::V1::Scans", type: :request, fiat_registrations: true do
         "participant_event_id" => participant_event.id,
         "checked_in_at" => scanned_at.iso8601
       )
-      expect(json.dig("participant", "headshot_url")).to match(
+      headshot_url = json.dig("participant", "headshot_url")
+      expect(headshot_url).to match(
         %r{\Ahttp://www\.example\.com/rails/active_storage/blobs/proxy/}
       )
+      get headshot_url
+      expect(response).to have_http_status(:ok)
+      travel 15.days do
+        get headshot_url
+        expect(response).to have_http_status(:not_found)
+      end
       expect(json.dig("participant", "scans_by_context")).to contain_exactly(
         include(
           "scan_context_id" => scan_context.id,

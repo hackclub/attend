@@ -5,6 +5,9 @@
 # problem. Flag the owning Participant/Guardian so admins see it and manual
 # sends refuse early, then drop the job.
 class MailDeliveryJob < ActionMailer::MailDeliveryJob
+  # The arguments include one-time sign-in codes and people's addresses.
+  self.log_arguments = false
+
   # Postmark's "Invalid 'To' address: 'someone@nowhere'." (error code 300).
   # The same error class covers other malformed-request problems, which are
   # bugs on our side and still raise.

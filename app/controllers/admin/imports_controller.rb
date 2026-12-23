@@ -70,9 +70,6 @@ module Admin
         email = row[:email]&.downcase&.strip
         next if email.blank?
 
-        existing_participant = lookups[:participants][email]
-        existing_pe = existing_participant && lookups[:registered].include?(existing_participant.id)
-
         row_info = {
           row_number: index + 2,
           email: email,
@@ -84,12 +81,12 @@ module Admin
             row[:parent_email].to_s.strip.downcase == email
         }
 
-        if existing_pe
+        if lookups[:registered].include?(email)
           @skipped_rows << row_info.merge(reason: "Already registered")
         elsif importing_rows[email]
           # The job imports the first row and skips this one as registered.
           @skipped_rows << row_info.merge(reason: "Same email as row #{importing_rows[email]}")
-        elsif (failure = rejection_reason(row, existing_participant, lookups))
+        elsif (failure = rejection_reason(row, lookups))
           @skipped_rows << row_info.merge(reason: failure, failing: true)
         else
           importing_rows[email] = row_info[:row_number]
@@ -211,23 +208,25 @@ module Admin
       emails = rows.filter_map { |row| row[:email]&.downcase&.strip.presence }.uniq
       parent_emails = rows.filter_map { |row| row[:parent_email]&.downcase&.strip.presence }.uniq
       participants = emails.any? ? Participant.where("LOWER(email) IN (?)", emails).includes(:user).to_a : []
-      slack_ids = participants.flat_map { |participant| Ban.slack_ids_for(participant) }
+      slack_ids = participants.group_by { |participant| participant.email.downcase }
+        .transform_values { |rows| rows.flat_map { |participant| Ban.slack_ids_for(participant) }.compact_blank }
 
       {
-        participants: participants.index_by { |participant| participant.email.downcase },
-        registered: participants.any? ? ParticipantEvent.where(event: current_event, participant: participants).pluck(:participant_id).to_set : Set.new,
+        slack_ids: slack_ids,
+        registered: emails.any? ? current_event.participants.where("LOWER(participants.email) IN (?)", emails).pluck(Arel.sql("LOWER(participants.email)")).to_set : Set.new,
         banned_emails: Ban.banned_emails(emails),
-        banned_slack_ids: Ban.banned_slack_ids(slack_ids),
-        guardian_emails: parent_emails.any? ? Guardian.where("LOWER(email) IN (?)", parent_emails).pluck(Arel.sql("LOWER(email)")).to_set : Set.new
+        banned_slack_ids: Ban.banned_slack_ids(slack_ids.values.flatten),
+        guardian_emails: parent_emails.any? ? Guardian.only_on_event(current_event).where("LOWER(email) IN (?)", parent_emails).pluck(Arel.sql("LOWER(email)")).to_set : Set.new
       }
     end
 
-    def rejection_reason(row, existing_participant, lookups)
-      banned = lookups[:banned_emails].include?(row[:email].to_s.downcase.strip) ||
-        Ban.slack_ids_for(existing_participant).compact_blank.any? { |id| lookups[:banned_slack_ids].include?(id.strip.upcase) }
+    def rejection_reason(row, lookups)
+      email = row[:email].to_s.downcase.strip
+      banned = lookups[:banned_emails].include?(email) ||
+        lookups[:slack_ids].fetch(email, []).any? { |id| lookups[:banned_slack_ids].include?(id.strip.upcase) }
 
       ProcessImportBatchJob.new.rejection_reason(
-        row, current_event, existing_participant,
+        row, current_event,
         banned: banned,
         known_guardian: lookups[:guardian_emails].include?(row[:parent_email].to_s.downcase.strip)
       )

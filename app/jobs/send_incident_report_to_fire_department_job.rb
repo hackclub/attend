@@ -31,7 +31,7 @@ class SendIncidentReportToFireDepartmentJob < ApplicationJob
   def post_report(report)
     result = SlackService.new.send_to_channel(
       channel_id: self.class.channel_id,
-      text: "Incident report (#{report.priority_code}) for #{report.event_name}: #{report.summary}",
+      text: "Incident report (#{report.priority_code}) for #{InlineMarkup.escape(report.event_name)}: #{InlineMarkup.escape(report.summary)}",
       blocks: build_blocks(report)
     )
     report.update_columns(fire_department_slack_ts: result[:ts]) if result[:success] && result[:ts].present?
@@ -44,13 +44,13 @@ class SendIncidentReportToFireDepartmentJob < ApplicationJob
       {
         type: "section",
         fields: [
-          { type: "mrkdwn", text: "*Event:*\n#{report.event_name}" },
+          { type: "mrkdwn", text: "*Event:*\n#{InlineMarkup.escape_within(report.event_name, 1_900)}" },
           { type: "mrkdwn", text: "*Level:*\n#{report.priority_label}" },
           { type: "mrkdwn", text: "*Type:*\n#{report.incident_type_label}" },
           { type: "mrkdwn", text: "*Status:*\n#{report.status.humanize}" }
         ]
       },
-      { type: "section", text: { type: "mrkdwn", text: "*Summary:*\n#{report.summary}" } },
+      { type: "section", text: { type: "mrkdwn", text: "*Summary:*\n#{InlineMarkup.escape_within(report.summary, 2_900)}" } },
       {
         type: "actions",
         elements: [
@@ -68,6 +68,6 @@ class SendIncidentReportToFireDepartmentJob < ApplicationJob
 
   def mention(user)
     slack_id = user.oidc_claims&.dig("slack_id") || user.participant&.slack_user_id
-    slack_id.present? ? "<@#{slack_id}>" : user.display_name_or_fallback
+    slack_id.present? ? "<@#{slack_id}>" : InlineMarkup.escape(user.display_name_or_fallback)
   end
 end

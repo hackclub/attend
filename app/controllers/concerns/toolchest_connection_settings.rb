@@ -13,6 +13,9 @@ module ToolchestConnectionSettings
     before_action :load_mcp_connection_settings, only: [ :new, :create ]
     before_action :require_mcp_event_selection, only: :create
     after_action :persist_mcp_connection_settings, only: :create
+    after_action :end_earlier_mcp_approvals, only: :create
+    after_action :email_mcp_approval, only: :create
+    helper_method :mcp_return_address, :mcp_scope_ticked?
   end
 
   private
@@ -41,6 +44,30 @@ module ToolchestConnectionSettings
     end
   end
 
+  # Where the browser goes after approving, for the consent screen's headline.
+  # Unlike the name, which the app picked for itself, this can't be made up:
+  # it is where the access actually ends up.
+  def mcp_return_address
+    McpConnectionMailer.return_address(params[:redirect_uri])
+  end
+
+  # Reading ordinary records starts ticked. Changing anything, and the
+  # sensitive records, are for the user to add, unless they already gave them
+  # to this connection.
+  def mcp_scope_ticked?(scope)
+    return @mcp_submitted_scopes.include?(scope) if @mcp_submitted_scopes
+
+    ordinary = scope.end_with?(":read") && !toolchest_config.scopes[scope].to_s.include?("(sensitive)")
+    ordinary || mcp_scopes_already_granted.include?(scope)
+  end
+
+  def mcp_scopes_already_granted
+    @mcp_scopes_already_granted ||= Toolchest::OauthAccessToken
+      .where(application: @application, resource_owner_id: current_resource_owner_id, revoked_at: nil)
+      .where("expires_at IS NULL OR expires_at > ?", ToolchestRefreshWindow::REFRESH_TOKEN_LIFETIME.ago)
+      .flat_map(&:scopes_array)
+  end
+
   # Events the user could hand this client. Global admins can reach everything,
   # so their list is every event; everyone else sees the events they staff.
   def mcp_selectable_events
@@ -58,6 +85,9 @@ module ToolchestConnectionSettings
     return if permitted_mcp_event_ids.any?
 
     @mcp_settings_error = "Pick at least one event, or give access to all of them."
+    # Offer everything the app asked for again, ticked as it was submitted.
+    @mcp_submitted_scopes = requested_scopes
+    params[:scope] = original_requested_scopes
     new
     render :new unless performed?
   end
@@ -65,8 +95,7 @@ module ToolchestConnectionSettings
   # Only rows the grant actually reached — a denial or a failed authorize_link?
   # check redirects with an error instead of a code, and must not save anything.
   def persist_mcp_connection_settings
-    return if @application.nil? || @current_resource_owner.nil?
-    return unless response.redirect? && response.location.to_s.include?("code=")
+    return unless mcp_approval_issued?
 
     settings = McpConnectionSetting.find_or_initialize_by(
       application_id: @application.id,
@@ -102,6 +131,39 @@ module ToolchestConnectionSettings
     Rails.logger.error("[mcp] failed to save connection settings: #{e.class} - #{e.message}")
     Sentry.capture_exception(e) if defined?(Sentry)
     raise
+  end
+
+  # What was just approved replaces whatever this app was approved for before,
+  # so leaving a scope out takes it away: tokens keep the scopes they were
+  # issued with, and the app would otherwise go on using the old ones.
+  def end_earlier_mcp_approvals
+    return unless mcp_approval_issued?
+
+    earlier = { application: @application, resource_owner_id: current_resource_owner_id, revoked_at: nil }
+    grants = Toolchest::OauthAccessGrant.where(earlier)
+    grants.where.not(id: grants.maximum(:id)).update_all(revoked_at: Time.current)
+    Toolchest::OauthAccessToken.where(earlier).update_all(revoked_at: Time.current)
+  end
+
+  # So an approval nobody meant to give doesn't go unnoticed.
+  def email_mcp_approval
+    return unless mcp_approval_issued?
+
+    McpConnectionMailer.with(
+      user: @current_resource_owner,
+      application: @application,
+      redirect_uri: params[:redirect_uri],
+      scopes: Toolchest::OauthAccessGrant.where(application: @application, resource_owner_id: current_resource_owner_id)
+        .order(:id).last.scopes
+    ).connected.deliver_later
+  rescue StandardError => e
+    Rails.logger.error("[mcp] failed to email about a new connection: #{e.class} - #{e.message}")
+    Sentry.capture_exception(e) if defined?(Sentry)
+  end
+
+  def mcp_approval_issued?
+    @application.present? && @current_resource_owner.present? &&
+      response.redirect? && response.location.to_s.include?("code=")
   end
 
   # Never trust the posted ids: intersect them with the events this user could

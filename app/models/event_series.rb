@@ -30,7 +30,7 @@ class EventSeries < ApplicationRecord
   # an invitation letter with their entry ticket, and account linking modes
   # with an optional how-to link per provider. Events can override linking.
   store_accessor :config, :brand, :registration_note, :address_note, :tshirt_note,
-    :hide_privacy_notes, :hide_invitation_letter,
+    :hide_privacy_notes, :hide_invitation_letter, :emails_paused,
     :github_linking, :itch_linking, :github_help_url, :itch_help_url
 
   validates :github_linking, :itch_linking, inclusion: { in: ACCOUNT_LINKING_MODES }, allow_blank: true
@@ -38,7 +38,20 @@ class EventSeries < ApplicationRecord
   validate :brand_meets_contrast_floors
 
   validates :name, presence: true
-  validates :contact_email, format: { with: URI::MailTo::EMAIL_REGEXP }, allow_blank: true
+
+  # The sender for events without a support email of their own, so it follows
+  # the same rule (Event::SUPPORT_EMAIL_FORMAT). A series saved with another
+  # address before that rule still saves; Event#effective_support_email
+  # doesn't use it.
+  normalizes :contact_email, with: ->(v) { v.strip.downcase.presence }
+  validates :contact_email,
+            format: {
+              with: ->(_series) { Event::SUPPORT_EMAIL_FORMAT },
+              message: ->(_series, _data) { "must be a #{Event::SUPPORT_EMAIL_DOMAINS_SENTENCE} address" }
+            },
+            allow_blank: true,
+            if: :contact_email_changed?
+
   validates :slug, presence: true,
                    uniqueness: true,
                    format: { with: /\A[a-z0-9-]+\z/, message: "must be lowercase with no spaces (dashes allowed)" },
@@ -68,6 +81,11 @@ class EventSeries < ApplicationRecord
 
   def hide_invitation_letter?
     ActiveModel::Type::Boolean.new.cast(hide_invitation_letter) || false
+  end
+
+  # Pauses email for every event in the series (Event#emails_paused?).
+  def emails_paused?
+    ActiveModel::Type::Boolean.new.cast(emails_paused) || false
   end
 
   def account_linking_mode(provider)

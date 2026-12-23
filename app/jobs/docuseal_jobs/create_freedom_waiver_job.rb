@@ -25,6 +25,8 @@ module DocusealJobs
 
       # Fetch template to get correct role and field names (varies by template)
       template = client.get_template(template_id)
+      return fail_foreign_template!(consent, template_id) if foreign_template?(template, consent)
+
       submitter_roles = template["submitters"]&.map { |s| s["name"] } || []
       template_fields = template["fields"]&.map { |f| f["name"] } || []
 

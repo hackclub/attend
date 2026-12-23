@@ -36,6 +36,26 @@ RSpec.describe "Admin incident report settings", type: :request do
     expect(Setting.incident_reports_slack_work_objects?).to be(false)
   end
 
+  it "warns while no channel gets the reports, and says which one does once it's set" do
+    get admin_incident_report_settings_path
+    expect(response.body).to include("Reports aren&#39;t posted to a Slack channel").or include("Reports aren't posted to a Slack channel")
+
+    patch admin_incident_report_settings_path, params: { incident_reports_slack_channel_id: "C0FAKEHQ" }
+    follow_redirect!
+    expect(response.body).to include("C0FAKEHQ")
+    expect(response.body).not_to include("posted to a Slack channel</p>")
+  end
+
+  it "won't take the fire department's channel" do
+    Setting.incident_reports_slack_channel_id = "C0FAKEHQ"
+
+    patch admin_incident_report_settings_path,
+      params: { incident_reports_slack_channel_id: SendIncidentReportToFireDepartmentJob.channel_id }
+
+    expect(flash[:alert]).to include("fire department's Slack channel")
+    expect(Setting.incident_reports_slack_channel_id).to eq("C0FAKEHQ")
+  end
+
   it "only lights the Slack badge for a Slack account linked through Hack Club Auth" do
     get admin_incident_report_settings_path
 

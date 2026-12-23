@@ -16,9 +16,10 @@ class IncidentPolicy < ApplicationPolicy
   end
 
   # Reporters can read and comment on what they filed, but changing it (and
-  # who it's shared with) is for the roles it's shared with.
+  # who it's shared with) is for the roles it's shared with. Sharing it with
+  # read_only lets that role read it, never change it.
   def update?
-    can_view_incident?(include_reporter: false)
+    can_change_event? && can_view_incident?(include_reporter: false)
   end
 
   def comment?
@@ -27,8 +28,8 @@ class IncidentPolicy < ApplicationPolicy
 
   # A reporter who holds none of the incident's roles gets a receipt: what they
   # submitted and where it stands, not the casework that followed it. The
-  # actions taken and the comment thread are written by the people handling the
-  # incident, and a safeguarding lead's follow-up is not the reporter's to read
+  # actions taken, the medication given and the comment thread are written by
+  # the people handling the incident, and a safeguarding lead's follow-up is not the reporter's to read
   # just because they raised it. Everyone who can see the incident by role sees
   # all of it.
   def view_casework?
@@ -67,6 +68,13 @@ class IncidentPolicy < ApplicationPolicy
     return true if user.global_admin?
 
     user.any_event_role_for?(Current.event)
+  end
+
+  def can_change_event?
+    return true if user.global_admin?
+
+    event = Current.event
+    event.present? && user.can_change_event?(event)
   end
 
   def can_view_incident?(include_reporter: true)

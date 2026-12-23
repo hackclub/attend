@@ -47,7 +47,8 @@
     <% end %>
   </head>
 
-  <body class="cs-body" data-controller="command-palette" data-command-palette-search-url-value="<%= admin_search_path %>">
+  <%# As in the application layout: private pages are left with a full load. %>
+  <body class="cs-body" data-turbo="<%= !CredentialPaths.private_page?(request) %>" data-controller="command-palette" data-command-palette-search-url-value="<%= admin_search_path %>">
     <% if impersonating? %>
       <div class="cs-impersonation" role="status">
         <span>You are impersonating <strong><%= current_user.display_name_or_fallback %></strong>.</span>
@@ -153,6 +154,9 @@
             <%= render "shared/page_loading" %>
             <% if show_staff_profile_banner? %>
               <%= render "layouts/staff_profile_banner" %>
+            <% end %>
+            <% if !impersonating? && current_user.places_to_confirm.any? %>
+              <%= render "layouts/places_to_confirm_banner" %>
             <% end %>
             <% if show_waiver_dates_banner? %>
               <%= render "layouts/waiver_dates_banner", event: current_event %>

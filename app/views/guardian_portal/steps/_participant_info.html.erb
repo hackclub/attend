@@ -19,26 +19,29 @@
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <label for="participant_legal_first_name" class="portal-label"><%= label_text("Legal First Name", required: true) %></label>
-            <input type="text" name="participant[legal_first_name]" id="participant_legal_first_name" value="<%= @participant_data.legal_first_name %>" class="portal-input" required>
+            <input type="text" name="participant[legal_first_name]" id="participant_legal_first_name" value="<%= @participant_data.legal_first_name %>" class="portal-input" <%= locked_identity_fields.include?(:legal_first_name) ? "disabled" : "required" %>>
           </div>
           <div>
             <label for="participant_legal_last_name" class="portal-label"><%= label_text("Legal Last Name", required: true) %></label>
-            <input type="text" name="participant[legal_last_name]" id="participant_legal_last_name" value="<%= @participant_data.legal_last_name %>" class="portal-input" required>
+            <input type="text" name="participant[legal_last_name]" id="participant_legal_last_name" value="<%= @participant_data.legal_last_name %>" class="portal-input" <%= locked_identity_fields.include?(:legal_last_name) ? "disabled" : "required" %>>
           </div>
         </div>
 
         <div>
-          <% birthday_locked = @participant_event.too_old_for_event? %>
+          <% birthday_locked = locked_identity_fields.include?(:date_of_birth) %>
           <label for="participant_date_of_birth" class="portal-label"><%= label_text("Date of Birth", required: !birthday_locked) %></label>
           <input type="date" name="participant[date_of_birth]" id="participant_date_of_birth" value="<%= @participant_data.date_of_birth&.to_s %>" class="portal-input" <%= birthday_locked ? "disabled" : "required" %>>
-          <% if birthday_locked %>
+          <% if birthday_locked && !@participant_event.too_old_for_event? %>
+            <p class="mt-1 portal-hint text-sm">They've already registered for another event with this legal name and date of birth, so only event staff can change them. Please contact them.</p>
+          <% elsif birthday_locked %>
             <p class="mt-1 portal-hint text-sm">This date of birth means they'd be 19 or older during the event, so only event staff can change it. Please contact them.</p>
           <% end %>
         </div>
 
         <div>
-          <label for="participant_email" class="portal-label"><%= label_text("Email", required: true) %></label>
-          <input type="email" name="participant[email]" id="participant_email" value="<%= @participant_data.email %>" class="portal-input" required>
+          <label for="participant_email" class="portal-label"><%= label_text("Email") %></label>
+          <input type="email" id="participant_email" value="<%= @participant_data.email %>" class="portal-input" disabled>
+          <p class="mt-1 portal-hint text-sm">This is the email they sign in to Attend with, so it can't be changed here. They can change it on their Hack Club account.</p>
         </div>
 
         <div>

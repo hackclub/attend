@@ -1,6 +1,7 @@
 class GuardianPortalController < ApplicationController
   include TravelLegDateMerging
   include PhysicalDocumentUploads
+  include ServesPrivateFiles
   include DocusealStatusPolling
 
   skip_before_action :set_current_attributes
@@ -22,9 +23,10 @@ class GuardianPortalController < ApplicationController
   end
 
   def update
-    if @guardian.update(guardian_params)
+    if save_guardian_details(guardian_params)
       redirect_to guardian_portal_path(token: @token), notice: "Your information has been updated."
     else
+      flash.now[:alert] = step_error_message
       @steps = STEPS
       @completed_steps = completed_steps
       @docs_awaiting_participant_upload = docs_awaiting_participant_upload
@@ -112,6 +114,8 @@ class GuardianPortalController < ApplicationController
       return
     end
 
+    return if redirected_to_named_signer?(@consent)
+
     if guardian_already_signed?(@consent)
       redirect_after_signing(@consent, "Thank you for signing the waiver!")
       return
@@ -136,6 +140,8 @@ class GuardianPortalController < ApplicationController
       render :waiver_loading
       return
     end
+
+    return if redirected_to_named_signer?(@consent)
 
     if guardian_already_signed?(@consent)
       redirect_after_signing(@consent, "Thank you for completing the Freedom Waiver!")
@@ -172,6 +178,8 @@ class GuardianPortalController < ApplicationController
       return
     end
 
+    @consent.restart_with_guardian_signer!
+
     if @consent.failed?
       @consent.update!(status: :pending, failure_reason: nil, docuseal_envelope_id: nil,
                        docuseal_participant_slug: nil, docuseal_guardian_slug: nil)
@@ -180,9 +188,10 @@ class GuardianPortalController < ApplicationController
       DocusealJobs::CreateCustomDocumentJob.perform_later(@consent.id, "guardian")
     end
 
+    return if redirected_to_named_signer?(@consent)
     return if guardian_already_signed?(@consent)
 
-    # Submission created before this guardian existed (participant-only) —
+    # An adult's submission (participant-only) —
     # there is no guardian slot on it, so don't spin on the loading screen.
     if @consent.docuseal_envelope_id.present? && @consent.docuseal_guardian_slug.blank?
       redirect_to guardian_portal_confirmed_path(token: @token),
@@ -232,7 +241,12 @@ class GuardianPortalController < ApplicationController
       return
     end
 
-    consent.verify_physical_upload!(@guardian_participant_event)
+    unless consent.verify_physical_upload!(@guardian_participant_event, reviewed_upload_ids: params[:reviewed_upload_ids])
+      redirect_to guardian_portal_custom_document_path(token: @token, custom_document_id: @custom_document.id),
+                  alert: "The upload changed after you opened this page. Please review it again, then confirm."
+      return
+    end
+
     guardian_completion.complete!
     redirect_to after_guardian_document_path, notice: "Thank you for confirming #{@custom_document.name}!"
   end
@@ -260,15 +274,24 @@ class GuardianPortalController < ApplicationController
       return
     end
 
-    error = attach_physical_uploads(consent, params.dig(:consent, :physical_uploads))
+    error = attach_physical_uploads(consent, params.dig(:consent, :physical_uploads)) do
+      consent.mark_physical_uploaded_by_guardian!(@guardian_participant_event)
+    end
     if error
       redirect_to guardian_portal_custom_document_path(token: @token, custom_document_id: @custom_document.id), alert: error
       return
     end
 
-    consent.mark_physical_uploaded_by_guardian!(@guardian_participant_event)
     guardian_completion.complete!
     redirect_to after_guardian_document_path, notice: "\"#{@custom_document.name}\" uploaded — thank you!"
+  end
+
+  # A photo of the signed document, for the guardian to check.
+  def physical_upload
+    custom_document = @event.custom_documents.active.find(params[:custom_document_id])
+    consent = @participant_event.consents.find_by!(consent_type: :custom_document, custom_document: custom_document)
+
+    send_private_file(consent.physical_uploads.attachments.find(params[:upload_id]))
   end
 
   # Guardians can swap out their own uploads (blurry photo, wrong page) any
@@ -282,13 +305,12 @@ class GuardianPortalController < ApplicationController
     end
 
     consent = @participant_event.consents.find_by(consent_type: :custom_document, custom_document: @custom_document)
-    if consent.nil? || consent.signed?
+    if consent.nil? || !remove_physical_upload_attachment(consent, params[:upload_id])
       redirect_to guardian_portal_custom_document_path(token: @token, custom_document_id: @custom_document.id),
                   alert: "This upload can no longer be removed."
       return
     end
 
-    remove_physical_upload_attachment(consent, params[:upload_id])
     redirect_to guardian_portal_custom_document_path(token: @token, custom_document_id: @custom_document.id),
                 notice: "Upload removed."
   end
@@ -311,6 +333,24 @@ class GuardianPortalController < ApplicationController
 
   delegate :waivers_paused?, :participant_info_complete?, :details_complete?, :consents_complete?,
     :ensure_waiver_exists_and_triggered, to: :guardian_completion, private: true
+
+  # Each DocuSeal form carries the name of the one guardian it was issued to,
+  # and only they get its signing link: anyone else would be signing as them.
+  # Returns that guardian when it isn't the one using this portal.
+  def other_signing_guardian(consent)
+    signer = consent&.signing_guardian_participant_event
+    signer.guardian if signer && signer != @guardian_participant_event
+  end
+  helper_method :other_signing_guardian
+
+  def redirected_to_named_signer?(consent)
+    signer = other_signing_guardian(consent)
+    return false unless signer
+
+    redirect_to after_guardian_document_path,
+                notice: "This form was issued to #{signer.legal_first_name}, so only they can sign it."
+    true
+  end
 
   # Signed in the new-tab fallback, or the embed's "completed" event never
   # reached us: opening the signing page again would only show DocuSeal's
@@ -353,7 +393,8 @@ class GuardianPortalController < ApplicationController
     begin
       @guardian_participant_event = GuardianParticipantEvent.find_by_invite_token!(@token)
     rescue ActiveRecord::RecordNotFound
-      render :error, status: :not_found and return
+      page = GuardianParticipantEvent.find_by_expired_token(@token) ? :expired : :error
+      render page, status: :not_found and return
     end
 
     # Keeps the invite alive while the guardian is actually working through the
@@ -409,7 +450,7 @@ class GuardianPortalController < ApplicationController
       {
         participant: params.fetch(:participant, {}).permit(
           :legal_first_name, :legal_last_name, :date_of_birth,
-          :email, :phone, :pronouns, :address_line_1, :address_line_2,
+          :phone, :pronouns, :address_line_1, :address_line_2,
           :city, :state, :postal_code, :country_of_residence, :tshirt_size
         ),
         medical: params.fetch(:medical, {}).permit(
@@ -553,15 +594,7 @@ class GuardianPortalController < ApplicationController
     when "participant_info"
       save_participant_info_data
     when "details"
-      details = step_params("details")
-      if details[:phone].present? && @participant.phone.present?
-        guardian_phone_e164 = PhoneNormalizer.normalize(details[:phone])
-        if guardian_phone_e164 && guardian_phone_e164 == @participant.phone
-          @guardian.errors.add(:phone, "cannot be the same as the participant's phone number")
-          return false
-        end
-      end
-      guardian_saved = @guardian.update(details)
+      guardian_saved = save_guardian_details(step_params("details"))
       relationship_saved = params[:relationship].present? ? @guardian_participant_event.update(relationship: params[:relationship]) : true
       guardian_saved && relationship_saved
     when "emergency"
@@ -574,6 +607,56 @@ class GuardianPortalController < ApplicationController
       true
     end
   end
+
+  # This link proves one registration's guardian, while the email and phone on
+  # the guardian row open every registration it is linked to in the portal
+  # center. So once the row is shared they can't be changed from here; and when
+  # they do change, the address on file until now is told.
+  def save_guardian_details(details)
+    if details[:phone].present? && @participant.phone.present? &&
+        PhoneNormalizer.normalize(details[:phone]) == @participant.phone
+      @guardian.errors.add(:phone, "cannot be the same as the participant's phone number")
+      return false
+    end
+
+    email_was = @guardian.email
+    @guardian.assign_attributes(details)
+    return false unless @guardian.valid?
+
+    # A row with no phone yet has none to take over, so one can be added.
+    changed = []
+    changed << :email if @guardian.will_save_change_to_email?
+    changed << :phone if @guardian.will_save_change_to_phone? && @guardian.phone_in_database.present?
+
+    if changed.any? && @guardian_participant_event.guardian_shared?
+      changed.each { |field| @guardian.errors.add(field, "is shared with another registration and can't be changed here. Please contact #{@event.effective_support_email}.") }
+      return false
+    end
+
+    return false unless @guardian.save
+
+    # The guardian vouches for the number by saving it here (see
+    # GuardianParticipantEvent.opened_by_phone).
+    @guardian_participant_event.update!(phone_confirmed_at: Time.current) if details[:phone].present?
+
+    if changed.any?
+      GuardianMailer.contact_details_changed(guardian_participant_event: @guardian_participant_event,
+        email: email_was, changed: changed.map(&:to_s)).deliver_later
+    end
+    true
+  end
+
+  def locked_identity_fields
+    @locked_identity_fields ||=
+      if @participant_event.participant.identity_relied_on_outside?(@participant_event)
+        @participant_event.participant.identity_fields_on_file
+      elsif @participant_event.too_old_for_event?
+        [ :date_of_birth ]
+      else
+        []
+      end
+  end
+  helper_method :locked_identity_fields
 
   def save_participant_info_data
     all_params = step_params("participant_info")
@@ -598,10 +681,12 @@ class GuardianPortalController < ApplicationController
 
     # A birthday that ages the participant out is locked for guardians too;
     # it only moves through a staff-reviewed change request (see
-    # OnboardingController#assign_profile_attributes).
-    birthday_locked = @participant_event.too_old_for_event?
+    # OnboardingController#assign_profile_attributes). So are the name and
+    # birthday another event's registration was submitted with: this guardian's
+    # link is only for this one.
+    locked = locked_identity_fields
     @participant.assign_attributes(all_params[:participant])
-    @participant.restore_attributes([ :date_of_birth ]) if birthday_locked
+    @participant.restore_attributes(locked)
     participant_saved = @participant.save
     medical_saved = dietary_saved = accessibility_saved = true
 

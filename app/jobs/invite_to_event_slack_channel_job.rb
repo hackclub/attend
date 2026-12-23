@@ -15,13 +15,13 @@ class InviteToEventSlackChannelJob < ApplicationJob
     participant_event = ParticipantEvent.includes(:event, :participant).find_by(id: participant_event_id)
     return unless participant_event&.complete?
 
-    channel_id = participant_event.event.slack_channel_id
+    channel_id = participant_event.event.slack_channel_for_invites
     participant = participant_event.participant
     slack_id = participant.slack_user_id
     return if channel_id.blank? || slack_id.blank?
     # A ban lands after the registration is already complete, and nothing
     # rejects the registration, so the status alone can't be trusted here —
-    # only an admin sync should decide to add someone we've banned.
+    # only a person should decide to add someone we've banned.
     return if skip_banned?(participant_event)
 
     SlackService.new.invite_to_channel(channel_id: channel_id, user_id: slack_id)

@@ -234,7 +234,7 @@ module Api
           participant_id: scan.participant.id,
           participant_event_id: scan.participant_event_id,
           scanned_at: scan.scanned_at.iso8601,
-          scanned_by: scan.user.name,
+          scanned_by: @event.worker_hidden_from?(scan.user, current_user) ? scan.user.email : scan.user.name,
           client_scan_id: scan.client_scan_id,
           source: scan.source,
           scan_context: scan_context_json(scan.scan_context),
@@ -358,7 +358,7 @@ module Api
       def headshot_url_for(participant)
         return nil unless participant.headshot.attached?
 
-        path = Rails.application.routes.url_helpers.rails_storage_proxy_path(participant.headshot, only_path: true)
+        path = Rails.application.routes.url_helpers.rails_storage_proxy_path(participant.headshot, only_path: true, expires_at: headshot_url_expiry)
         "#{request.protocol}#{request.host_with_port}#{path}"
       rescue StandardError => e
         Rails.logger.error("Failed to generate headshot URL: #{e.message}")

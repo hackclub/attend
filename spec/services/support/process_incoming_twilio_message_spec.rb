@@ -66,6 +66,16 @@ RSpec.describe Support::ProcessIncomingTwilioMessage do
       expect(messages.first.automated_source).to eq("Broadcast message")
     end
 
+    it "leaves out texts about reports to HQ and staff alerts" do
+      create_log(body: "Your report has been submitted", sid: "SM_HQ", source: "Incident reports")
+      create_log(body: "Attend: new reply on your ticket", sid: "SM_STAFF", source: "Staff notifications")
+      create_log(body: "Doors open at 9", sid: "SM_NO_SOURCE")
+
+      ticket = described_class.call(sms_payload)
+
+      expect(ticket.ticket_messages.map(&:body)).to contain_exactly("Doors open at 9", "Ok twin")
+    end
+
     it "skips logs older than the backfill window" do
       create_log(body: "Ancient text", sid: "SM_OLD", sent_at: 8.days.ago)
 

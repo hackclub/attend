@@ -8,6 +8,7 @@ require "rails_helper"
 # avatar variants through `main_app.url_for`.
 RSpec.describe "Toolchest OAuth consent screen", type: :request do
   include Devise::Test::IntegrationHelpers
+  include ActiveJob::TestHelper
 
   # MCP is staff-only, so the consent screen only renders for staff.
   let(:user) do
@@ -87,6 +88,72 @@ RSpec.describe "Toolchest OAuth consent screen", type: :request do
     expect(location).to start_with("https://poke.example.com/api/v1/mcp/callback?")
     expect(location).to include("state=abc123")
     expect(location).to match(/code=[\w-]+/)
+  end
+
+  # Clients register themselves and pick their own names, so the page goes by
+  # where the access ends up and only gives away the basics by default.
+  describe "what an app is trusted with" do
+    before { sign_in user }
+
+    def ticked?(scope) = response.parsed_body.at_css("input[type=checkbox][value='#{scope}']").key?("checked")
+
+    let(:everything) { Toolchest.configuration.scopes.keys.join(" ") }
+
+    it "names the app by its return address and says it is unverified" do
+      get "/mcp/oauth/authorize", params: consent_params
+
+      expect(response.parsed_body.at_css("h1").text).to include("poke.example.com")
+      expect(response.parsed_body.at_css("h1").text).not_to include("Poke")
+      expect(response.parsed_body.at_css(".tc-trust").text).to include("unverified", "under any name")
+    end
+
+    it "leaves changes and sensitive records unticked" do
+      get "/mcp/oauth/authorize", params: consent_params(scope: everything)
+
+      expect(ticked?("events:read")).to be(true)
+      expect(ticked?("participants:read")).to be(true)
+      Toolchest.configuration.scopes.keys.grep(/:write\z|\A(medical|safeguarding):/).each do |scope|
+        expect(ticked?(scope)).to be(false), "#{scope} starts ticked"
+      end
+    end
+
+    it "starts from what the connection already has when an app is approved again" do
+      Toolchest::OauthAccessToken.create_for(application: application, resource_owner_id: user.id.to_s, scopes: "events:read events:write")
+
+      get "/mcp/oauth/authorize", params: consent_params(scope: everything)
+
+      expect(ticked?("events:write")).to be(true)
+      expect(ticked?("participants:write")).to be(false)
+    end
+
+    it "keeps the ticks, and the rest of the list, when the form comes back with an error" do
+      post "/mcp/oauth/authorize", params: consent_params(
+        scope: [ "events:write" ], original_scope: "events:read events:write medical:read", mcp_event_scope: "selected"
+      )
+
+      expect(response.body).to include("Pick at least one event")
+      expect(ticked?("events:write")).to be(true)
+      expect(ticked?("events:read")).to be(false)
+      expect(ticked?("medical:read")).to be(false)
+    end
+
+    it "emails the user what was connected, and only once it was" do
+      expect {
+        get "/mcp/oauth/authorize", params: consent_params
+        delete "/mcp/oauth/authorize", params: consent_params
+      }.not_to have_enqueued_mail(McpConnectionMailer, :connected)
+
+      perform_enqueued_jobs do
+        post "/mcp/oauth/authorize", params: consent_params(scope: [ "events:read" ], original_scope: "events:read events:write")
+      end
+
+      mail = ActionMailer::Base.deliveries.last
+      expect(mail.to).to eq([ user.email ])
+      [ mail.html_part, mail.text_part ].each do |part|
+        expect(part.decoded).to include("Poke", "poke.example.com", "View events, staff, and event settings", "/dashboard/profile#connections")
+        expect(part.decoded).not_to include("Create and update events")
+      end
+    end
   end
 
   # The consent screen also collects the per-connection restrictions: which

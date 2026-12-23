@@ -21,6 +21,7 @@ Bundler.require(*Rails.groups)
 require_relative "../lib/middleware/malformed_request_guard"
 require_relative "../lib/middleware/strip_client_forwarded_header"
 require_relative "../lib/middleware/get_write_detector"
+require_relative "../lib/credential_paths"
 
 module Attend
   class Application < Rails::Application
@@ -30,7 +31,7 @@ module Attend
     # Please, add to the `ignore` list any other `lib` subdirectories that do
     # not contain `.rb` files, or that should not be reloaded or eager loaded.
     # Common ones are `templates`, `generators`, or `middleware`, for example.
-    config.autoload_lib(ignore: %w[assets tasks omniauth middleware])
+    config.autoload_lib(ignore: %w[assets tasks omniauth middleware credential_paths.rb])
 
     # Configuration for the application, engines, and railties goes here.
     #

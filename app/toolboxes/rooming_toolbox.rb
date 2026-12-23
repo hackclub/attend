@@ -21,7 +21,8 @@ class RoomingToolbox < ApplicationToolbox
   end
   def overview
     require_event!
-    authorize! current_event, :show?
+    # Not manage_rooming?: safeguarding leads may see who is in which room.
+    authorize! current_event, :view_participants?
     stays = current_event.rooming_contexts.ordered.to_a
     if stays.empty?
       render json: {

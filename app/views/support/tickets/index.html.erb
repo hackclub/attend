@@ -16,9 +16,8 @@
   </div>
 
   <%# Live updates would push rows straight past an active filter, so the
-      index stream is only subscribed to on the unfiltered inbox. %>
-  <%= turbo_stream_from :tickets_index unless @filtering %>
-  <%= turbo_stream_from :tickets_notifications %>
+      channel only sends rows to the unfiltered inbox. %>
+  <%= tag.turbo_cable_stream_source channel: "SupportInboxChannel", data: { rows: !@filtering } %>
   <%= turbo_stream_from "user_#{current_user.id}_notifications" %>
   <div id="ticket_notifications" class="hidden" data-ticket-notifications-target="notifications"></div>
   <div id="user_notifications" class="hidden" data-ticket-notifications-target="notifications"></div>
@@ -40,7 +39,7 @@
         </div>
         <div>
           <%= f.label :assignee, "Assigned to", class: "portal-label" %>
-          <% assignee_options = [["Anyone", ""], ["Unassigned", "unassigned"]] + @assignees.map { |user| [user.display_name_or_fallback, user.id] } %>
+          <% assignee_options = [["Anyone", ""], ["Unassigned", "unassigned"]] + @assignees %>
           <%= f.select :assignee, assignee_options, { selected: params[:assignee] }, class: "portal-select" %>
         </div>
         <div>
@@ -91,7 +90,7 @@
             </thead>
             <tbody id="tickets" class="bg-white divide-y divide-gray-200 text-sm">
               <% @tickets.each do |ticket| %>
-                <%= render "ticket_row", ticket: ticket %>
+                <%= render "ticket_row", ticket: ticket, show_contact: @visible_contact_ids.include?(ticket.subject_id), assignee_name: ticket.assignee_name_for(current_user) %>
               <% end %>
             </tbody>
           </table>

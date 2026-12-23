@@ -14,8 +14,11 @@ class GuardianMailer < ApplicationMailer
       return
     end
 
-    token = guardian_participant_event.generate_invite_token!
-    guardian_participant_event.update!(invite_token_sent_at: Time.current)
+    # Return before the token is stamped as sent, so the guardian still reads
+    # as not invited once email is unpaused.
+    return if @event.emails_paused?
+
+    token = guardian_participant_event.renew_invite_token!
 
     @first_name = @guardian.legal_first_name
     @child_first_name = @participant.legal_first_name
@@ -26,12 +29,15 @@ class GuardianMailer < ApplicationMailer
 
     mail(
       to: @guardian.email,
-      from: "Hack Club #{@event_name} <#{@support_email}>",
+      from: email_address_with_name(@support_email, "Hack Club #{@event_name}"),
       subject: "Complete #{@child_first_name}'s information for #{@event_name}",
       reply_to: @support_email
     )
   end
 
+  # Copied to the participant, so it only ever carries finished documents, as
+  # their signed copies. A guardian's signing link must not go in here: until
+  # they've signed, whoever opens it answers as them.
   def waiver_completion(guardian_participant_event:)
     @guardian_participant_event = guardian_participant_event
     @guardian = guardian_participant_event.guardian
@@ -40,18 +46,18 @@ class GuardianMailer < ApplicationMailer
     @event = @participant_event.event
     @emailable = @guardian
 
-    waiver_consent = @participant_event.consents.waiver.first
-    freedom_waiver_consent = @participant_event.consents.freedom_waiver.first
+    waiver_consent = @participant_event.consents.waiver.signed.first
+    freedom_waiver_consent = @participant_event.consents.freedom_waiver.signed.first
 
     @event_name = @event.name
-    @waiver_link = waiver_consent&.guardian_signing_url
-    @freedom_waiver_link = freedom_waiver_consent&.guardian_signing_url
+    @waiver_link = waiver_consent&.document_url
+    @freedom_waiver_link = freedom_waiver_consent&.document_url
     @support_email = @event.effective_support_email
 
     mail(
       to: @guardian.email,
       cc: @participant.email,
-      from: "Hack Club #{@event_name} <#{@support_email}>",
+      from: email_address_with_name(@support_email, "Hack Club #{@event_name}"),
       subject: "Waiver(s) signed & completed",
       reply_to: @support_email
     )
@@ -80,7 +86,7 @@ class GuardianMailer < ApplicationMailer
 
     mail(
       to: @guardian.email,
-      from: "Hack Club #{@event_name} <#{@support_email}>",
+      from: email_address_with_name(@support_email, "Hack Club #{@event_name}"),
       subject: "#{@child_first_name} signed #{@document_name ? "\"#{@document_name}\"" : "their waiver"} - your signature needed for #{@event_name}",
       reply_to: @support_email
     )
@@ -102,8 +108,11 @@ class GuardianMailer < ApplicationMailer
       return
     end
 
-    token = guardian_participant_event.generate_invite_token!
-    guardian_participant_event.update!(invite_token_sent_at: Time.current)
+    # Return before the token is stamped as sent, so the guardian still reads
+    # as not invited once email is unpaused.
+    return if @event.emails_paused?
+
+    token = guardian_participant_event.renew_invite_token!
 
     @first_name = @guardian.legal_first_name
     @child_first_name = @participant.legal_first_name
@@ -116,8 +125,34 @@ class GuardianMailer < ApplicationMailer
 
     mail(
       to: @guardian.email,
-      from: "Hack Club #{@event_name} <#{@support_email}>",
+      from: email_address_with_name(@support_email, "Hack Club #{@event_name}"),
       subject: "#{@child_first_name} signed up for an optional activity at #{@event_name} - your signature needed",
+      reply_to: @support_email
+    )
+  end
+
+  # A new link for a guardian who opened one that had expired. Only ever sent
+  # to the address on file.
+  def fresh_link(guardian_participant_event:)
+    @guardian = guardian_participant_event.guardian
+    @participant_event = guardian_participant_event.participant_event
+    @participant = @participant_event.participant
+    @event = @participant_event.event
+    @emailable = @guardian
+
+    return if @event.guardian_invites_locked? || @event.emails_paused?
+    return if @participant_event.withdrawn? || @participant_event.rejected?
+
+    @first_name = @guardian.legal_first_name
+    @child_first_name = @participant.legal_first_name
+    @event_name = @event.name
+    @portal_url = guardian_portal_url(guardian_participant_event.renew_invite_token!)
+    @support_email = @event.effective_support_email
+
+    mail(
+      to: @guardian.email,
+      from: email_address_with_name(@support_email, "Hack Club #{@event_name}"),
+      subject: "Your new guardian portal link for #{@event_name}",
       reply_to: @support_email
     )
   end
@@ -130,12 +165,11 @@ class GuardianMailer < ApplicationMailer
     @event = @participant_event.event
     @emailable = @guardian
 
-    # Now that expiry is measured purely from invite_token_sent_at, a reset sent
-    # more than INVITE_VALIDITY after the original invite would email a link that
-    # 404s on arrival. Stamping the send here restarts the window, matching what
-    # #invitation and #optional_document_added already do.
-    token = guardian_participant_event.generate_invite_token!
-    guardian_participant_event.update!(invite_token_sent_at: Time.current)
+    # Return before the link is replaced, or email being paused would leave the
+    # guardian with no working one.
+    return if @event.emails_paused?
+
+    token = guardian_participant_event.renew_invite_token!
 
     @first_name = @guardian.legal_first_name
     @child_first_name = @participant.legal_first_name
@@ -147,7 +181,7 @@ class GuardianMailer < ApplicationMailer
 
     mail(
       to: @guardian.email,
-      from: "Hack Club #{@event_name} <#{@support_email}>",
+      from: email_address_with_name(@support_email, "Hack Club #{@event_name}"),
       subject: "Action Required: Please re-sign #{@child_first_name}'s #{@waiver_type_name} for #{@event_name}",
       reply_to: @support_email
     )
@@ -164,9 +198,9 @@ class GuardianMailer < ApplicationMailer
     @event = @participant_event.event
     @emailable = @guardian
 
-    # Same as #waiver_reset: restart the invite window so the link works.
-    token = guardian_participant_event.generate_invite_token!
-    guardian_participant_event.update!(invite_token_sent_at: Time.current)
+    return if @event.emails_paused? # as in #waiver_reset
+
+    token = guardian_participant_event.renew_invite_token!
 
     @first_name = @guardian.legal_first_name
     @child_first_name = @participant.legal_first_name
@@ -182,8 +216,29 @@ class GuardianMailer < ApplicationMailer
 
     mail(
       to: @guardian.email,
-      from: "Hack Club #{@event_name} <#{@support_email}>",
+      from: email_address_with_name(@support_email, "Hack Club #{@event_name}"),
       subject: "Action Required: #{@event_name} has new dates. Please re-sign #{@child_first_name}'s #{@waiver_names}",
+      reply_to: @support_email
+    )
+  end
+
+  # Sent to the address that was on file when a guardian's email or phone is
+  # changed, through their portal link or by staff (Guardians::Update), in case
+  # they don't know about it.
+  def contact_details_changed(guardian_participant_event:, email:, changed:, by_staff: false)
+    @guardian = guardian_participant_event.guardian
+    @event = guardian_participant_event.participant_event.event
+    @emailable = @guardian
+
+    @event_name = @event.name
+    @by_staff = by_staff
+    @changed = changed.map { |field| field == "email" ? "email address" : "phone number" }.to_sentence
+    @support_email = @event.effective_support_email
+
+    mail(
+      to: email,
+      from: email_address_with_name(@support_email, "Hack Club #{@event_name}"),
+      subject: "Your contact details for #{@event_name} were changed",
       reply_to: @support_email
     )
   end
@@ -203,11 +258,11 @@ class GuardianMailer < ApplicationMailer
     event = participant_event.event
 
     waiver_consent = participant_event.consents.waiver.first
-    return false unless waiver_consent&.guardian_signed?
+    return false unless waiver_consent&.signed?
 
     if event.freedom_waivers_enabled?
       freedom_waiver_consent = participant_event.consents.freedom_waiver.first
-      return false if freedom_waiver_consent.present? && !freedom_waiver_consent.guardian_signed?
+      return false if freedom_waiver_consent.present? && !freedom_waiver_consent.signed?
     end
 
     true

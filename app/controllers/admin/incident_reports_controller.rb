@@ -4,6 +4,8 @@ module Admin
   # log entry) and every event's incident log. Global admins only, and the
   # only place a report can be sent to the fire department channel.
   class IncidentReportsController < BaseController
+    include ServesPrivateFiles
+
     global_page
     VIEWS = %w[all reports logs].freeze
     # The inbox is a triage view, not an archive: show the newest rows and
@@ -40,6 +42,18 @@ module Admin
     def show
       @incident_report = IncidentReport.includes(:event, :user, incident: :event, comments: :user).find(params[:id])
       authorize @incident_report
+    end
+
+    # A file sent with the report or with one of its comments.
+    def attachment
+      @incident_report = IncidentReport.find(params[:id])
+      authorize @incident_report, :show?
+
+      records = [ @incident_report, *@incident_report.comments ]
+      send_private_file(
+        ActiveStorage::Attachment.where(record: records, name: "attachments").find(params[:attachment_id]),
+        disposition: "attachment"
+      )
     end
 
     def escalate_to_fire_department

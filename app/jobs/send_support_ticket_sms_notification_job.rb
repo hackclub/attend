@@ -39,7 +39,7 @@ class SendSupportTicketSmsNotificationJob < ApplicationJob
   end
 
   def notify_assigned_reply(ticket, message)
-    phone = ticket.assigned_to&.phone.to_s.gsub(/[^\d+]/, "")
+    phone = ticket.notifiable_assignee&.phone.to_s.gsub(/[^\d+]/, "")
     return if phone.blank?
     return if throttled?(ticket)
 
@@ -61,7 +61,7 @@ class SendSupportTicketSmsNotificationJob < ApplicationJob
       sms_body: body,
       whatsapp_template: template,
       whatsapp_variables: variables,
-      source: "Staff notifications"
+      source: AutomatedSmsLog::STAFF_NOTIFICATIONS_SOURCE
     )
   rescue TwilioService::Error => e
     Rails.logger.error("[SupportTicketSms] notification to #{to} failed for ticket #{ticket.id}: #{e.message}")

@@ -55,11 +55,23 @@ RSpec.describe GuardianParticipantEvent do
     # fortnight must not lose the link they are actively using.
     it "is false when the guardian used the link recently, however old the send" do
       gpe.update!(
-        invite_token_sent_at: 30.days.ago,
+        invite_token_sent_at: 20.days.ago,
         invite_last_used_at: 1.day.ago
       )
 
       expect(gpe.invite_expired?).to be(false)
+    end
+
+    it "is true once the token is older than a link may ever be, however recently it was used or sent" do
+      gpe.generate_invite_token!
+      gpe.update!(invite_token_issued_at: (described_class::INVITE_MAX_LIFETIME + 1.day).ago, invite_last_used_at: 1.hour.ago)
+
+      expect(gpe.invite_expired?).to be(true)
+    end
+
+    it "counts a link from before issue times were kept from when it was last sent" do
+      gpe.update!(invite_token_issued_at: nil, invite_token_sent_at: 31.days.ago, invite_last_used_at: 1.hour.ago)
+      expect(gpe.invite_expired?).to be(true)
     end
 
     it "is true once the last use also falls outside the window" do
@@ -85,6 +97,31 @@ RSpec.describe GuardianParticipantEvent do
 
       expect { described_class.find_by_invite_token!(token) }
         .to raise_error(ActiveRecord::RecordNotFound)
+    end
+  end
+
+  describe "#renew_invite_token!" do
+    let(:gpe) { create(:guardian_participant_event) }
+
+    it "replaces the link, so the old one stays dead whether or not it had expired" do
+      [ 2.days.ago, 8.days.ago ].each do |sent_at|
+        old_token = gpe.generate_invite_token!
+        gpe.update!(invite_token_issued_at: sent_at, invite_token_sent_at: sent_at, invite_last_used_at: nil)
+
+        new_token = gpe.renew_invite_token!
+
+        expect(new_token).not_to eq(old_token)
+        expect(described_class.find_by_invite_token!(new_token)).to eq(gpe)
+        expect { described_class.find_by_invite_token!(old_token) }.to raise_error(ActiveRecord::RecordNotFound)
+      end
+    end
+
+    it "keeps a link minted or used in the last hour" do
+      token = gpe.renew_invite_token!
+      expect(gpe.renew_invite_token!).to eq(token)
+
+      gpe.update!(invite_token_issued_at: 3.days.ago, invite_last_used_at: 10.minutes.ago)
+      expect(gpe.renew_invite_token!).to eq(token)
     end
   end
 
@@ -136,15 +173,16 @@ RSpec.describe GuardianParticipantEvent do
     end
 
     # A lapsed link 404s on arrival, so it is never handed out as it stands;
-    # #invite_url (a POST) is what revives it.
-    it "is nil once the window has lapsed, and #invite_url brings the same link back" do
+    # #invite_url (a POST) makes a new one.
+    it "is nil once the window has lapsed, and #invite_url makes a new link" do
       gpe = create(:guardian_participant_event, invite_token_sent_at: 30.days.ago)
       token = gpe.generate_invite_token!
 
       expect(gpe.portal_url).to be_nil
-      expect(gpe.invite_url).to end_with("/guardian/portal/#{token}")
-      expect(gpe.portal_url).to end_with("/guardian/portal/#{token}")
-      expect(described_class.find_by_invite_token!(token)).to eq(gpe)
+      url = gpe.invite_url
+      expect(url).not_to include(token)
+      expect(gpe.portal_url).to eq(url)
+      expect { described_class.find_by_invite_token!(token) }.to raise_error(ActiveRecord::RecordNotFound)
     end
   end
 

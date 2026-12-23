@@ -397,10 +397,7 @@ def admin_tool(class_name = "", element = "div", **options, &block)
     participant_event = user.participant.slack_connect_participant_event
     return nil unless participant_event.present?
 
-    SlackService.new.authorization_url(
-      participant_event_id: participant_event.id,
-      redirect_uri: slack_oauth_callback_url
-    )
+    slack_connect_path(participant_event.signed_id(purpose: :slack_connect))
   end
 
   def user_needs_slack_link?(user)
@@ -452,16 +449,5 @@ def admin_tool(class_name = "", element = "div", **options, &block)
   # inherited from an event series) and there is no `*_displayable?` to call.
   def variant_safe?(attachment)
     DecodableImageAttachment.displayable?(attachment)
-  end
-
-  # HEIC photos (iPhone default) don't render in most browsers — serve a JPEG
-  # variant instead. Conversion happens lazily on first request and is cached
-  # in the variant records.
-  def viewable_upload_path(upload)
-    if upload.content_type.in?(%w[image/heic image/heif])
-      rails_representation_path(upload.variant(format: :jpeg, resize_to_limit: [ 2000, 2000 ], saver: { quality: 85 }), disposition: "inline")
-    else
-      rails_blob_path(upload, disposition: "inline")
-    end
   end
 end

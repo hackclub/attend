@@ -4,6 +4,7 @@ class DashboardController < ApplicationController
   include PhysicalDocumentUploads
   include OptionalDocumentEnrolment
   include DirectUploadedBlobs
+  include ServesPrivateFiles
 
   # MCP connections are managed from the profile page, so they follow the same
   # rule as the rest of it: admins without a participant record still get in.
@@ -32,6 +33,8 @@ class DashboardController < ApplicationController
     @pending_invitations = @participant.pending_invitations.includes(
       event: [ { logo_attachment: :blob, event_series: { logo_attachment: :blob } } ]
     )
+    @registrations_to_open = @participant.registrations_to_open
+      .reject { |registration| @pending_invitations.any? { |invitation| invitation.event_id == registration.event_id } }
     @completion_presenters = @participant_events.index_with do |participant_event|
       RegistrationCompletionPresenter.new(participant_event, viewer: :participant)
     end
@@ -65,8 +68,9 @@ class DashboardController < ApplicationController
 
     # Badge links are keyed by Slack ID (that's what the printed QR encodes),
     # so someone whose account has no Slack ID gets the section as a prompt to
-    # connect Slack rather than a form that could never resolve.
-    @badge_slack_id = current_user.slack_id
+    # connect Slack rather than a form that could never resolve. Only the ID
+    # Hack Club Auth vouches for counts: the one in staff settings is typed.
+    @badge_slack_id = current_user.verified_slack_id
     if @badge_slack_id.present?
       @badge_redirect = BadgeRedirect.for_slack_id(@badge_slack_id) ||
         BadgeRedirect.new(slack_id: @badge_slack_id)
@@ -86,11 +90,11 @@ class DashboardController < ApplicationController
   # nobody has to sign in to badge.hackclub.com, which now only serves the
   # redirects themselves.
   def update_badge_redirect
-    slack_id = current_user.slack_id
+    slack_id = current_user.verified_slack_id
 
     if slack_id.blank?
       return redirect_to dashboard_profile_path(anchor: "badge-link"),
-        alert: "Connect your Slack account before setting a badge link."
+        alert: "Connect your Slack account to your Hack Club account before setting a badge link."
     end
 
     badge_redirect = BadgeRedirect.for_slack_id(slack_id) || BadgeRedirect.new(slack_id: slack_id)
@@ -172,6 +176,13 @@ class DashboardController < ApplicationController
     end
   end
 
+  # The preview on the settings page, of the photo as it was uploaded.
+  def public_profile_photo
+    return head :not_found unless @participant.public_profile_photo.attached?
+
+    send_private_file(@participant.public_profile_photo)
+  end
+
   def show
     @participant_event = @participant.participant_events
       .includes(:consents, :accommodation, :medical, :dietary, :accessibility,
@@ -225,6 +236,12 @@ class DashboardController < ApplicationController
       @preparing = false
       return
     end
+
+    @missing_guardian = @custom_document.guardian_signs? && !@consent.signed? &&
+      @participant_event.requires_guardian? && @participant_event.guardian_participant_events.empty?
+    return if @missing_guardian
+
+    @consent.restart_with_guardian_signer!
 
     if @consent.failed?
       @consent.update!(status: :pending, failure_reason: nil, docuseal_envelope_id: nil,
@@ -309,13 +326,13 @@ class DashboardController < ApplicationController
       return
     end
 
-    error = attach_physical_uploads(consent, params.dig(:consent, :physical_uploads))
+    error = attach_physical_uploads(consent, params.dig(:consent, :physical_uploads)) do
+      consent.mark_physical_uploaded_by_participant!
+    end
     if error
       redirect_to dashboard_sign_document_path(@participant_event, @custom_document), alert: error
       return
     end
-
-    consent.mark_physical_uploaded_by_participant!
 
     notice = if consent.signed?
       "\"#{@custom_document.name}\" uploaded — you're all set."
@@ -323,6 +340,15 @@ class DashboardController < ApplicationController
       "\"#{@custom_document.name}\" uploaded. Your parent/guardian can now review and confirm it in their portal."
     end
     redirect_to dashboard_sign_document_path(@participant_event, @custom_document), notice: notice
+  end
+
+  # The participant looking back at a photo of the signed document.
+  def physical_upload
+    @participant_event = @participant.participant_events.find(params[:id])
+    authorize @participant_event, :show?
+
+    consent = @participant_event.consents.find_by!(consent_type: :custom_document, custom_document_id: params[:custom_document_id])
+    send_private_file(consent.physical_uploads.attachments.find(params[:upload_id]))
   end
 
   # Uploads can be swapped out (blurry photo, wrong page) any time before the
@@ -339,12 +365,11 @@ class DashboardController < ApplicationController
     end
 
     consent = @participant_event.consents.find_by(consent_type: :custom_document, custom_document: @custom_document)
-    if consent.nil? || consent.signed?
+    if consent.nil? || !remove_physical_upload_attachment(consent, params[:upload_id])
       redirect_to dashboard_sign_document_path(@participant_event, @custom_document), alert: "This upload can no longer be removed."
       return
     end
 
-    remove_physical_upload_attachment(consent, params[:upload_id])
     redirect_to dashboard_sign_document_path(@participant_event, @custom_document), notice: "Upload removed."
   end
 
@@ -377,6 +402,7 @@ class DashboardController < ApplicationController
       .includes(:event, travel_inbound: :travel_legs, travel_outbound: :travel_legs)
       .find(params[:id])
     authorize @participant_event, :show?
+    return redirect_unconfirmed("Your entry ticket") unless entry_pass_eligible?
 
     pdf = TicketPdfService.new(@participant_event).generate
     filename = "#{@participant_event.event.name.parameterize}-ticket.pdf"
@@ -387,6 +413,7 @@ class DashboardController < ApplicationController
   def download_excuse_letter
     @participant_event = @participant.participant_events.includes(:event).find(params[:id])
     authorize @participant_event, :show?
+    return redirect_unconfirmed("Your excuse letter") unless entry_pass_eligible?
 
     pdf = SchoolExcuseLetterService.new(@participant_event).generate
     filename = "#{@participant_event.event.name.parameterize}-excuse-letter.pdf"
@@ -406,10 +433,7 @@ class DashboardController < ApplicationController
       return
     end
 
-    unless RegistrationCompletionPresenter.new(@participant_event, viewer: :participant).confirmed?
-      redirect_to dashboard_path, alert: "Your invitation letter is available once your registration is complete."
-      return
-    end
+    return redirect_unconfirmed("Your invitation letter") unless entry_pass_eligible?
 
     pdf = InvitationLetterService.new(@participant_event).generate
     filename = "#{@participant_event.event.name.parameterize}-invitation-letter.pdf"
@@ -420,6 +444,9 @@ class DashboardController < ApplicationController
   def google_wallet
     @participant_event = @participant.participant_events.find(params[:id])
     authorize @participant_event, :show?
+    unless entry_pass_eligible?
+      return render json: { error: "Your entry ticket is available once your registration is complete." }, status: :forbidden
+    end
 
     # Debug: Check configuration
     Rails.logger.info("Google Wallet issuer_id: #{GoogleWallet.configuration&.issuer_id}")
@@ -481,6 +508,14 @@ class DashboardController < ApplicationController
 
   private
 
+  def entry_pass_eligible?
+    RegistrationCompletionPresenter.new(@participant_event, viewer: :participant).entry_pass_eligible?
+  end
+
+  def redirect_unconfirmed(document)
+    redirect_to dashboard_path, alert: "#{document} is available once your registration is complete."
+  end
+
   # The profile photo field uploads straight to storage when it can (see
   # direct_upload_controller.js) and sends the blob's signed id in
   # `public_profile_photo_signed_blob_id`; without JavaScript, or when that
@@ -533,7 +568,7 @@ class DashboardController < ApplicationController
 
   def public_profile_params
     params.require(:participant).permit(
-      :public_profile_enabled, :public_profile_slug, :public_profile_bio, :public_profile_show_photo,
+      :public_profile_enabled, :public_profile_name, :public_profile_slug, :public_profile_bio, :public_profile_show_photo, :public_profile_show_pronouns,
       :public_profile_photo, :public_profile_location, :public_profile_website, :public_profile_github,
       :public_profile_twitter, :public_profile_linkedin, :public_profile_mastodon, :public_profile_bluesky
     )

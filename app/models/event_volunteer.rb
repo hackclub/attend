@@ -4,6 +4,8 @@
 # separate table rather than another EventRoleAssignment role, because many
 # policies grant access on *any* role assignment.
 class EventVolunteer < ApplicationRecord
+  include AwaitsAcceptance
+
   self.implicit_order_column = "created_at"
 
   has_paper_trail

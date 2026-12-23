@@ -7,11 +7,21 @@ RSpec.describe "Guardian portal center", type: :request do
   let(:event) { create(:event) }
   let(:participant_event) { create(:participant_event, event: event) }
   let(:guardian) { create(:guardian, email: "parent@example.com", phone: "+12025550123") }
-  let!(:gpe) { create(:guardian_participant_event, guardian: guardian, participant_event: participant_event) }
+  let!(:gpe) { create(:guardian_participant_event, guardian: guardian, participant_event: participant_event, phone_confirmed_at: 1.day.ago) }
+
+  # The code, its attempt count and the hourly cap live in Rails.cache, which
+  # is a null store in tests.
+  around do |example|
+    original = Rails.cache
+    Rails.cache = ActiveSupport::Cache::MemoryStore.new
+    example.run
+  ensure
+    Rails.cache = original
+  end
 
   before do
     allow(SecureRandom).to receive(:random_number).and_call_original
-    allow(SecureRandom).to receive(:random_number).with(1_000_000).and_return(123_456)
+    allow(SecureRandom).to receive(:random_number).with(100_000_000).and_return(12_345_678)
     # Whether Turnstile is configured depends on whether credentials are
     # readable in this environment — pin it so the specs don't.
     allow(TurnstileVerifier).to receive(:verify).and_return(true)
@@ -22,7 +32,7 @@ RSpec.describe "Guardian portal center", type: :request do
     post guardian_portal_center_request_code_path, params: { contact: contact }
   end
 
-  def verify_as(contact, code: "123456")
+  def verify_as(contact, code: contact.include?("@") ? "12345678" : "123456")
     request_code(contact)
     post guardian_portal_center_verify_path, params: { code: code }
   end
@@ -70,6 +80,34 @@ RSpec.describe "Guardian portal center", type: :request do
       expect(flash[:alert]).to include("human")
     end
 
+    it "asks for the human check again when the contact changes, but not for a resend" do
+      request_code("parent@example.com")
+      allow(TurnstileVerifier).to receive(:verify).and_return(false)
+
+      request_code("parent@example.com")
+      expect(response).to redirect_to(guardian_portal_center_verify_path)
+
+      request_code("someone.else@example.com")
+      expect(response).to redirect_to(guardian_portal_center_path)
+      expect(flash[:alert]).to include("human")
+    end
+
+    it "caps codes to one contact across browsers and addresses, whether or not we hold it" do
+      %w[parent@example.com nobody@example.com].each do |contact|
+        5.times do |n|
+          reset!
+          post guardian_portal_center_request_code_path, params: { contact: contact }, env: { "REMOTE_ADDR" => "192.0.2.#{n + 1}" }
+          expect(response).to redirect_to(guardian_portal_center_verify_path)
+        end
+
+        reset!
+        expect {
+          post guardian_portal_center_request_code_path, params: { contact: contact }, env: { "REMOTE_ADDR" => "192.0.2.99" }
+        }.not_to have_enqueued_mail(GuardianMailer, :portal_center_verification)
+        expect(flash[:alert]).to include("Too many codes requested for that contact")
+      end
+    end
+
     it "rejects an invalid contact" do
       request_code("not-a-contact")
 
@@ -107,6 +145,7 @@ RSpec.describe "Guardian portal center", type: :request do
         before do
           allow(Setting).to receive(:twilio_verify_whatsapp?).and_return(true)
           guardian.update!(phone: "+447911123456")
+          gpe.update!(phone_confirmed_at: Time.current)
         end
 
         it "sends the code on WhatsApp to a number outside +1 and offers a text instead" do
@@ -139,6 +178,7 @@ RSpec.describe "Guardian portal center", type: :request do
 
         it "keeps +1 numbers on SMS" do
           guardian.update!(phone: "+12025550123")
+          gpe.update!(phone_confirmed_at: Time.current)
 
           expect {
             request_code("+12025550123")
@@ -151,7 +191,7 @@ RSpec.describe "Guardian portal center", type: :request do
   describe "verifying a code" do
     it "rejects a wrong code" do
       request_code("parent@example.com")
-      post guardian_portal_center_verify_path, params: { code: "000000" }
+      post guardian_portal_center_verify_path, params: { code: "00000000" }
 
       expect(response).to redirect_to(guardian_portal_center_verify_path)
       expect(flash[:alert]).to include("doesn't match")
@@ -159,21 +199,49 @@ RSpec.describe "Guardian portal center", type: :request do
 
     it "locks out after too many wrong attempts" do
       request_code("parent@example.com")
-      6.times { post guardian_portal_center_verify_path, params: { code: "000000" } }
+      6.times { post guardian_portal_center_verify_path, params: { code: "00000000" } }
 
       expect(response).to redirect_to(guardian_portal_center_path)
       expect(flash[:alert]).to include("Too many incorrect attempts")
 
       # A correct code no longer works — the pending verification is gone.
-      post guardian_portal_center_verify_path, params: { code: "123456" }
+      post guardian_portal_center_verify_path, params: { code: "12345678" }
       expect(response).to redirect_to(guardian_portal_center_path)
+    end
+
+    it "keeps counting attempts when an old copy of the session cookie is sent back" do
+      request_code("parent@example.com")
+      session_cookie = cookies["_attend_session"]
+      expect(session_cookie).to be_present
+
+      5.times do
+        cookies["_attend_session"] = session_cookie
+        post guardian_portal_center_verify_path, params: { code: "00000000" }
+      end
+
+      cookies["_attend_session"] = session_cookie
+      post guardian_portal_center_verify_path, params: { code: "12345678" }
+      expect(flash[:alert]).to include("Too many incorrect attempts")
+
+      get guardian_portal_center_portals_path
+      expect(response).to redirect_to(guardian_portal_center_path)
+    end
+
+    it "keeps nothing in the session that depends on whether we hold the contact" do
+      sessions = %w[parent@example.com nobody@example.com].map do |contact|
+        request_code(contact)
+        session[:gpc_verification]
+      end
+
+      expect(sessions.map(&:keys).uniq).to eq([ %w[contact_type contact_value nonce] ])
+      expect(sessions.map { |pending| pending["nonce"].length }.uniq.size).to eq(1)
     end
 
     it "rejects an expired code" do
       request_code("parent@example.com")
 
       travel 11.minutes do
-        post guardian_portal_center_verify_path, params: { code: "123456" }
+        post guardian_portal_center_verify_path, params: { code: "12345678" }
       end
 
       expect(response).to redirect_to(guardian_portal_center_path)
@@ -202,22 +270,43 @@ RSpec.describe "Guardian portal center", type: :request do
       expect(flash[:alert]).to include("doesn't match")
     end
 
-    it "never asks Twilio about a number no code was sent to" do
-      expect_any_instance_of(TwilioVerifyService).not_to receive(:check)
+    # A number we don't hold goes through the same steps and gets the same
+    # answers, so neither the message nor the time taken gives it away.
+    it "answers the same for a number we hold and one we don't, whatever Twilio says" do
+      checked = []
+      allow_any_instance_of(TwilioVerifyService).to receive(:check) do |_service, to:, code:|
+        checked << to
+        raise TwilioVerifyService::Error, "Twilio Verify error 20003: Authenticate" if code == "999999"
+
+        false
+      end
+
+      answers = %w[+12025550123 +12025559999].map do |phone|
+        %w[000000 999999].map do |code|
+          verify_as(phone, code: code)
+          [ response.location, flash[:alert] ]
+        end
+      end
+
+      expect(answers.first).to eq(answers.last)
+      expect(answers.flatten.uniq).to eq([ guardian_portal_center_verify_url, GuardianPortalCenterController::WRONG_CODE_MESSAGE ])
+      expect(checked.tally.values).to eq([ 2, 2 ])
+    end
+
+    it "doesn't verify a number no code was sent to, even if Twilio approves" do
+      allow_any_instance_of(TwilioVerifyService).to receive(:check).and_return(true)
 
       verify_as("+12025559999")
 
       expect(flash[:alert]).to include("doesn't match")
     end
 
-    it "asks the guardian to retry when Twilio Verify errors" do
-      allow_any_instance_of(TwilioVerifyService).to receive(:check)
-        .and_raise(TwilioVerifyService::Error, "Twilio Verify error 20003: Authenticate")
+    it "doesn't ask Twilio about a code of the wrong length" do
+      expect_any_instance_of(TwilioVerifyService).not_to receive(:check)
 
-      verify_as("+12025550123")
+      verify_as("+12025550123", code: "1234567")
 
-      expect(response).to redirect_to(guardian_portal_center_verify_path)
-      expect(flash[:alert]).to include("couldn't check that code")
+      expect(flash[:alert]).to include("doesn't match")
     end
   end
 
@@ -286,8 +375,8 @@ RSpec.describe "Guardian portal center", type: :request do
       expect(response).to have_http_status(:ok)
     end
 
-    it "refreshes an expired invite so the link works again" do
-      gpe.generate_invite_token!
+    it "makes a new link when the invite has expired, leaving the old one dead" do
+      old_token = gpe.generate_invite_token!
       gpe.update!(invite_token_sent_at: 8.days.ago)
       expect(gpe.invite_expired?).to be(true)
 
@@ -296,6 +385,8 @@ RSpec.describe "Guardian portal center", type: :request do
 
       expect(gpe.reload.invite_expired?).to be(false)
       expect(response).to redirect_to(guardian_portal_path(token: gpe.invite_token))
+      expect(gpe.invite_token).not_to eq(old_token)
+      expect { GuardianParticipantEvent.find_by_invite_token!(old_token) }.to raise_error(ActiveRecord::RecordNotFound)
     end
 
     it "refuses portals belonging to other guardians" do
@@ -336,8 +427,6 @@ RSpec.describe "Guardian portal center", type: :request do
     end
 
     it "links the portal center when an expired token is used" do
-      # Expired tokens raise in find_by_invite_token!, so guardians land on the
-      # generic error page rather than the dedicated expired page.
       token = gpe.generate_invite_token!
       gpe.update!(invite_token_sent_at: 8.days.ago)
 

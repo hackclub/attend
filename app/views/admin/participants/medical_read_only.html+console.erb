@@ -1,0 +1,91 @@
+<% content_for :title, "Medical – #{@participant_event.participant.display_name} – #{current_event.name} – Attend" %>
+
+<%# The medical page for roles that can look but not edit: the whole record for
+    those who help in an incident, or allergies, dietary needs and practical
+    arrangements for the rest (MedicalPolicy#show_full_details?). %>
+<% detail = ->(label, value) do
+     tag.div(tag.dt(label, class: "cs-kv-label") + tag.dd(value.presence || "—", class: "cs-kv-value whitespace-pre-line"))
+   end
+   yes_no = ->(value) { value ? "Yes" : "No" } %>
+<div>
+  <%= render "header" %>
+
+  <div class="cs-alert cs-alert-warning mb-5">
+    <%= cs_status_icon(:warning) %>
+    <div>
+      <p class="cs-alert-title">Sensitive information</p>
+      <p>This information is confidential and should only be accessed when necessary for participant safety.</p>
+      <% unless can_view_full_medical? %>
+        <p>Your role shows allergies, dietary needs and access arrangements. Ask an event admin or safeguarding lead about anything else.</p>
+      <% end %>
+    </div>
+  </div>
+
+  <div class="cs-stack">
+    <section class="cs-container">
+      <div class="cs-container-header">
+        <h2 class="cs-h2">Medical</h2>
+      </div>
+      <div class="cs-container-body">
+        <dl class="cs-kv cs-kv-2">
+          <%= detail.call("Allergies", @medical.allergies) %>
+          <%= detail.call("Anaphylaxis risk", yes_no.call(@medical.has_anaphylaxis_risk)) %>
+          <%= detail.call("Requires refrigeration", yes_no.call(@medical.requires_refrigeration)) %>
+          <% if can_view_full_medical? %>
+            <%= detail.call("Medical conditions", @medical.medical_conditions) %>
+            <%= detail.call("Medications", @medical.medications) %>
+            <%= detail.call("Emergency action plan", @medical.emergency_action_plan) %>
+            <%= detail.call("Additional notes", @medical.additional_notes) %>
+          <% end %>
+        </dl>
+      </div>
+    </section>
+
+    <section class="cs-container">
+      <div class="cs-container-header">
+        <h2 class="cs-h2">Dietary requirements</h2>
+      </div>
+      <div class="cs-container-body">
+        <dl class="cs-kv cs-kv-2">
+          <%= detail.call("Diet type", @dietary.diet_type&.titleize) %>
+          <%= detail.call("Cross-contamination risk", yes_no.call(@dietary.cross_contamination_risk)) %>
+          <%= detail.call("Food intolerances", @dietary.intolerances) %>
+          <%= detail.call("Life-threatening food allergies", @dietary.life_threatening_allergies) %>
+          <%= detail.call("Dietary notes", @dietary.notes) %>
+        </dl>
+      </div>
+    </section>
+
+    <% if can_view_full_medical? %>
+      <section class="cs-container">
+        <div class="cs-container-header">
+          <h2 class="cs-h2">Learning and cognitive needs</h2>
+        </div>
+        <div class="cs-container-body">
+          <dl class="cs-kv cs-kv-2">
+            <%= detail.call("ADHD", yes_no.call(@accessibility.has_adhd)) %>
+            <%= detail.call("Dyslexia", yes_no.call(@accessibility.has_dyslexia)) %>
+            <%= detail.call("Autism", yes_no.call(@accessibility.has_autism)) %>
+            <%= detail.call("Accommodation notes", @accessibility.neurodivergent_notes) %>
+          </dl>
+        </div>
+      </section>
+    <% end %>
+
+    <section class="cs-container">
+      <div class="cs-container-header">
+        <h2 class="cs-h2">Accessibility needs</h2>
+      </div>
+      <div class="cs-container-body">
+        <dl class="cs-kv cs-kv-2">
+          <%= detail.call("Wheelchair accessible room or venue", yes_no.call(@accessibility.uses_wheelchair)) %>
+          <%= detail.call("Step-free access required", yes_no.call(@accessibility.step_free_required)) %>
+          <%= detail.call("Captioning or hearing assistance", yes_no.call(@accessibility.needs_captioning)) %>
+          <%= detail.call("Large print materials", yes_no.call(@accessibility.needs_large_print)) %>
+          <%= detail.call("Sign language interpreter needed", yes_no.call(@accessibility.needs_sign_language)) %>
+          <%= detail.call("Other accessibility or communication needs", @accessibility.other_needs) %>
+        </dl>
+      </div>
+    </section>
+  </div>
+</div>

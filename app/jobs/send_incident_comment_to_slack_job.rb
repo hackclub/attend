@@ -24,10 +24,10 @@ class SendIncidentCommentToSlackJob < ApplicationJob
   def build_comment_text(comment)
     user = comment.user
     slack_id = user.oidc_claims&.dig("slack_id") || user.participant&.slack_user_id
-    user_mention = slack_id.present? ? "<@#{slack_id}>" : user.display_name_or_fallback
+    user_mention = slack_id.present? ? "<@#{slack_id}>" : InlineMarkup.escape(user.display_name_or_fallback)
 
     status_text = comment.new_status.present? ? " and changed status to *#{comment.new_status.humanize.titleize}*" : ""
 
-    "💬 #{user_mention} commented#{status_text}:\n\n#{comment.body}"
+    "💬 #{user_mention} commented#{status_text}:\n\n#{InlineMarkup.escape(comment.body)}"
   end
 end

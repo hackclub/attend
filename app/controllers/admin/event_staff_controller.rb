@@ -12,7 +12,8 @@ module Admin
         .order("users.email")
       @volunteers = current_event.event_volunteers.includes(user: :staff_profile).order("users.email")
       # Who's ineligible stays with the people who manage staff.
-      @training_status = TrainingStatus.for_event(current_event, include_ineligible: can_manage_staff?)
+      @training_status = TrainingStatus.for_event(current_event, include_ineligible: can_manage_staff?,
+        include_unconfirmed: current_user.global_admin?)
       # Series owners and organizers work every event in the series without a
       # role on each, so they're listed separately for their training.
       @series_team = User.includes(:staff_profile).where(id: TrainingStatus.series_member_ids(current_event))
@@ -35,19 +36,17 @@ module Admin
         return
       end
 
-      user = User.find_by(email: email)
-      newly_created = user.nil?
-      user ||= User.create!(email: email, name: email.split("@").first.titleize)
+      user = User.find_by(email: email) || User.create!(email: email, name: email.split("@").first.titleize)
 
       @event_role_assignment = current_event.event_role_assignments.build(
         user: user,
-        role: event_role_assignment_params[:role]
+        role: event_role_assignment_params[:role],
+        pending_acceptance: user != current_user
       )
 
       if @event_role_assignment.save
         notify_new_staff_member(@event_role_assignment)
-        notice = newly_created ? "Staff member added — account created for #{user.email}; it'll link up when they first sign in." : "Staff member added successfully."
-        redirect_to admin_event_staff_index_path(current_event), notice: notice
+        redirect_to admin_event_staff_index_path(current_event), notice: "Staff member added."
       else
         render :new, status: :unprocessable_entity
       end
@@ -61,10 +60,15 @@ module Admin
       error = role_change_refusal(@event_role_assignment)
       error ||= "Choose one of the listed roles." unless EventRoleAssignment.roles.key?(role)
 
-      if error.nil? && @event_role_assignment.update(role: role)
+      if error.nil? && (revoked = @event_role_assignment.change_role(role))
+        audit_removed_access(api_tokens: revoked)
+        keys_notice = revoked_api_tokens_notice(revoked)
         respond_to do |format|
-          format.turbo_stream { render_role_cell(saved: true) }
-          format.html { redirect_to admin_event_staff_index_path(current_event), notice: "#{@event_role_assignment.user.email} is now #{role_label(role)}." }
+          format.turbo_stream { render_role_cell(saved: true, keys_notice: keys_notice) }
+          format.html do
+            redirect_to admin_event_staff_index_path(current_event),
+              notice: [ "#{@event_role_assignment.user.email} is now #{role_label(role)}.", keys_notice ].compact.join(" ")
+          end
         end
       else
         error ||= role_change_error_message(@event_role_assignment, role)
@@ -83,8 +87,10 @@ module Admin
         return
       end
 
-      @event_role_assignment.destroy
-      redirect_to admin_event_staff_index_path(current_event), notice: "Staff member removed."
+      revoked = @event_role_assignment.remove!
+      audit_removed_access(api_tokens: revoked)
+      redirect_to admin_event_staff_index_path(current_event),
+        notice: [ "Staff member removed.", revoked_api_tokens_notice(revoked) ].compact.join(" ")
     end
 
     private
@@ -122,11 +128,11 @@ module Admin
       EventRoleAssignment::ROLE_DETAILS.dig(role.to_s, :label) || role.to_s.titleize
     end
 
-    def render_role_cell(saved: false, error: nil, attempted_role: nil, status: :ok)
+    def render_role_cell(saved: false, keys_notice: nil, error: nil, attempted_role: nil, status: :ok)
       render turbo_stream: turbo_stream.replace(
         helpers.dom_id(@event_role_assignment, :role_cell),
         partial: "admin/event_staff/role_cell",
-        locals: { assignment: @event_role_assignment, saved: saved, error: error, attempted_role: attempted_role }
+        locals: { assignment: @event_role_assignment, saved: saved, keys_notice: keys_notice, error: error, attempted_role: attempted_role }
       ), status: status
     end
 

@@ -106,7 +106,7 @@ RSpec.describe VisaLetterApplication do
       application.issue_letter!
     end
 
-    it "withdraws a sent letter, lets them correct it, and issues it again under the same reference" do
+    it "withdraws a sent letter, lets them correct it, and issues it again under the same reference with a new code" do
       reference, code = application.reference_number, application.verification_code
 
       application.invalidate_letter!(by: reviewer, reason: "Your name doesn't match your passport.")
@@ -121,7 +121,9 @@ RSpec.describe VisaLetterApplication do
       application.approve!(by: reviewer)
       application.issue_letter!
       expect(application.reload).to have_attributes(status: "letter_sent", full_name: "Ada Example",
-        reference_number: reference, verification_code: code)
+        reference_number: reference, withdrawn_verification_codes: [ code ])
+      expect(application.verification_code).to match(/\A[0-9A-F]{32}\z/)
+      expect(application.verification_code).not_to eq(code)
     end
 
     it "can withdraw it for good" do
