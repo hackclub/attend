@@ -587,7 +587,8 @@ RSpec.describe "Custom documents", type: :request do
       expect(response.body).to include(%(data-complete-method="post"))
     end
 
-    it "redirects instead of spinning when the submission has no guardian slot" do
+    it "redirects instead of spinning when an adult's submission has no guardian slot" do
+      participant_event.participant.update!(date_of_birth: 18.years.ago - 1.month)
       doc = create(:custom_document, :dual_signer, event: event)
       create(:consent, participant_event: participant_event, consent_type: :custom_document,
         custom_document: doc, status: :sent, docuseal_envelope_id: "sub-1",

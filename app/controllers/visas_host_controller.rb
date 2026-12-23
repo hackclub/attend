@@ -39,17 +39,18 @@ class VisasHostController < ActionController::Base
 
   # Reads only what the letter printed (the frozen letter_* columns), so a
   # letter checks out as it was issued even if the event changed since. Only
-  # a sent letter is confirmed. One staff withdrew (#letter_invalidated?) says
-  # so, since someone may be holding it. Any other status gets the same
+  # a sent letter is confirmed. One staff withdrew (#withdrawn_code?) says
+  # so, even once a corrected one has replaced it, since someone may be
+  # holding it. Any other status gets the same
   # pending page, so a code says nothing about how an application was reviewed.
   def verify
     @verification_code = params[:code].to_s.gsub(/\s+/, "").upcase
-    @application = VisaLetterApplication.find_by(verification_code: @verification_code) if @verification_code.present?
+    @application = VisaLetterApplication.with_verification_code(@verification_code) if @verification_code.present?
 
-    if @application&.letter_sent?
-      render :verified
-    elsif @application&.letter_invalidated?
+    if @application&.withdrawn_code?(@verification_code)
       render :invalidated
+    elsif @application&.letter_sent?
+      render :verified
     elsif @application
       render :pending
     else

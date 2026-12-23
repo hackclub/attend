@@ -106,6 +106,7 @@ module Training
       end
 
       return_to = session.delete(:training_return_to)
+      user.ensure_session_version!
       sign_in user, event: :authentication
       session[TrainingSignIn::SESSION_KEY] = true
       redirect_to safe_training_path(return_to) || training_path, notice: "You're signed in."

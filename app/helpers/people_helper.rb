@@ -1,4 +1,17 @@
 module PeopleHelper
+  # What to call someone working the event: only the email they were added by
+  # until they confirm it (see AwaitsAcceptance).
+  def worker_name(user, event = current_event)
+    event.worker_hidden_from?(user, current_user) ? user.email : user.display_name_or_fallback
+  end
+
+  # #staff_profile_flag for someone working this event.
+  def worker_profile_flag(user)
+    return tag.span("Shown once they confirm", class: "cs-small cs-muted") if current_event.worker_hidden_from?(user, current_user)
+
+    staff_profile_flag(user.staff_profile)
+  end
+
   # Whether someone's staff profile is all there, as a status flag. Says
   # nothing of what's in it, so it's safe wherever staff are listed.
   def staff_profile_flag(profile)

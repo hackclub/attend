@@ -150,12 +150,15 @@ module Api
         # event_admin role (Admin::EventsController#ensure_creator_has_admin_role)
         # so per-event staff tooling reflects them. An API-created event has no
         # signed-in creator, so the token's owner stands in — they're the series
-        # member who issued the key.
+        # member who issued the key. Someone who has since left the series gets
+        # nothing.
         def grant_token_owner_event_admin
           owner = current_series_api_token&.user
           return if owner.nil? || owner.global_admin?
+          return unless owner.series_member_for?(@series)
 
-          @event.event_role_assignments.find_or_create_by!(user: owner, role: "event_admin")
+          pending = @series.series_role_assignments.unconfirmed.exists?(user: owner)
+          @event.event_role_assignments.create_with(pending_acceptance: pending).find_or_create_by!(user: owner, role: "event_admin")
         end
 
         # API-key requests have no current_user, so the token's owner is the

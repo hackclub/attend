@@ -33,7 +33,8 @@
     <%= javascript_importmap_tags %>
   </head>
 
-  <body class="h-full bg-[#f9fafc] flex flex-col" style="background-color: var(--bg-app);">
+  <%# See CredentialPaths.private_page?: leaving with a full load keeps the next page's analytics from seeing this address on Back. %>
+  <body class="h-full bg-[#f9fafc] flex flex-col" style="background-color: var(--bg-app);" data-turbo="<%= !CredentialPaths.private_page?(request) %>">
     <% if impersonating? %>
       <div class="text-center py-2 text-sm" style="background-color: #f97316; color: white;">
         <span class="font-medium">You are impersonating <%= current_user.display_name_or_fallback %>.</span>
@@ -43,7 +44,7 @@
     <% if user_signed_in? && !training_only_session? && user_needs_slack_link?(current_user) %>
       <div class="text-center py-2 text-sm" style="background-color: #4A154B; color: #ffffff;">
         Link your Slack ID to receive updates sent from the event organizers.
-        <%= link_to "Connect Slack", slack_oauth_url_for_user(current_user), class: "underline hover:no-underline font-semibold ml-1" %>
+        <%= link_to "Connect Slack", slack_oauth_url_for_user(current_user), data: { turbo: false }, class: "underline hover:no-underline font-semibold ml-1" %>
       </div>
     <% end %>
     <% if user_signed_in? && training_only_session? %>

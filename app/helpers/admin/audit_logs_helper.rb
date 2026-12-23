@@ -39,15 +39,17 @@ module Admin
     # Returns a hash of {field => [old, new]} from a PaperTrail::Version.
     # Hides framework noise so the diff stays human-readable. Pass
     # `hide_pii: true` to also drop dates of birth, addresses, phone numbers,
-    # and everyone-but-the-participant's email.
-    def audit_version_changes(version, hide_pii: false)
+    # links to signed documents, and everyone-but-the-participant's email, and `hide_full_medical: true`
+    # to stop medical changes at what the trimmed medical view shows.
+    def audit_version_changes(version, hide_pii: false, hide_full_medical: false)
       raw = (version.respond_to?(:changeset) ? version.changeset : nil) || {}
       cleaned = raw.except("updated_at", "created_at", "encrypted_password", "remember_created_at",
         "current_sign_in_at", "last_sign_in_at", "current_sign_in_ip", "last_sign_in_ip",
         "sign_in_count", "oidc_claims")
+      cleaned = cleaned.except(*MedicalPolicy::FULL_DETAIL_FIELDS[version.item_type]) if hide_full_medical
       return cleaned unless hide_pii
 
-      hidden = PII_FIELDS
+      hidden = PII_FIELDS | SensitiveFields.restricted_names(version.item_type)
       hidden += EMAIL_FIELDS unless version.item_type == "Participant"
       cleaned.except(*hidden)
     rescue => e

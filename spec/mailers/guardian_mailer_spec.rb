@@ -66,6 +66,36 @@ RSpec.describe GuardianMailer, type: :mailer do
     end
   end
 
+  # This one is copied to the participant.
+  describe "#waiver_completion" do
+    let(:participant_event) { create(:participant_event) }
+    let(:guardian_participant_event) { create(:guardian_participant_event, participant_event: participant_event) }
+    let!(:waiver) do
+      create(:consent, :signed, participant_event: participant_event, docuseal_guardian_slug: "waiver-slug",
+        guardian_signed_at: Time.current, document_url: "https://docs.example.com/waiver.pdf")
+    end
+    let(:mail) { described_class.waiver_completion(guardian_participant_event: guardian_participant_event) }
+    let(:text) { mail.body.encoded }
+
+    it "links the signed copies, not the guardian's signing pages" do
+      create(:consent, :freedom_waiver, :signed, participant_event: participant_event, docuseal_guardian_slug: "freedom-slug",
+        guardian_signed_at: Time.current, document_url: "https://docs.example.com/freedom.pdf")
+
+      expect(mail.cc).to eq([ participant_event.participant.email ])
+      expect(text).to include("https://docs.example.com/waiver.pdf", "https://docs.example.com/freedom.pdf")
+      expect(text).not_to include("waiver-slug")
+      expect(text).not_to include("freedom-slug")
+    end
+
+    it "leaves out a freedom waiver the guardian hasn't signed yet" do
+      create(:consent, :freedom_waiver, participant_event: participant_event, status: :sent, docuseal_guardian_slug: "freedom-slug")
+
+      expect(text).to include("https://docs.example.com/waiver.pdf")
+      expect(text).not_to include("freedom-slug")
+      expect(text).not_to include("View Freedom Waiver")
+    end
+  end
+
   describe "#optional_document_added" do
     let(:event) { create(:event, name: "Midnight") }
     let(:participant_event) { create(:participant_event, event: event) }
@@ -174,6 +204,26 @@ RSpec.describe GuardianMailer, type: :mailer do
       ).deliver_now
 
       expect(guardian_participant_event.reload.invite_expired?).to be(false)
+    end
+  end
+
+  describe "the sender of emails about a portal link" do
+    let(:event) { create(:event, name: "Lantern, Exampleton", support_email: "lantern@hackclub.com") }
+    let(:guardian_participant_event) do
+      create(:guardian_participant_event, participant_event: create(:participant_event, event: event))
+    end
+
+    it "is the event's address whatever the event is called" do
+      mails = [
+        described_class.fresh_link(guardian_participant_event: guardian_participant_event),
+        described_class.contact_details_changed(guardian_participant_event: guardian_participant_event,
+          email: "old@example.com", changed: %w[email])
+      ]
+
+      mails.each do |mail|
+        expect(mail.from).to eq([ "lantern@hackclub.com" ])
+        expect(mail[:from].display_names).to eq([ "Hack Club Lantern, Exampleton" ])
+      end
     end
   end
 end

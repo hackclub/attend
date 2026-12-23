@@ -21,6 +21,32 @@ RSpec.describe "Public incident form", type: :request do
     expect(response.body).not_to include("Organizing one of these events?")
   end
 
+  describe "past events that aren't on Attend" do
+    let(:report_params) do
+      { reporter_name: "Sam Fictional", reporter_email: "sam-fictional@example.com", reporter_phone: "+14155550150",
+        reporter_role: "participant", incident_type: "event_safety", priority: "s2", summary: "Made-up summary", details: "Made-up details" }
+    end
+
+    before do
+      Setting.incident_reports_custom_events = "Example Camp 2019"
+      sign_in create(:user, email: "custom-event-public@example.com")
+    end
+
+    it "takes a name from the list" do
+      expect {
+        post incident_report_path, params: { incident_report: report_params, event_choice: "custom:Example Camp 2019" }
+      }.to change(IncidentReport, :count).by(1)
+      expect(IncidentReport.last.custom_event_name).to eq("Example Camp 2019")
+    end
+
+    it "asks for an event when the name isn't on the list" do
+      expect {
+        post incident_report_path, params: { incident_report: report_params, event_choice: "custom:Something typed in" }
+      }.not_to change(IncidentReport, :count)
+      expect(response.body).to include("Please choose an event")
+    end
+  end
+
   describe "support gate" do
     it "asks what they need before showing the form" do
       get incident_report_path
@@ -57,6 +83,16 @@ RSpec.describe "Public incident form", type: :request do
     submit = Nokogiri::HTML(response.body).at_css('input[type="submit"][value="Submit report"]')
     form = submit.ancestors("form").first
     expect(form.text.squish).to include("permanent ban from all Hack Club events", "report it anyway")
+  end
+
+  it "keeps the draft for a login only, whichever Log in button starts it" do
+    get incident_report_path
+    html = Nokogiri::HTML(response.body)
+
+    login = html.at_css("form#incident-login")
+    expect(login["action"]).to eq(user_hack_club_omniauth_authorize_path)
+    expect(login["data-action"]).to include("submit->incident-report#saveForLogin")
+    expect(html.at_css('[data-incident-report-target="loginPrompt"] button')["form"]).to eq("incident-login")
   end
 
   it "renders for signed-out visitors with the levels and a link to the triage chart" do

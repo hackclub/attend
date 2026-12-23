@@ -38,7 +38,20 @@ class EventSeries < ApplicationRecord
   validate :brand_meets_contrast_floors
 
   validates :name, presence: true
-  validates :contact_email, format: { with: URI::MailTo::EMAIL_REGEXP }, allow_blank: true
+
+  # The sender for events without a support email of their own, so it follows
+  # the same rule (Event::SUPPORT_EMAIL_FORMAT). A series saved with another
+  # address before that rule still saves; Event#effective_support_email
+  # doesn't use it.
+  normalizes :contact_email, with: ->(v) { v.strip.downcase.presence }
+  validates :contact_email,
+            format: {
+              with: ->(_series) { Event::SUPPORT_EMAIL_FORMAT },
+              message: ->(_series, _data) { "must be a #{Event::SUPPORT_EMAIL_DOMAINS_SENTENCE} address" }
+            },
+            allow_blank: true,
+            if: :contact_email_changed?
+
   validates :slug, presence: true,
                    uniqueness: true,
                    format: { with: /\A[a-z0-9-]+\z/, message: "must be lowercase with no spaces (dashes allowed)" },

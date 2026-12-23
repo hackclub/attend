@@ -47,6 +47,13 @@ module Api
 
       private
 
+      # Headshot links stop working between one and two weeks after they're
+      # handed out. The date only moves once a week, so a client keeps getting
+      # the same address in between and its image cache still works.
+      def headshot_url_expiry
+        2.weeks.from_now.beginning_of_week
+      end
+
       # Scope narrowing applies to global API tokens only: mobile tokens are a
       # signed-in human with their own permissions, and event API keys are
       # already restricted per-controller.

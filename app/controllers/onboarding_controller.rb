@@ -292,13 +292,13 @@ class OnboardingController < ApplicationController
       return
     end
 
-    error = attach_physical_uploads(consent, params.dig(:consent, :physical_uploads))
+    error = attach_physical_uploads(consent, params.dig(:consent, :physical_uploads)) do
+      consent.mark_physical_uploaded_by_participant!
+    end
     if error
       redirect_to onboarding_step_path(step: DOCUMENTS_STEP, event_id: current_event.id), alert: error
       return
     end
-
-    consent.mark_physical_uploaded_by_participant!
 
     redirect_to onboarding_step_path(step: DOCUMENTS_STEP, event_id: current_event.id),
                 notice: "\"#{custom_document.name}\" uploaded."
@@ -315,12 +315,11 @@ class OnboardingController < ApplicationController
       return
     end
 
-    if consent.signed?
+    unless remove_physical_upload_attachment(consent, params[:upload_id])
       redirect_to onboarding_step_path(step: DOCUMENTS_STEP, event_id: current_event.id), alert: "This upload can no longer be removed."
       return
     end
 
-    remove_physical_upload_attachment(consent, params[:upload_id])
     redirect_to onboarding_step_path(step: DOCUMENTS_STEP, event_id: current_event.id), notice: "Upload removed."
   end
 
@@ -470,17 +469,12 @@ class OnboardingController < ApplicationController
   def load_participant_event
     participant = current_user.participant
     unless participant
-      # Check if a participant with this email already exists (e.g., from CSV import)
-      participant = Participant.find_by("LOWER(email) = ?", current_user.email&.downcase)
-      if participant
-        # Link the existing participant to this user. Imported rows can hold
-        # data the model would now reject (a phone with no country code), and
-        # that shouldn't stop them signing in: the profile step asks them to
-        # fix it when they save.
-        participant.update_attribute(:user, current_user)
-      else
-        participant = current_user.build_participant(participant_attrs_from_oidc)
-      end
+      # Check if an unclaimed participant with this email already exists
+      # (e.g., from CSV import). One that belongs to another account never
+      # moves, whatever its email says: staff, API keys and guardians can all
+      # edit that. This account starts a record of its own instead.
+      participant = Participant.unclaimed_with_email(current_user.email, event: current_event)
+      participant = current_user.build_participant(participant_attrs_from_oidc) unless participant&.claim!(current_user)
     end
 
     # Backfill missing fields from OIDC claims for existing participants
@@ -498,7 +492,9 @@ class OnboardingController < ApplicationController
       return
     end
 
-    @participant_event = ParticipantEvent.find_by(participant: participant, event: current_event)
+    @participant_event = ParticipantEvent.find_by(participant: participant, event: current_event) ||
+      take_over_invited_registration(participant)
+    return if performed?
 
     unless @participant_event
       # Held invitations don't count: they haven't been sent, so the
@@ -543,14 +539,31 @@ class OnboardingController < ApplicationController
       end
     end
 
-    if @participant_event.onboarding_held?
-      redirect_to dashboard_path, alert: "Registration for #{current_event.name} isn't open yet. We'll email you as soon as it is."
-      return
-    end
+    return redirect_while_held if @participant_event.onboarding_held?
 
     # CSV-imported participants start with status "invited" — transition to
     # "in_progress" now that they've actually begun onboarding.
     @participant_event.transition_to!(:in_progress, cause: :started) if @participant_event.invited?
+  end
+
+  # The registration this event made when it invited or imported them, if it's
+  # still on a record of its own. Opening onboarding is what accepts it, so one
+  # they can't start yet, or that staff ended, stays where it is.
+  def take_over_invited_registration(participant)
+    registration = ParticipantEvent.unclaimed_with_email(current_user.email).where(event: current_event).order(:created_at).first
+    return unless registration
+
+    if registration.inactive?
+      redirect_to dashboard_path, alert: "Your registration for #{current_event.name} isn't active."
+    elsif registration.onboarding_held?
+      redirect_while_held
+    else
+      participant.take_over_registration!(registration)
+    end
+  end
+
+  def redirect_while_held
+    redirect_to dashboard_path, alert: "Registration for #{current_event.name} isn't open yet. We'll email you as soon as it is."
   end
 
   def load_step_data
@@ -640,8 +653,7 @@ class OnboardingController < ApplicationController
       flash.now[:alert] = "Please select a t-shirt size"
       return false
     end
-    # The profile form has no error summary, so say what was actually wrong
-    # (e.g. an email that belongs to this participant's guardian).
+    # The profile form has no error summary, so say what was actually wrong.
     unless @participant.save
       flash.now[:alert] = @participant.errors.full_messages.to_sentence
       return false
@@ -834,6 +846,11 @@ class OnboardingController < ApplicationController
     relationship = params[:guardian_relationship_other] if relationship == "Other"
 
     existing_gpe = @participant_event.guardian_participant_events.first
+    # As on submit: asked for before the lookup.
+    if existing_gpe.nil? && guardian_attrs[:phone].blank?
+      return { success: false, errors: [ "Please enter your guardian's phone number." ] }
+    end
+
     if existing_gpe
       guardian = existing_gpe.guardian
 
@@ -856,10 +873,11 @@ class OnboardingController < ApplicationController
         [ existing_gpe, { relationship: relationship }, "Guardian relationship" ]
       ])
     else
-      guardian = find_guardian_by_email(guardian_attrs[:email])
+      guardians = guardians_with_email(guardian_attrs[:email])
 
-      if guardian
-        unless guardian_details_match?(guardian, guardian_attrs)
+      if guardians.any?
+        guardian = guardians.find { |candidate| guardian_details_match?(candidate, guardian_attrs, phone_required: true) }
+        unless guardian
           return { success: false, errors: [ SHARED_GUARDIAN_MISMATCH_MESSAGE ] }
         end
 
@@ -878,7 +896,7 @@ class OnboardingController < ApplicationController
   end
 
   GUARDIAN_EMAIL_LOCKED_MESSAGE = "This guardian's email cannot be changed here after access or consent was issued. Please ask event staff to correct it.".freeze
-  SHARED_GUARDIAN_MISMATCH_MESSAGE = "A guardian with this email address is already on file with different details. Please check the address, or ask event staff to correct the guardian's details.".freeze
+  SHARED_GUARDIAN_MISMATCH_MESSAGE = "We couldn't save these guardian details. Please check the name, email address and phone number, or ask event staff for help.".freeze
 
   # Guardian rows are shared: two siblings registering with the same parent
   # link to one row, and that row's contact details are what the portal centre
@@ -887,22 +905,30 @@ class OnboardingController < ApplicationController
   # this registration alone. Anyone else's row is linked to as-is, and only
   # when the typed details agree with what is already on file.
   def guardian_shared?(guardian)
-    return false unless guardian.persisted?
-
-    guardian.guardian_participant_events.where.not(participant_event_id: @participant_event.id).exists?
+    guardian.linked_outside?(@participant_event)
   end
 
-  def find_guardian_by_email(email)
-    return nil if email.blank?
+  # A guardian can have a row for more than one event (see
+  # Guardian.only_on_event), and an older one may be out of date. This event's
+  # rows come first, then the oldest.
+  def guardians_with_email(email)
+    return [] if email.blank?
 
-    Guardian.where("LOWER(email) = ?", email.to_s.strip.downcase).first
+    on_this_event = GuardianParticipantEvent.joins(:participant_event)
+      .where(participant_events: { event_id: @participant_event.event_id }).select(:guardian_id)
+    guardians = Guardian.where("LOWER(email) = ?", email.to_s.strip.downcase).order(:created_at)
+    guardians.where(id: on_this_event) + guardians.where.not(id: on_this_event)
   end
 
-  def guardian_details_match?(guardian, attrs)
+  # phone_required: for a guardian this registration isn't linked to yet. The
+  # number on file has to be typed too, or a name and an email would be enough
+  # to link to someone else's guardian. Once linked, the form leaves a shared
+  # guardian's number out, so a blank one only means it wasn't retyped.
+  def guardian_details_match?(guardian, attrs, phone_required: false)
     return false unless guardian.email.to_s.strip.casecmp?(attrs[:email].to_s.strip)
     return false unless guardian.legal_first_name.to_s.strip.casecmp?(attrs[:legal_first_name].to_s.strip)
     return false unless guardian.legal_last_name.to_s.strip.casecmp?(attrs[:legal_last_name].to_s.strip)
-    return true if attrs[:phone].blank?
+    return !phone_required || guardian.phone.blank? if attrs[:phone].blank?
 
     PhoneNormalizer.normalize(attrs[:phone]) == PhoneNormalizer.normalize(guardian.phone)
   end
@@ -963,6 +989,10 @@ class OnboardingController < ApplicationController
       errors << "Unaccompanied minor: please upload proof of your UM booking with the airline (e.g. a booking confirmation showing the unaccompanied minor service)"
     end
 
+    if um_declared && params[:um_proof].present? && (proof_error = um_proof_error(params[:um_proof]))
+      errors << proof_error
+    end
+
     if errors.any?
       flash.now[:alert] = errors.join(". ")
       return false
@@ -981,7 +1011,10 @@ class OnboardingController < ApplicationController
     end
 
     if inbound_saved && outbound_saved && um_declared && params[:um_proof].present?
-      @participant_event.um_proof.attach(params[:um_proof])
+      proof = params[:um_proof]
+      @participant_event.um_proof.attach(
+        io: proof.tempfile, filename: proof.original_filename, content_type: sniffed_upload_content_type(proof), identify: false
+      )
       # New evidence always goes back through review, even if previously decided.
       @participant_event.update!(um_status: :pending, um_verified_at: nil, um_verified_by: nil)
     end
@@ -999,6 +1032,18 @@ class OnboardingController < ApplicationController
     end
 
     inbound_saved && outbound_saved
+  end
+
+  # Checked from the file itself, as PhysicalDocumentUploads does: staff open
+  # what is attached here as an image or a PDF.
+  def um_proof_error(file)
+    return "Unaccompanied minor: please upload the proof of your booking as a file" unless file.is_a?(ActionDispatch::Http::UploadedFile)
+    return "Unaccompanied minor: your proof of booking must be less than 25MB" if file.size > ParticipantEvent::UM_PROOF_MAX_BYTES
+
+    content_type = sniffed_upload_content_type(file)
+    if !content_type.in?(ParticipantEvent::UM_PROOF_CONTENT_TYPES) || (content_type == "application/pdf" && !valid_pdf_upload?(file))
+      "Unaccompanied minor: your proof of booking must be a photo (JPEG, PNG, WebP, HEIC) or a PDF"
+    end
   end
 
   def um_declared_in?(travel_params)
@@ -1183,10 +1228,18 @@ class OnboardingController < ApplicationController
         false
       end
     else
-      guardian = find_guardian_by_email(guardian_attrs[:email])
+      # Asked for before the lookup, so the answer is the same whether or not
+      # the guardian is already in Attend.
+      if guardian_attrs[:phone].blank?
+        flash.now[:alert] = "Please enter your guardian's phone number."
+        return false
+      end
 
-      if guardian
-        unless guardian_details_match?(guardian, guardian_attrs)
+      guardians = guardians_with_email(guardian_attrs[:email])
+
+      if guardians.any?
+        guardian = guardians.find { |candidate| guardian_details_match?(candidate, guardian_attrs, phone_required: true) }
+        unless guardian
           flash.now[:alert] = SHARED_GUARDIAN_MISMATCH_MESSAGE
           return false
         end
@@ -1209,10 +1262,12 @@ class OnboardingController < ApplicationController
     email.strip.downcase == participant_email.strip.downcase
   end
 
+  # Not the email: it's the one on their Hack Club account, which is the only
+  # place that checks it is theirs (see User#sync_email_to_participant).
   def profile_params
     permitted = params.fetch(:participant, {}).permit(
       :legal_first_name, :legal_last_name, :preferred_name,
-      :email, :phone, :date_of_birth,
+      :phone, :date_of_birth,
       :pronouns, :address_line_1, :address_line_2, :city,
       :state, :postal_code, :country_of_residence, :tshirt_size,
       :headshot, :engagement_preference, :engagement_notes
@@ -1226,17 +1281,32 @@ class OnboardingController < ApplicationController
   # it goes through staff as a change request instead. So is the birthday on
   # a registration that has been submitted: the profile step can come back
   # for a missing name, and a new birthday there could make a minor an adult
-  # and drop the guardian their registration was submitted with. The lock is
+  # and drop the guardian their registration was submitted with. The profile
+  # is one record for every event, so a registration submitted or signed
+  # somewhere else locks the birthday and legal name here as well. The lock is
   # applied to the attribute rather than the param keys, because Rails also
   # accepts a date as date_of_birth(1i), (2i) and (3i).
   def assign_profile_attributes(attributes)
     participant = @participant_event.participant
-    locked = @participant_event.too_old_for_event? ||
-      (@participant_event.code_of_conduct_accepted_at.present? && participant.date_of_birth.present?)
+    locked = locked_identity_fields
     participant.assign_attributes(attributes)
-    participant.restore_attributes([ :date_of_birth ]) if locked
+    participant.restore_attributes(locked)
     participant
   end
+
+  def locked_identity_fields
+    @locked_identity_fields ||= begin
+      participant = @participant_event.participant
+      if @participant_event.code_of_conduct_accepted_at.present? || participant.identity_relied_on_outside?(@participant_event)
+        participant.identity_fields_on_file
+      elsif @participant_event.too_old_for_event?
+        [ :date_of_birth ]
+      else
+        []
+      end
+    end
+  end
+  helper_method :locked_identity_fields
 
   # Attaches a headshot uploaded ahead of submit by #stage_headshot. A photo
   # sent with the form itself (the early upload failed, or there's no
@@ -1625,6 +1695,8 @@ class OnboardingController < ApplicationController
       # Physical documents are signed on paper — no DocuSeal submission.
       next if doc.physical?
 
+      consent.restart_with_guardian_signer!
+
       if consent.docuseal_envelope_id.blank? && !consent.signed? && !consent.failed?
         DocusealJobs::CreateCustomDocumentJob.perform_later(consent.id)
       end
@@ -1843,13 +1915,6 @@ class OnboardingController < ApplicationController
     deadline = @invitation_event.registration_close_at
     @invitation_deadline = deadline.in_time_zone(@invitation_event.event_time_zone)
       .strftime("%B %-d, %Y at %-I:%M %p %Z") if deadline
-
-    participant = Participant.find_by("LOWER(email) = ?", @invitation.email.downcase)
-    @invitation_guardian_requirement = if participant&.date_of_birth
-      participant.minor_on?(@invitation_event.starts_at&.in_time_zone(@invitation_event.event_time_zone)&.to_date || Date.current) ? :minor : :adult
-    else
-      :unknown_age
-    end
   end
 
   def invitation_matches_current_user?
@@ -1857,8 +1922,8 @@ class OnboardingController < ApplicationController
   end
 
   def existing_invited_registration?
-    participant = current_user.participant || Participant.find_by("LOWER(email) = ?", current_user.email.to_s.downcase)
-    participant&.participant_events&.exists?(event: @invitation.event)
+    current_user.participant&.participant_events&.exists?(event: @invitation.event) ||
+      ParticipantEvent.unclaimed_with_email(current_user.email).exists?(event: @invitation.event)
   end
 
   def backfill_participant_from_oidc(participant)

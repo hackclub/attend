@@ -226,9 +226,8 @@ class SlackService
     raise Error, "Slack API error: #{e.message}"
   end
 
-  def authorization_url(participant_event_id:, redirect_uri:)
+  def authorization_url(state:, redirect_uri:)
     client_id = Rails.application.credentials.dig(:slack, :client_id)
-    state = generate_state(participant_event_id)
 
     params = {
       client_id: client_id,
@@ -239,24 +238,6 @@ class SlackService
     }
 
     "https://slack.com/oauth/v2/authorize?#{params.to_query}"
-  end
-
-  def generate_state(participant_event_id)
-    payload = { participant_event_id: participant_event_id, exp: 1.hour.from_now.to_i }
-    JWT.encode(payload, Rails.application.secret_key_base, "HS256")
-  end
-
-  def decode_state(state)
-    payload = JWT.decode(state, Rails.application.secret_key_base, true, algorithm: "HS256")
-    data = payload.first
-
-    if data["exp"] < Time.current.to_i
-      raise Error, "State token expired"
-    end
-
-    data["participant_event_id"]
-  rescue JWT::DecodeError => e
-    raise Error, "Invalid state token: #{e.message}"
   end
 
   private

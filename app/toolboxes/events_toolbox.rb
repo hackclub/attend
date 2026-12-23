@@ -65,15 +65,19 @@ class EventsToolbox < ApplicationToolbox
     require_event!
     @event = current_event
     authorize! @event, :update?
-    @event.update!(params.permit(*WRITABLE, *FLAGS).to_h)
+    attributes = params.permit(*WRITABLE, *FLAGS).to_h.stringify_keys
+    authorize! @event, :change_dates? if DATES.intersect?(attributes.keys)
+    authorize! @event, :change_support_email? if attributes.key?("support_email")
+    @event.update!(attributes)
     render json: serialize_event(@event, full: true)
   end
 
   WRITABLE = %i[name slug starts_at ends_at timezone location_city location_country
                 location_address venue_name support_email registration_open_at
                 registration_close_at arrival_opens_at arrival_closes_at].freeze
+  DATES = %w[starts_at ends_at timezone].freeze
   FLAGS = %i[travel_enabled accommodation_enabled groups_enabled nfc_badges_enabled
-             visa_options_enabled roommate_preferences_enabled freedom_waivers_enabled].freeze
+             visa_options_enabled roommate_preferences_enabled].freeze
 
   private
 

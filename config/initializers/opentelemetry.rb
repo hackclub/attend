@@ -10,4 +10,8 @@ if ENV["OTEL_EXPORTER_OTLP_ENDPOINT"].present?
     c.service_name = ENV.fetch("OTEL_SERVICE_NAME", "attend")
     c.use_all
   end
+
+  # Added after the fact: naming a processor in the block above would replace
+  # the default one that exports.
+  OpenTelemetry.tracer_provider.add_span_processor(CredentialPaths::SpanProcessor.new)
 end

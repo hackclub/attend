@@ -126,6 +126,14 @@ RSpec.describe BroadcastScreener do
       expect(request[:messages].sole[:content]).to include("Event: Lantern Hackathon", "<broadcast>", "{{first_name}}")
     end
 
+    it "says which address the event sends from" do
+      event.update!(support_email: "lantern@hackclub.com")
+      client = fake_client_class.new(verdict: { hold: false, category: "ok", reason: "" })
+      screen("Doors open at 9am.", client: client)
+
+      expect(client.requests.sole[:messages].sole[:content]).to include("Sender address: lantern@hackclub.com")
+    end
+
     it "clears a message the model doesn't hold" do
       client = fake_client_class.new(verdict: { hold: false, category: "ok", reason: "" })
 

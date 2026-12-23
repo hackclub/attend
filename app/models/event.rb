@@ -39,6 +39,8 @@ class Event < ApplicationRecord
     :nfc_badge_write_on_checkin_enabled,
     :groups_enabled,
     :airtable_base_id,
+    # The id of whoever pasted the saved token (#airtable_sync_owner).
+    :airtable_token_saved_by_id,
     :vote_event_id,
     :vote_event_slug,
     :vote_event_admin_url,
@@ -95,6 +97,21 @@ class Event < ApplicationRecord
 
   def airtable_base_id=(value)
     super(value.is_a?(String) ? value.strip.presence : value)
+  end
+
+  SLACK_CHANNEL_ID_FORMAT = /\A[CG][A-Z0-9]+\z/
+
+  validate :slack_channel_can_hold_participants, if: :will_save_change_to_slack_channel_id?
+
+  def slack_channel_id=(value)
+    super(value.is_a?(String) ? value.strip.upcase.presence : value)
+  end
+
+  # The channel participants may be invited to, or nil. Everything that sends
+  # an invite asks here rather than reading slack_channel_id: a channel saved
+  # earlier can since have become one of Attend's own.
+  def slack_channel_for_invites
+    slack_channel_id.presence unless internal_slack_channel?
   end
 
   has_one_attached :logo
@@ -226,6 +243,8 @@ class Event < ApplicationRecord
   after_save :geocode_location, if: :should_geocode?
   after_save :queue_place_id_resolution, if: :should_resolve_place_ids?
   after_save :send_pending_guardian_invites, if: :guardian_invites_just_unlocked?
+  # Queued before the resync, so it is what tells the people it reopens.
+  after_update_commit :restore_minor_safeguards, if: :start_date_just_moved_earlier?
   after_update_commit :resync_registrations, if: :registration_requirements_just_changed?
   after_save :send_held_onboarding_invites, if: :onboarding_invites_just_released?
   after_save :mark_hotel_scan_context_as_lodging, if: :saved_change_to_hotel_scan_context_id?
@@ -237,6 +256,15 @@ class Event < ApplicationRecord
     update!(api_key_digest: Digest::SHA256.hexdigest(key))
     @api_key = key
     key
+  end
+
+  # Revokes the API keys `user` issued for this event unless they still run it
+  # (another role, their series, or global admin). See EventRoleAssignment#remove!.
+  # Returns the keys it revoked.
+  def revoke_api_tokens_issued_by_former_admin!(user)
+    return [] if user.event_admin_for?(self)
+
+    event_api_tokens.active.where(user: user).to_a.each(&:revoke!)
   end
 
   def self.find_by_api_key(key)
@@ -273,9 +301,38 @@ class Event < ApplicationRecord
   # Events brought in by an import to hold another app's records (Envoy's
   # past events, for their visa letters), rather than ones Attend ran.
   scope :not_imported, -> { where("events.config->>'imported_from' IS NULL") }
-  # Events whose staff may still work the shared support inbox: anytime before
-  # the event through 7 days after it ends.
+  # Events whose staff may still work the shared support queue, for senders we
+  # can't place at any event: anytime before the event through 7 days after it
+  # ends.
   scope :within_support_window, -> { where(ends_at: 7.days.ago..) }
+  # People others added to work this event who haven't confirmed any of their
+  # places here (see AwaitsAcceptance).
+  def unconfirmed_worker_ids
+    @unconfirmed_worker_ids ||= workers_by_confirmation.last - workers_by_confirmation.first
+  end
+
+  # Whether +viewer+ may see nothing of someone working this event but their
+  # email. +viewer+ is nil for an API key. Scans and incidents keep naming people
+  # who no longer have a place here, and nothing says whether they ever confirmed
+  # one, so they count as unconfirmed too.
+  def worker_hidden_from?(user, viewer)
+    return false if viewer&.global_admin? || viewer == user
+    return true if unconfirmed_worker_ids.include?(user.id)
+
+    !user.global_admin? && workers_by_confirmation.first.exclude?(user.id)
+  end
+
+  # The user IDs with a confirmed place here, and those with one waiting.
+  def workers_by_confirmation
+    @workers_by_confirmation ||= begin
+      places = [ event_role_assignments, event_volunteers ]
+      places << SeriesRoleAssignment.where(event_series_id: event_series_id) if event_series_id
+      rows = places.flat_map { |scope| scope.pluck(:user_id, :pending_acceptance) }
+      rows.partition { |_user_id, pending| !pending }.map { |group| group.to_set(&:first) }
+    end
+  end
+  private :workers_by_confirmation
+
   scope :not_ended, -> { where(ends_at: nil).or(where(ends_at: Time.current..)) }
 
   # The events that put `user` in the admin help Slack channel: an
@@ -597,6 +654,11 @@ class Event < ApplicationRecord
       airtable_sync_table_id.present?
   end
 
+  # Whether the event has an Airtable account of its own to sync with.
+  def airtable_credentials?
+    airtable_connection.present? || airtable_api_key.present?
+  end
+
   def airtable_sync_via_records?
     airtable_connection.present?
   end
@@ -721,6 +783,40 @@ class Event < ApplicationRecord
     airtable_config_updated_by || last_integrations_saver
   end
 
+  # Whose Airtable account the sync writes to: whoever connected it, or
+  # whoever pasted the token. Tokens saved before airtable_token_saved_by_id
+  # existed count as the last saver's. Nil when that person's account is gone.
+  def airtable_sync_owner
+    return airtable_connection.connected_by if airtable_connection.present?
+    return User.find_by(id: airtable_token_saved_by_id) if airtable_token_saved_by_id.present?
+
+    airtable_config_last_saved_by
+  end
+
+  # The sync carries every participant's details into its owner's account, so
+  # it runs only while they could still set it up themselves
+  # (EventPolicy#manage_integrations?).
+  def airtable_sync_owner_has_access?
+    airtable_sync_owner&.ops_for?(self) || false
+  end
+
+  # Whether event admins own the account the sync writes to and chose where in
+  # it the rows go. Ops may run the sync, but not take out through it what
+  # they can't export (Airtable::SyncService::EVENT_ADMIN_COLUMNS).
+  def airtable_sync_set_up_by_event_admin?
+    [ airtable_sync_owner, airtable_config_last_saved_by ].all? { |user| user&.event_admin_for?(self) }
+  end
+
+  # Changing the base or endpoint doesn't make the saved token someone else's:
+  # only pasting one does.
+  def record_airtable_config_saver!(user, token_pasted:)
+    token_owner_id = token_pasted ? user.id : airtable_token_saved_by_id.presence || airtable_config_last_saved_by&.id
+    update_columns(
+      airtable_config_updated_by_id: user.id,
+      config: airtable_api_key.present? ? config.merge("airtable_token_saved_by_id" => token_owner_id) : config
+    )
+  end
+
   def venue_coordinates
     return nil if location_latitude.blank? || location_longitude.blank?
     { lat: location_latitude.to_f, lon: location_longitude.to_f }
@@ -819,9 +915,13 @@ class Event < ApplicationRecord
   end
 
   # Outbound-mail contact: the event's own support email, else its series'
-  # contact email, else the global default.
+  # contact email, else the global default. Older series may hold a contact
+  # email on a domain we don't control, which is never a sender.
   def effective_support_email
-    support_email.presence || event_series&.contact_email.presence || "team@hackclub.com"
+    series_email = event_series&.contact_email
+    series_email = nil unless series_email.to_s.match?(SUPPORT_EMAIL_FORMAT)
+
+    support_email.presence || series_email || "team@hackclub.com"
   end
 
   private
@@ -849,6 +949,20 @@ class Event < ApplicationRecord
 
     errors.add(:airtable_sync_endpoint_url,
       "doesn't look like an Airtable sync endpoint. It should look like https://api.airtable.com/v0/appXXXX/tblXXXX/sync/XXXX")
+  end
+
+  def internal_slack_channel?
+    slack_channel_id.present? && slack_channel_id.strip.upcase.in?(Setting.internal_slack_channel_ids)
+  end
+
+  def slack_channel_can_hold_participants
+    return if slack_channel_id.blank?
+
+    if !slack_channel_id.match?(SLACK_CHANNEL_ID_FORMAT)
+      errors.add(:slack_channel_id, "doesn't look like a Slack channel ID, such as C0123456789")
+    elsif internal_slack_channel?
+      errors.add(:slack_channel_id, "is one of Attend's own channels, so participants can't be invited to it")
+    end
   end
 
   def acceptable_logo
@@ -1007,6 +1121,24 @@ class Event < ApplicationRecord
     REGISTRATION_REQUIREMENT_SETTINGS.any? do |setting|
       ActiveModel::Type::Boolean.new.cast(old_config[setting]) != ActiveModel::Type::Boolean.new.cast(config[setting])
     end
+  end
+
+  # The local start date before the last save, on the clock it had then.
+  def local_start_date_before_last_save
+    zone = ActiveSupport::TimeZone[timezone_before_last_save.to_s.presence || "UTC"] || Time.zone
+    starts_at_before_last_save&.in_time_zone(zone)&.to_date
+  end
+
+  # An earlier start can make someone who counted as an adult a minor again.
+  def start_date_just_moved_earlier?
+    return false unless saved_change_to_starts_at? || saved_change_to_timezone?
+
+    previous = local_start_date_before_last_save
+    previous.present? && local_start_date.present? && local_start_date < previous
+  end
+
+  def restore_minor_safeguards
+    RestoreMinorSafeguardsJob.perform_later(id, local_start_date_before_last_save.iso8601)
   end
 
   def resync_registrations

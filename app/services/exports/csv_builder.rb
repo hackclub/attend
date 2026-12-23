@@ -14,7 +14,7 @@ module Exports
 
     def to_csv
       CSV.generate do |csv|
-        csv << @fields.map(&:label)
+        csv << @fields.map { |field| SpreadsheetCell.escape(field.label) }
 
         scope.each do |pe|
           next unless @filters.all? { |f| f.matches?(pe) }
@@ -64,7 +64,7 @@ module Exports
       when false then "No"
       when Time, ActiveSupport::TimeWithZone, DateTime then value.strftime("%Y-%m-%d %H:%M")
       when Date then value.iso8601
-      else value
+      else SpreadsheetCell.escape(value)
       end
     end
   end

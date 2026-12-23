@@ -1,6 +1,13 @@
 require "rails_helper"
 
 RSpec.describe Ticket do
+  it "takes only a participant or guardian as its contact" do
+    ticket = Ticket.new(phone_number: "+14155551234", channel: "sms", status: "open")
+
+    expect(ticket.tap { |t| t.subject_type = "Guardian" }).to be_valid
+    expect(ticket.tap { |t| t.subject_type = "User" }).not_to be_valid
+  end
+
   describe "WhatsApp freeform reply window" do
     it "stays open for 24 hours after the last inbound message" do
       ticket = Ticket.create!(

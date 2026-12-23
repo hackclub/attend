@@ -11,7 +11,8 @@
 # `authenticate` hook in toolchest.rb still re-checks the user on every call,
 # so an offboarded user can refresh but can't do anything with the new token.
 # Disconnecting a client from the dashboard revokes every unrevoked row,
-# expired or not, so it still cuts refresh off immediately.
+# expired or not, so it still cuts refresh off immediately. So does approving
+# the client again, and using one refresh token twice (toolchest_refresh_rotation.rb).
 #
 # Drop this once toolchest gives refresh tokens a separate expiry.
 module ToolchestRefreshWindow

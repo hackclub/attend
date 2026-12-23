@@ -22,18 +22,16 @@ module Admin
         return
       end
 
-      user = User.find_by(email: email)
-      newly_created = user.nil?
-      user ||= User.create!(email: email, name: email.split("@").first.titleize)
+      user = User.find_by(email: email) || User.create!(email: email, name: email.split("@").first.titleize)
 
       @series_role_assignment = @series.series_role_assignments.build(
         user: user,
-        role: series_role_assignment_params[:role]
+        role: series_role_assignment_params[:role],
+        pending_acceptance: user != current_user
       )
 
       if @series_role_assignment.save
-        notice = newly_created ? "Member added — account created for #{user.email}; it'll link up when they first sign in." : "Member added successfully."
-        redirect_to admin_series_members_path(@series), notice: notice
+        redirect_to admin_series_members_path(@series), notice: "Member added. They'll be asked to confirm in Attend."
       else
         render :new, status: :unprocessable_entity
       end
@@ -41,11 +39,24 @@ module Admin
 
     def destroy
       @series_role_assignment = @series.series_role_assignments.find(params[:id])
-      @series_role_assignment.destroy
-      redirect_to admin_series_members_path(@series), notice: "Member removed."
+      removal = @series_role_assignment.remove!
+      audit_removed_access(api_tokens: removal.api_tokens, event_roles: removal.event_roles)
+      redirect_to admin_series_members_path(@series), notice: removal_notice(@series_role_assignment.user, removal)
     end
 
     private
+
+    def removal_notice(user, removal)
+      parts = [ "Member removed." ]
+      if removal.event_roles.any?
+        parts << "They are no longer an event admin on #{removal.event_roles.map { |role| role.event.name }.to_sentence}."
+      end
+      parts << revoked_api_tokens_notice(removal.api_tokens)
+
+      kept = user.event_role_assignments.where(event: @series.events).includes(:event).map { |role| role.event.name }.uniq
+      parts << "They still have another staff role on #{kept.to_sentence}." if kept.any?
+      parts.compact.join(" ")
+    end
 
     def set_series
       @series = EventSeries.find_by!(slug: params[:series_slug])

@@ -71,7 +71,6 @@ RSpec.describe "Api::V1::EventVolunteers", type: :request do
 
       expect(response).to have_http_status(:created)
       body = JSON.parse(response.body)
-      expect(body["account_created"]).to be(false)
       expect(body["volunteer"]["user"]).to include("id" => user.id)
       volunteer = event.event_volunteers.find_by!(user: user)
       expect(volunteer.added_by).to eq(global_admin)
@@ -86,7 +85,6 @@ RSpec.describe "Api::V1::EventVolunteers", type: :request do
       }.to change(User, :count).by(1)
 
       expect(response).to have_http_status(:created)
-      expect(JSON.parse(response.body)["account_created"]).to be(true)
     end
 
     it "accepts an event API key for its own event, with no added_by" do

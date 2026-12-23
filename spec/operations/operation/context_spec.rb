@@ -12,16 +12,17 @@ RSpec.describe Operation::Context do
   end
 
   describe "#can_view_pii?" do
-    it "judges an event-scoped context against its event" do
+    it "judges a context against its event" do
       expect(described_class.new(surface: :html, user: user, event: event).can_view_pii?).to be(false)
       expect(described_class.new(surface: :html, user: user, event: other_event).can_view_pii?).to be(true)
     end
 
-    it "judges an any-scoped context against every event the user has a role on" do
-      expect(described_class.new(surface: :mcp, user: user, event: event, pii_scope: :any).can_view_pii?).to be(true)
+    it "judges MCP the same way as the other surfaces" do
+      expect(described_class.new(surface: :mcp, user: user, event: event).can_view_pii?).to be(false)
+      expect(described_class.new(surface: :mcp, user: user, event: other_event).can_view_pii?).to be(true)
     end
 
-    it "fails closed when an event-scoped context has no event, rather than widening to any event" do
+    it "fails closed when a context has no event, rather than widening to any event" do
       expect(described_class.new(surface: :html, user: user, event: nil).can_view_pii?).to be(false)
     end
 

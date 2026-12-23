@@ -14,6 +14,8 @@ class ParticipantEvent < ApplicationRecord
   # Proof that the airline UM (unaccompanied minor) service was actually booked —
   # e.g. a booking confirmation showing the UM service.
   has_one_attached :um_proof
+  UM_PROOF_CONTENT_TYPES = %w[image/jpeg image/png image/webp image/heic image/heif application/pdf].freeze
+  UM_PROOF_MAX_BYTES = 25.megabytes
 
   has_many :guardian_participant_events, dependent: :destroy
   has_many :guardians, through: :guardian_participant_events
@@ -93,6 +95,8 @@ class ParticipantEvent < ApplicationRecord
   attr_accessor :skip_age_check
   validate :participant_not_too_old, on: :create, unless: :skip_age_check
   validate :participant_not_banned, on: :create
+  # Only a new upload, so a registration with an older file can still be saved.
+  validate :um_proof_is_image_or_pdf, if: -> { attachment_changes["um_proof"].present? }
 
   # Hooked on the status column rather than mark_complete_if_eligible!, so
   # every route to complete (DocuSeal, guardian portal, admin status edits,
@@ -129,6 +133,44 @@ class ParticipantEvent < ApplicationRecord
     INACTIVE_STATUSES.include?(status)
   end
 
+  # Registrations on a participant nobody has signed in as, under this address:
+  # what inviting or importing it leaves behind until the person opens
+  # onboarding (see Participant#take_over_registration!).
+  scope :unclaimed_with_email, ->(email) {
+    where(participant_id: Participant.where(user_id: nil).where("LOWER(email) = ?", email.to_s.downcase).select(:id))
+  }
+
+  # Whether the person has been in the wizard for this one, going by what only
+  # they can leave behind. The status doesn't say: staff reinstating an invited
+  # person makes it in_progress.
+  def opened_by_participant?
+    onboarding_step.to_i.positive? || onboarding_intro_seen_at.present? || code_of_conduct_accepted_at.present? ||
+      awaiting_guardian? || complete?
+  end
+
+  # Whether the person has at least opened onboarding, even if they left nothing
+  # behind. An invited registration, imported ones included, only gets past that
+  # by them opening it or by staff reinstating it, so an in-progress one counts
+  # unless reinstating is all that made it so. The history doesn't go back to
+  # the oldest registrations; those get the benefit of the doubt.
+  def started_by_participant?
+    return true if opened_by_participant?
+    return false unless in_progress?
+
+    into_progress = registration_transitions.select { |transition| transition.to_status == "in_progress" }
+    into_progress.empty? || !into_progress.all?(&:caused_by_reinstated?)
+  end
+
+  # Onto an unclaimed participant holding only the email and legal name, which
+  # the event's staff already have. For registrations the person hasn't opened.
+  def move_to_own_participant!
+    own = Participant.new(participant.slice(:email, :legal_first_name, :legal_last_name))
+    own.save!(validate: false)
+    previous = participant
+    update!(participant: own)
+    previous.carry_sibling_groups_to(own, event)
+  end
+
   # Rejecting someone, or undoing it, is an event-admin decision (see
   # ParticipantEventPolicy#unreject?). The general update? bar lets ops,
   # limited and even the participant themselves through, so every path that
@@ -136,6 +178,12 @@ class ParticipantEvent < ApplicationRecord
   # Anything that forgets fails validation instead of silently flipping it.
   attr_accessor :rejection_change_authorized
   validate :rejection_change_must_be_authorized, on: :update
+
+  def um_proof_is_image_or_pdf
+    errors.add(:um_proof, "must be an image or a PDF") unless um_proof.content_type.in?(UM_PROOF_CONTENT_TYPES)
+    errors.add(:um_proof, "must be less than 25MB") if um_proof.blob.byte_size > UM_PROOF_MAX_BYTES
+  end
+  private :um_proof_is_image_or_pdf
 
   # The one place the status column is written. Every change is recorded as
   # a Registration::Transition with its cause and whoever made it.
@@ -859,9 +907,17 @@ class ParticipantEvent < ApplicationRecord
     errors.add(:status, "can only be changed to or from rejected by an event admin")
   end
 
+  # The participant can be one an invitation just made, holding only an
+  # address, so the Slack IDs known for anyone else under it count too.
   def participant_not_banned
-    return unless participant_banned?
+    return unless participant
+    return unless participant_banned? || Ban.banned?([], slack_ids: slack_ids_under_same_email)
 
     errors.add(:base, "#{participant.email} is banned from events")
+  end
+
+  def slack_ids_under_same_email
+    Participant.where("LOWER(email) = ?", participant.email.to_s.downcase).includes(:user)
+      .flat_map { |record| Ban.slack_ids_for(record) }
   end
 end

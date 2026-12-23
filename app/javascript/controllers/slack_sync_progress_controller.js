@@ -33,6 +33,7 @@ export default class extends Controller {
       if (data.added > 0) parts.push(`${data.added} invited`)
       if (data.already_member > 0) parts.push(`${data.already_member} already in channel`)
       if (data.failed > 0) parts.push(`${data.failed} failed`)
+      if (data.banned > 0) parts.push(`${data.banned} banned and left out`)
       if (data.emailed > 0) parts.push(`${data.emailed} emailed`)
       this.messageTarget.textContent =
         `Slack sync complete${parts.length ? ": " + parts.join(", ") : " — no participants with linked Slack accounts"}`

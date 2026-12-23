@@ -39,6 +39,13 @@
 
 <p><%= mail_button "Open #{@event_name}", @dashboard_url %></p>
 
+<% if @confirm_url %>
+  <p>
+    Please also confirm you're working it, or say you're not: <%= link_to @confirm_url, @confirm_url %>.
+    Until you do, the other organizers can only see your email address.
+  </p>
+<% end %>
+
 <% if @training_badges.any? %>
   <p>
     Before you work the event, you'll need to hold

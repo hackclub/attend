@@ -9,8 +9,16 @@ module Api
     # The only thing Attend takes from those entitlements is the `groups`
     # claim (User#hca_groups), which is otherwise read once at sign-in. So
     # this drops it: whatever it granted (self-serve event creation) stops at
-    # once, without signing the person out of the rest of Attend, and their
-    # next sign-in brings back whatever they still hold.
+    # once.
+    #
+    # The call doesn't say which of the two happened, and after a lock nobody
+    # should still be in the account, so it also signs the person out
+    # everywhere. Someone who only lost an entitlement signs in again, which
+    # brings back whatever they still hold; a locked account can't.
+    #
+    # API tokens the person created aren't sessions and keep working; they are
+    # revoked separately. A global one (GlobalApiToken) also stops once its
+    # owner is no longer a global admin.
     class HackClubAuthRevocationsController < ActionController::API
       before_action :authenticate!
 
@@ -24,9 +32,10 @@ module Api
         end
 
         user = User.find_by(email: email)
-        if user && user.hca_groups.any?
-          user.with_lock { user.update!(oidc_claims: user.oidc_claims.except("groups")) }
-          Rails.logger.info("[HCA revoker] dropped groups for user #{user.id}")
+        if user
+          user.with_lock { user.update!(oidc_claims: user.oidc_claims.except("groups")) } if user.hca_groups.any?
+          user.end_all_sessions!
+          Rails.logger.info("[HCA revoker] dropped groups and ended sessions for user #{user.id}")
         end
 
         head :no_content

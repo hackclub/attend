@@ -50,6 +50,7 @@
              existing_consent&.agreed?
            end %>
         <% guardian_signed_waiver = is_waiver && existing_consent&.guardian_signed? && !existing_consent&.signed? %>
+        <% other_signer = other_signing_guardian(existing_consent) if is_docuseal %>
         <% dom_id = consent_type.parameterize(separator: "_") %>
 
         <li class="py-5 first:pt-4 last:pb-0">
@@ -59,6 +60,8 @@
             </h3>
             <% if is_complete %>
               <span class="portal-badge portal-badge-done"><%= is_code_of_conduct ? "Agreed" : "Signed" %></span>
+            <% elsif other_signer %>
+              <span class="portal-badge portal-badge-waiting">Waiting on <%= guardian_signed_waiver ? first_name : other_signer.legal_first_name %></span>
             <% elsif guardian_signed_waiver || is_code_of_conduct %>
               <span class="portal-badge portal-badge-waiting">Waiting on <%= first_name %></span>
             <% else %>
@@ -91,6 +94,10 @@
             <% if is_complete %>
               <% signed_at = is_waiver ? existing_consent.guardian_signed_at : existing_consent.signed_at %>
               <p class="portal-hint text-sm">Signed on <%= signed_at&.strftime("%B %-d, %Y at %-I:%M %p") %>.</p>
+            <% elsif other_signer %>
+              <p class="portal-hint text-sm">
+                This form was issued to <%= other_signer.legal_first_name %>, so only they can sign it.
+              </p>
             <% elsif is_waiver && existing_consent&.guardian_signed? %>
               <p class="portal-hint text-sm mb-3">
                 You signed on <%= existing_consent.guardian_signed_at&.strftime("%B %-d, %Y at %-I:%M %p") %>.

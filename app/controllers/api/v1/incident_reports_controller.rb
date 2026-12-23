@@ -96,7 +96,8 @@ module Api
         return if choice.blank?
 
         if choice.start_with?("custom:")
-          report.custom_event_name = choice.delete_prefix("custom:")
+          name = choice.delete_prefix("custom:")
+          report.custom_event_name = name if Setting.incident_reports_custom_event_list.include?(name)
         else
           report.event = reportable_events.find_by(id: choice)
         end

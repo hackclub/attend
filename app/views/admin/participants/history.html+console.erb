@@ -8,12 +8,15 @@
       <div>
         <h2 class="cs-h2">Change history</h2>
         <p class="cs-container-description">All changes to this participant and their related records.</p>
+        <% if @guardian_history_hidden %>
+          <p class="cs-container-description">Changes to a guardian's own details aren't shown, because the guardian is also linked to a registration at another event.</p>
+        <% end %>
       </div>
     </div>
     <% if @versions.any? %>
       <div class="divide-y divide-(--cs-border-divider-secondary)">
         <% @versions.each do |version| %>
-          <% changes = audit_version_changes(version, hide_pii: !can_view_participant_pii?) %>
+          <% changes = audit_version_changes(version, hide_pii: !can_view_participant_pii?, hide_full_medical: !can_view_full_medical?) %>
           <details class="cs-expandable">
             <summary class="px-4 sm:px-5 py-3 font-normal! hover:bg-(--cs-bg-hover)">
               <span class="cs-small cs-muted w-32 flex-shrink-0"><%= cs_relative_time(version.created_at) %></span>

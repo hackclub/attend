@@ -37,7 +37,9 @@
     <%= ticket.phone_number %>
   </td>
   <td class="px-6 py-4 whitespace-nowrap">
-    <% if ticket.subject.present? %>
+    <% if ticket.subject.present? && !show_contact %>
+      <span class="text-gray-400">Not at your events</span>
+    <% elsif ticket.subject.present? %>
       <span class="text-gray-900"><%= ticket.subject.full_name %></span>
       <span class="text-xs text-gray-500 ml-1">(<%= ticket.subject_type %>)</span>
     <% else %>
@@ -60,7 +62,7 @@
   </td>
   <td class="px-6 py-4 whitespace-nowrap">
     <% if ticket.assigned_to.present? %>
-      <span class="text-gray-900"><%= ticket.assigned_to.display_name_or_fallback %></span>
+      <span class="text-gray-900"><%= assignee_name %></span>
     <% else %>
       <span class="text-gray-400">Unassigned</span>
     <% end %>

@@ -192,6 +192,32 @@ RSpec.describe "Api::V1::Webhooks", type: :request do
           )
         end
 
+        describe "telling the guardian and participant the waivers are signed" do
+          before { create(:guardian_participant_event, participant_event: participant_event) }
+
+          def submission_completed(consent)
+            post docuseal_api_v1_webhooks_path, headers: headers, params: {
+              "event_type" => "submission.completed",
+              "data" => { "id" => consent.docuseal_envelope_id, "metadata" => { "consent_id" => consent.id.to_s },
+                          "documents" => [ { "url" => "https://example.com/doc.pdf" } ] }
+            }.to_json
+          end
+
+          it "waits for the freedom waiver, then sends once" do
+            expect { submission_completed(consent) }.not_to have_enqueued_mail(GuardianMailer, :waiver_completion)
+            expect(consent.reload).to be_signed
+
+            expect { submission_completed(freedom_consent) }
+              .to have_enqueued_mail(GuardianMailer, :waiver_completion).once
+          end
+
+          it "sends when the main waiver is the last one in" do
+            submission_completed(freedom_consent)
+
+            expect { submission_completed(consent) }.to have_enqueued_mail(GuardianMailer, :waiver_completion).once
+          end
+        end
+
         it "sets freedom_waiver_granted to true when granted checkbox is checked" do
           payload = {
             "event_type" => "form.completed",

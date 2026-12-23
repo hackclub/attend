@@ -369,7 +369,7 @@
                       <% else %>
                         <%= cs_status(:pending, "Pending") %>
                       <% end %>
-                    <% if can_view_participant_pii? %>
+                    <% if can_view_participant_pii? && !Guardians::Update.own_guardian?(current_user, gpe.guardian) %>
                       <div>
                         <%= link_to "Edit",
                             edit_admin_event_participant_guardian_path(current_event, @participant_event, gpe),
@@ -391,7 +391,9 @@
                           resend_guardian_invite_admin_event_participant_path(current_event, @participant_event, guardian_participant_event_id: gpe.id),
                           method: :post,
                           class: "cs-btn cs-btn-link" %>
-                      <% if (portal_url = gpe.portal_url) %>
+                      <%# Asks the link's own rule, not just the page's: people can also open this page for their own registration. %>
+                      <% if !policy(@participant_event).guardian_portal_link? %>
+                      <% elsif (portal_url = gpe.portal_url) %>
                         <button type="button"
                                 data-controller="clipboard"
                                 data-clipboard-content-value="<%= portal_url %>"
@@ -400,7 +402,7 @@
                           Copy portal link
                         </button>
                       <% else %>
-                        <%# No working link (none minted, or its window lapsed): a page view must not write, so the click makes or revives one. %>
+                        <%# No working link (none minted, or its window lapsed): a page view must not write, so the click makes a new one. %>
                         <%= button_to "Copy portal link",
                             guardian_portal_link_admin_event_participant_path(current_event, @participant_event, guardian_participant_event_id: gpe.id),
                             method: :post,
@@ -415,7 +417,7 @@
             <p class="cs-muted">No guardians linked.</p>
           <% end %>
 
-          <% if can_view_participant_pii? %>
+          <% if can_view_participant_pii? && !current_user.staffing_own_registration?(@participant_event.participant) %>
           <div class="mt-4 border-2 border-dashed border-orange-400 rounded-lg p-4">
             <h3 class="cs-h3 mb-3">Link guardian (admin)</h3>
             <%= form_with url: link_guardian_admin_event_participant_path(current_event, @participant_event), method: :post, local: true, html: { novalidate: true }, data: { controller: "phone-input cs-form-validation" } do |f| %>
@@ -502,7 +504,15 @@
                 </button>
               </div>
               <% if @participant_event.complete? %>
-                <% if current_event.slack_channel_id.present? %>
+                <% if current_event.slack_channel_id.present? && policy(current_event).sync_slack_channel? && @participant_event.participant_banned? %>
+                  <p class="cs-muted mb-3">Banned from events, so Attend doesn't add them to the Slack channel.</p>
+                  <%= button_to "Invite to channel anyway",
+                      invite_to_slack_channel_admin_event_participant_path(current_event, @participant_event),
+                      method: :post,
+                      params: { include_banned: "1" },
+                      form: { data: { turbo_confirm: "This person is banned from events. Add them to the Slack channel anyway?" } },
+                      class: "cs-btn" %>
+                <% elsif current_event.slack_channel_id.present? %>
                   <%= button_to "Invite to channel",
                       invite_to_slack_channel_admin_event_participant_path(current_event, @participant_event),
                       method: :post,
@@ -554,7 +564,7 @@
               <% @scans.each do |scan| %>
                 <li class="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0">
                   <div>
-                    <div class="font-bold"><%= scan.user.display_name_or_fallback %></div>
+                    <div class="font-bold"><%= worker_name(scan.user) %></div>
                     <div class="cs-small cs-muted"><%= scan.scan_context.name %> · <%= cs_absolute_time_tag(scan.scanned_at) %></div>
                   </div>
                   <span class="cs-small cs-muted shrink-0"><%= cs_relative_time(scan.scanned_at) %></span>

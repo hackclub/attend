@@ -1,5 +1,8 @@
 module Support
   class TicketsController < Admin::BaseController
+    include TicketAuditing
+    include ServesPrivateFiles
+
     before_action :skip_require_event
     before_action :set_ticket, only: %i[show close reopen assign set_event set_subject merge]
     after_action :verify_authorized
@@ -15,6 +18,7 @@ module Support
       authorize Ticket
       # subject is in every row (_ticket_row), so it's preloaded with the rest.
       @tickets = filtered_tickets.includes(:event, :assigned_to, :subject)
+      @visible_contact_ids = visible_contact_ids(@tickets)
       @assignees = assignee_options
       @filtering = ticket_filter_params.any?
     end
@@ -26,15 +30,10 @@ module Support
       @message = TicketMessage.new
       @note = Note.new
 
-      @matching_participants = @ticket.matching_participants
-      @matching_guardians = @ticket.matching_guardians
+      @matching_participants, @matching_guardians = matching_contacts
       @linked_participants = @ticket.event ? @ticket.linked_participants_for_event : @ticket.all_linked_participants
-
-      unless current_user.global_admin?
-        staffed = current_user.support_staff_event_ids
-        @matching_participants = @matching_participants.select { |p| p.events.any? { |e| staffed.include?(e.id) } }
-        @matching_guardians = @matching_guardians.select { |g| g.participant_events.any? { |pe| staffed.include?(pe.event_id) } }
-      end
+      visible_ids = Ticket.contacts_visible_to(current_user)["Participant"].where(id: @linked_participants).pluck(:id)
+      @linked_participants = @linked_participants.select { |participant| visible_ids.include?(participant.id) }
 
       @previous_tickets = policy_scope(Ticket)
                             .unmerged
@@ -44,6 +43,17 @@ module Support
                             .limit(10)
 
       @merged_sources = @ticket.merged_tickets.includes(:merged_by).order(:merged_at)
+    end
+
+    # A photo or file sent in one of the ticket's messages.
+    def attachment
+      @ticket = Ticket.find(params[:ticket_id])
+      authorize @ticket, :show?
+
+      attachment = ActiveStorage::Attachment
+        .where(record: @ticket.ticket_messages.to_a, name: "media")
+        .find(params[:id])
+      send_private_file(attachment, disposition: attachment.image? ? "inline" : "attachment")
     end
 
     def bulk_close
@@ -93,7 +103,15 @@ module Support
 
     def assign
       authorize @ticket, :update?
-      @ticket.update!(assigned_to_id: params[:user_id].presence)
+
+      if params[:user_id].present?
+        assignee = User.find_by(id: params[:user_id])
+        unless assignee && TicketPolicy.new(assignee, @ticket).update?
+          return redirect_to support_ticket_path(@ticket), alert: "You can only assign tickets to someone who can open them."
+        end
+      end
+
+      @ticket.update!(assigned_to: assignee)
 
       respond_to do |format|
         format.turbo_stream
@@ -118,7 +136,12 @@ module Support
       return reject_unstaffed_event unless can_link_ticket_to_event_id?(params[:event_id].presence)
 
       if params[:subject_type].present? && params[:subject_id].present?
-        updates = { subject_type: params[:subject_type], subject_id: params[:subject_id] }
+        contact = matching_contacts.flatten.find { |c| c.class.name == params[:subject_type] && c.id == params[:subject_id] }
+        unless contact && (params[:event_id].blank? || contact.participant_events.any? { |pe| pe.event_id == params[:event_id] })
+          return redirect_to support_ticket_path(@ticket), alert: "That contact doesn't match this ticket."
+        end
+
+        updates = { subject: contact }
         updates[:event_id] = params[:event_id] if params[:event_id].present?
         @ticket.update!(updates)
       else
@@ -147,6 +170,16 @@ module Support
     end
 
     private
+
+    # The participants and guardians with this ticket's number that the viewer
+    # may link it to.
+    def matching_contacts
+      contacts = [ @ticket.matching_participants, @ticket.matching_guardians ]
+      return contacts.map(&:to_a) if current_user.global_admin?
+
+      staffed = current_user.support_staff_event_ids
+      contacts.map { |matches| matches.select { |c| c.participant_events.any? { |pe| staffed.include?(pe.event_id) } } }
+    end
 
     def redirect_to_merge_root
       root = @ticket.merge_root
@@ -190,12 +223,13 @@ module Support
       return scope if query.blank?
 
       pattern = "%#{ActiveRecord::Base.sanitize_sql_like(query)}%"
-      participants = Participant.where(
+      contacts = Ticket.contacts_visible_to(current_user)
+      participants = contacts["Participant"].where(
         "legal_first_name ILIKE :name OR legal_last_name ILIKE :name OR preferred_name ILIKE :name " \
         "OR (legal_first_name || ' ' || legal_last_name) ILIKE :name",
         name: pattern
       ).select(:id)
-      guardians = Guardian.where(
+      guardians = contacts["Guardian"].where(
         "legal_first_name ILIKE :name OR legal_last_name ILIKE :name " \
         "OR (legal_first_name || ' ' || legal_last_name) ILIKE :name",
         name: pattern
@@ -205,9 +239,17 @@ module Support
            .or(scope.where(subject_type: "Guardian", subject_id: guardians))
     end
 
+    # Ids are UUIDs, so participants and guardians can share one set.
+    def visible_contact_ids(tickets)
+      Ticket.contacts_visible_to(current_user).flat_map do |type, contacts|
+        contacts.where(id: tickets.select { |ticket| ticket.subject_type == type }.map(&:subject_id)).pluck(:id)
+      end.to_set
+    end
+
     def assignee_options
       ids = policy_scope(Ticket).where.not(assigned_to_id: nil).distinct.pluck(:assigned_to_id)
-      User.where(id: ids).sort_by { |user| user.display_name_or_fallback.to_s.downcase }
+      User.where(id: ids).map { |user| [ Ticket.worker_name_for(user, current_user), user.id ] }
+          .sort_by { |name, _id| name.to_s.downcase }
     end
 
     def ticket_filter_params

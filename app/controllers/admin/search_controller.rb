@@ -17,16 +17,12 @@ module Admin
     private
 
     def search_participants_fuzzy(query)
-      scope = if current_user.global_admin?
-        Participant.all
-      else
-        Participant.joins(:participant_events)
-                   .where(participant_events: { event_id: current_user.assigned_event_ids })
-                   .distinct
-      end
+      visible_events = current_user.participant_viewer_events
+      scope = participants_at(visible_events)
 
       exact_matches = if (phone = phone_query_e164(query))
-        scope.where(phone: phone).limit(10).to_a
+        # Not matching on a number the role can't see, as for guardians below.
+        participants_at(contact_details_events).where(phone: phone).limit(10).to_a
       elsif (slack_id = slack_id_query(query))
         scope.where("UPPER(participants.slack_user_id) = ?", slack_id).limit(10).to_a
       else
@@ -59,15 +55,10 @@ module Admin
         .order("relevance DESC")
         .limit(10)
 
-      visible_event_ids = current_user.global_admin? ? nil : current_user.assigned_event_ids
-
       participants = (exact_matches + participants.to_a).uniq(&:id).first(10)
 
       participants.flat_map do |p|
-        pe_scope = p.participant_events.includes(:event)
-        pe_scope = pe_scope.where(event_id: visible_event_ids) if visible_event_ids
-
-        pe_scope.map do |pe|
+        p.participant_events.where(event: visible_events).includes(:event).map do |pe|
           next unless pe.event
 
           {
@@ -81,15 +72,18 @@ module Admin
       end.compact.first(10)
     end
 
+    def participants_at(events)
+      return Participant.all if current_user.global_admin?
+
+      Participant.joins(:participant_events).where(participant_events: { event_id: events.select(:id) }).distinct
+    end
+
     # Parents and guardians by email or name, one row per child registration so
     # the result opens the participant they're attached to. Guardian contact
     # details are hidden from PII-restricted roles, so those events are left
     # out entirely rather than matching on an email the role can't see.
     def search_guardians(query)
       return [] if query.length < 3
-
-      event_ids = guardian_searchable_event_ids
-      return [] if event_ids == []
 
       like = "%#{ActiveRecord::Base.sanitize_sql_like(query)}%"
       scope = GuardianParticipantEvent
@@ -100,7 +94,7 @@ module Admin
           "OR unaccent(CONCAT(guardians.legal_first_name, ' ', guardians.legal_last_name)) ILIKE unaccent(:like)",
           like: like
         )
-      scope = scope.where(participant_events: { event_id: event_ids }) if event_ids
+      scope = scope.where(participant_events: { event_id: contact_details_events.select(:id) }) unless current_user.global_admin?
 
       scope
         .includes(:guardian, participant_event: [ :participant, :event ])
@@ -121,14 +115,14 @@ module Admin
         end
     end
 
-    # nil means every event (global admins).
-    def guardian_searchable_event_ids
-      return nil if current_user.global_admin?
+    # The events whose participants this person sees with their contact details:
+    # User#participant_viewer_events without those they're only PII-restricted on.
+    def contact_details_events
+      return Event.all if current_user.global_admin?
 
-      unrestricted = current_user.event_role_assignments
-        .where.not(role: EventRoleAssignment::PII_RESTRICTED_ROLES)
-        .pluck(:event_id)
-      (unrestricted + (current_user.assigned_event_ids & current_user.series_event_ids)).uniq
+      roles = User::PARTICIPANT_VIEWER_ROLES - EventRoleAssignment::PII_RESTRICTED_ROLES
+      Event.where(id: current_user.event_role_assignments.where(role: roles).select(:event_id))
+           .or(Event.where(id: current_user.series_event_ids))
     end
 
     # `phone` is encrypted deterministically, so it can't participate in the

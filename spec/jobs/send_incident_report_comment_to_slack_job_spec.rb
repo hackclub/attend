@@ -19,6 +19,23 @@ RSpec.describe SendIncidentReportCommentToSlackJob, :slack_requests do
     expect(body["text"]).to include("Made-up private note")
   end
 
+  it "shows a comment as typed, not as Slack links or mentions" do
+    comment = report.comments.create!(user: admin, body: "<!here> look")
+
+    described_class.perform_now(comment.id)
+
+    expect(slack_call_body("chat.postMessage")["text"]).to include("&lt;!here&gt; look")
+  end
+
+  it "posts nothing under an old post in the fire department's channel" do
+    report.update_columns(slack_channel_id: SendIncidentReportToFireDepartmentJob.channel_id)
+    comment = report.comments.create!(user: admin, body: "Made-up private note")
+
+    described_class.perform_now(comment.id)
+
+    expect(slack_call_body("chat.postMessage")).to be_nil
+  end
+
   context "under a Work Object post" do
     before { report.update_columns(slack_work_object: true) }
 

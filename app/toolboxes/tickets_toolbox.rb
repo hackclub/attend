@@ -45,7 +45,13 @@ class TicketsToolbox < ApplicationToolbox
   def assign
     @ticket = Ticket.find(params[:ticket_id])
     authorize! @ticket, :assign?
-    @ticket.update!(assigned_to_id: params[:user_id].presence)
+    if params[:user_id].present?
+      assignee = User.find_by(id: params[:user_id])
+      unless assignee && TicketPolicy.new(assignee, @ticket).update?
+        halt error: "Tickets can only be assigned to someone who can open them."
+      end
+    end
+    @ticket.update!(assigned_to: assignee)
     render json: serialize_ticket(@ticket)
   end
 
@@ -101,7 +107,7 @@ class TicketsToolbox < ApplicationToolbox
       channel: t.channel,
       phone_number: t.phone_number,
       event: t.event&.name,
-      assigned_to: t.assigned_to&.display_name_or_fallback,
+      assigned_to: t.assignee_name_for(current_user),
       last_message_at: t.last_message_at,
       merged_into: t.merged_into_id,
       url: ticket_url(t)
@@ -109,8 +115,8 @@ class TicketsToolbox < ApplicationToolbox
     return base unless full
 
     base.merge(
-      subject: t.subject ? { type: t.subject_type, id: t.subject_id } : nil,
-      messages: t.ticket_messages.order(:created_at).map { |m|
+      subject: t.subject && t.contact_visible_to?(current_user) ? { type: t.subject_type, id: t.subject_id } : nil,
+      messages: t.ticket_messages.for_support.order(:created_at).map { |m|
         { direction: m.direction, body: m.body, channel: m.channel,
           from: m.user&.display_name_or_fallback, at: m.created_at, status: m.twilio_status }
       }

@@ -35,6 +35,15 @@ RSpec.describe Exports::CsvBuilder, fiat_registrations: true do
     expect(rows.last).to eq([ "Yes", "2026-07-10" ])
   end
 
+  it "writes text that looks like a formula as text, and phone numbers as they are" do
+    participant = create(:participant, preferred_name: "=1+1", phone: "+14155550132")
+    create(:participant_event, event: event, participant: participant)
+
+    rows, = build_csv(columns: %w[participant.preferred_name participant.phone])
+
+    expect(rows.last).to eq([ "'=1+1", "+14155550132" ])
+  end
+
   describe "filters" do
     before do
       @complete = create(:participant_event, :checked_in, event: event, status: "complete")

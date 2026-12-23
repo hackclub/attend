@@ -79,9 +79,11 @@
     </div>
     <div class="cs-container-body">
       <nav class="cs-quick-actions" aria-label="Quick actions">
-        <%= quick_action.call("Check-ins", admin_event_scans_path(@event), :check_ins, :red) %>
+        <% if policy(@event).view_participants? %>
+          <%= quick_action.call("Check-ins", admin_event_scans_path(@event), :check_ins, :red) %>
+        <% end %>
         <%= quick_action.call("Participants", admin_event_participants_path(@event), :participants, :indigo) %>
-        <% if @event.travel_enabled? %>
+        <% if @event.travel_enabled? && policy(@event).view_participants? %>
           <%= quick_action.call("Travel calendar", admin_event_travel_path(@event), :travel, :sky) %>
         <% end %>
         <% if @event.accommodation_enabled? %>
@@ -90,8 +92,8 @@
         <%= quick_action.call("Incidents", admin_event_incidents_path(@event), :incidents, :amber) %>
         <%= quick_action.call("Messages", admin_event_messages_path(@event), :messages, :purple) %>
         <%= quick_action.call("Exports", admin_event_exports_path(@event), :exports, :green) %>
-        <%# Same gate as AuditLogsController#require_audit_access and the side nav. %>
-        <% if current_user.global_admin? || current_user.event_role_assignments.exists?(role: :event_admin) %>
+        <%# Same gate as the audit log's own list, and the side nav. %>
+        <% if current_user.event_admin_for?(@event) %>
           <%= quick_action.call("Audit log", admin_audit_logs_path(event_id: @event.id), :event_audit, :grey) %>
         <% end %>
       </nav>
@@ -104,7 +106,7 @@
       <h2 class="cs-h2">Overview</h2>
     </div>
     <div class="cs-container-body">
-      <dl class="cs-kv cs-kv-4 cs-kv-divided">
+      <dl class="cs-kv <%= @high_support_participants ? "cs-kv-4" : "cs-kv-3" %> cs-kv-divided">
         <div>
           <dt class="cs-kv-label">Total participants</dt>
           <dd><%= link_to @total_participants, admin_event_participants_path(@event), class: "cs-kv-value-lg block" %></dd>
@@ -112,17 +114,19 @@
             <%= @display_status_counts["Complete"] || 0 %> complete · <%= awaiting_count %> in progress
           </dd>
         </div>
-        <div>
-          <dt class="cs-kv-label">High support</dt>
-          <dd class="cs-kv-value-lg"><%= @high_support_participants.count %></dd>
-          <dd class="cs-kv-value cs-small">
-            <% if @high_support_participants.any? %>
-              <%= cs_status(:warning, "Participants flagged for support") %>
-            <% else %>
-              <span class="cs-secondary">Participants flagged for support</span>
-            <% end %>
-          </dd>
-        </div>
+        <% if @high_support_participants %>
+          <div>
+            <dt class="cs-kv-label">High support</dt>
+            <dd class="cs-kv-value-lg"><%= @high_support_participants.count %></dd>
+            <dd class="cs-kv-value cs-small">
+              <% if @high_support_participants.any? %>
+                <%= cs_status(:warning, "Participants flagged for support") %>
+              <% else %>
+                <span class="cs-secondary">Participants flagged for support</span>
+              <% end %>
+            </dd>
+          </div>
+        <% end %>
         <div>
           <dt class="cs-kv-label">Pending consents</dt>
           <dd class="cs-kv-value-lg"><%= @consent_stats[:pending] %></dd>
@@ -170,7 +174,9 @@
           <div class="cs-container-header">
             <h2 class="cs-h2">Travel overview</h2>
             <div class="cs-actions">
-              <%= link_to "Travel calendar", admin_event_travel_path(@event), class: "cs-btn" %>
+              <% if policy(@event).view_participants? %>
+                <%= link_to "Travel calendar", admin_event_travel_path(@event), class: "cs-btn" %>
+              <% end %>
             </div>
           </div>
           <div class="cs-container-body">
@@ -266,7 +272,7 @@
 
     <div class="cs-stack">
       <%# High support participants %>
-      <% if @high_support_participants.any? %>
+      <% if @high_support_participants.present? %>
         <section class="cs-container">
           <div class="cs-container-header cs-container-header-divided">
             <h2 class="cs-h2">High support participants <span class="cs-counter">(<%= @high_support_participants.count %>)</span></h2>
@@ -296,9 +302,11 @@
       <section class="cs-container">
         <div class="cs-container-header cs-container-header-divided">
           <h2 class="cs-h2">Recent activity</h2>
-          <div class="cs-actions">
-            <%= link_to "View all", admin_audit_logs_path(event_id: @event.id), class: "cs-btn cs-btn-link" %>
-          </div>
+          <% if current_user.event_admin_for?(@event) %>
+            <div class="cs-actions">
+              <%= link_to "View all", admin_audit_logs_path(event_id: @event.id), class: "cs-btn cs-btn-link" %>
+            </div>
+          <% end %>
         </div>
         <% if @recent_activity.any? %>
           <div class="cs-table-wrap max-h-96 overflow-y-auto">
@@ -379,7 +387,7 @@
             <% @event_role_assignments.limit(5).each do |assignment| %>
               <tr>
                 <td class="whitespace-nowrap">
-                  <div class="font-bold"><%= assignment.user.display_name_or_fallback %></div>
+                  <div class="font-bold"><%= worker_name(assignment.user, @event) %></div>
                   <div class="cs-small cs-secondary"><%= assignment.user.email %></div>
                 </td>
                 <td class="whitespace-nowrap"><%= cs_badge(assignment.role.titleize, role_badge_colors[assignment.role]) %></td>

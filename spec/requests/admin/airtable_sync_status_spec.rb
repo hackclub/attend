@@ -11,6 +11,7 @@ RSpec.describe "Admin::Integrations Airtable sync status", type: :request do
       airtable_sync_source_id: "sncTest",
       airtable_sync_table_id: "tblTest",
       airtable_api_key: "key-test",
+      airtable_config_updated_by: global_admin,
       config: { "airtable_base_id" => "app-test" },
       **attrs
     )

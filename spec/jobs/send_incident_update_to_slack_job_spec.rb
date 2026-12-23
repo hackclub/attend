@@ -13,6 +13,13 @@ RSpec.describe SendIncidentUpdateToSlackJob do
     expect(slack).to have_received(:send_to_channel).with(hash_including(thread_ts: "1700000000.000100"))
   end
 
+  it "shows edited text as typed, not as Slack links or mentions" do
+    described_class.perform_now(incident.id, user.id, { "summary" => [ "Before", "<!here> now" ] })
+
+    expect(slack).to have_received(:send_to_channel)
+      .with(hash_including(text: a_string_including("&lt;!here&gt; now").and(satisfy { |text| text.exclude?("<!here>") })))
+  end
+
   it "posts nothing when no change is one it describes" do
     changes = { "occurred_at" => [ Time.utc(2026, 7, 12, 9, 30), Time.utc(2026, 7, 12, 13, 30) ] }
 

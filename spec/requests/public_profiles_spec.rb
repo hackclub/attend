@@ -8,7 +8,7 @@ RSpec.describe "Public profiles", type: :request do
 
   let(:participant) do
     create(:participant, legal_first_name: "Grace", legal_last_name: "Hopper",
-                         pronouns: "she/her",
+                         preferred_name: "Amazing Grace", pronouns: "she/her",
                          public_profile_enabled: true, public_profile_bio: "I love hackathons!")
   end
 
@@ -22,17 +22,43 @@ RSpec.describe "Public profiles", type: :request do
       get public_profile_path(slug: participant.public_profile_slug)
 
       expect(response).to have_http_status(:ok)
-      expect(response.body).to include("Grace Hopper")
-      expect(response.body).to include("she/her")
+      expect(response.body).to include("Amazing Grace")
       expect(response.body).to include("I love hackathons!")
       expect(response.body).to include('<meta name="robots" content="noindex, nofollow">')
+    end
+
+    it "shows pronouns only to someone who chose to show them" do
+      get public_profile_path(slug: participant.public_profile_slug)
+      expect(response.body).not_to include("she/her")
+
+      participant.update!(public_profile_show_pronouns: true)
+      get public_profile_path(slug: participant.public_profile_slug)
+      expect(response.body).to include("she/her")
+    end
+
+    it "never falls back to the legal name" do
+      participant.update_columns(preferred_name: nil)
+
+      get public_profile_path(slug: participant.public_profile_slug)
+
+      expect(response.body).to include("Hack Clubber")
+      expect(response.body).not_to include("Hopper")
+    end
+
+    it "shows the name chosen for the page over the preferred one" do
+      participant.update!(public_profile_name: "Ace")
+
+      get public_profile_path(slug: participant.public_profile_slug)
+
+      expect(response.body).to include("Ace</h1>")
+      expect(response.body).not_to include("Amazing Grace")
     end
 
     it "resolves uppercase slugs from pasted links" do
       get "/p/#{participant.public_profile_slug.upcase}"
 
       expect(response).to have_http_status(:ok)
-      expect(response.body).to include("Grace Hopper")
+      expect(response.body).to include("Amazing Grace")
     end
 
     it "404s for unknown slugs" do
@@ -89,6 +115,20 @@ RSpec.describe "Public profiles", type: :request do
       expect(response.body).not_to include("Undisclosed Summit")
     end
 
+    it "leaves out a staff place the person hasn't confirmed until they do" do
+      user = create(:user)
+      participant.update!(user: user)
+      place = create(:event_role_assignment, user: user, event: past_event(name: "Unasked Summit"), pending_acceptance: true)
+
+      get public_profile_path(slug: participant.public_profile_slug)
+      expect(response.body).not_to include("Unasked Summit")
+
+      place.update!(pending_acceptance: false)
+
+      get public_profile_path(slug: participant.public_profile_slug)
+      expect(response.body).to include("Unasked Summit")
+    end
+
     it "shows an event attended and staffed once, with both counted" do
       user = create(:user)
       participant.update!(user: user)
@@ -116,12 +156,43 @@ RSpec.describe "Public profiles", type: :request do
     it "only shows the headshot when the participant opted in" do
       participant.headshot.attach(io: StringIO.new(PNG_BYTES), filename: "headshot.png", content_type: "image/png")
 
+      photo_path = public_profile_photo_path(slug: participant.public_profile_slug)
       get public_profile_path(slug: participant.public_profile_slug)
-      expect(response.body).not_to include("headshot.png")
+      expect(response.body).not_to include(photo_path)
+      get photo_path
+      expect(response).to have_http_status(:not_found)
 
       participant.update!(public_profile_show_photo: true)
       get public_profile_path(slug: participant.public_profile_slug)
-      expect(response.body).to include("headshot.png")
+      expect(response.body).to include(photo_path)
+      expect(response.body).not_to include("headshot.png")
+      get photo_path
+      expect(response).to have_http_status(:ok)
+      expect(response.media_type).to eq("image/jpeg")
+
+      participant.update!(public_profile_enabled: false)
+      get photo_path
+      expect(response).to have_http_status(:not_found)
+    end
+
+    it "leaves out what the camera wrote into the photo, and has no link to the original" do
+      original = Vips::Image.black(600, 600, bands: 3).copy(interpretation: :srgb).mutate do |image|
+        image.set_type!(GObject::GSTR_TYPE, "exif-ifd0-Model", "Camera 1234")
+      end.jpegsave_buffer
+      expect(original).to include("Camera 1234".b)
+
+      participant.update!(public_profile_show_photo: true)
+      participant.public_profile_photo.attach(io: StringIO.new(original), filename: "photo.jpg", content_type: "image/jpeg")
+
+      get public_profile_photo_path(slug: participant.public_profile_slug)
+      expect(response).to have_http_status(:ok)
+      expect(response.body.b).not_to include("Camera 1234".b)
+      copy = Vips::Image.new_from_buffer(response.body, "")
+      expect(copy.size).to eq([ 400, 400 ])
+      expect(copy.get_fields.grep(/exif/)).to be_empty
+
+      get Rails.application.routes.url_helpers.rails_storage_proxy_path(participant.public_profile_photo, only_path: true)
+      expect(response).to have_http_status(:not_found)
     end
 
     it "works logged out and logged in" do
@@ -182,13 +253,13 @@ RSpec.describe "Public profiles", type: :request do
 
     it "prefers the uploaded profile photo over the headshot" do
       participant.update!(public_profile_show_photo: true)
-      participant.headshot.attach(io: StringIO.new(PNG_BYTES), filename: "headshot.png", content_type: "image/png")
-      participant.public_profile_photo.attach(io: StringIO.new(PNG_BYTES), filename: "just-for-public.png", content_type: "image/png")
+      black, white = [ 0, 255 ].map { |shade| (Vips::Image.black(10, 10, bands: 3) + shade).cast(:uchar).copy(interpretation: :srgb).pngsave_buffer }
+      participant.headshot.attach(io: StringIO.new(black), filename: "headshot.png", content_type: "image/png")
+      participant.public_profile_photo.attach(io: StringIO.new(white), filename: "just-for-public.png", content_type: "image/png")
 
-      get public_profile_path(slug: participant.public_profile_slug)
+      get public_profile_photo_path(slug: participant.public_profile_slug)
 
-      expect(response.body).to include("just-for-public.png")
-      expect(response.body).not_to include("headshot.png")
+      expect(Vips::Image.new_from_buffer(response.body, "").avg).to be > 250
     end
   end
 end

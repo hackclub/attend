@@ -1,6 +1,7 @@
 # Builds an Anki deck (.apkg) of confirmed attendees for an event and uploads
 # it to the app's active storage service (R2 in production), printing a signed
-# download URL.
+# download URL. The deck holds attendees' photos, names and home towns, so the
+# URL works for a few minutes only and the file is deleted within the hour.
 #
 # Works in the prod console with zero extra gems: sqlite is driven through
 # ruby's stdlib Fiddle against the system libsqlite3, and the zip comes from
@@ -182,6 +183,9 @@ module AnkiDeck
 
   # --- main ------------------------------------------------------------------
 
+  LINK_LIFETIME = 10.minutes
+  FILE_LIFETIME = 1.hour
+
   def run!(slug)
     event = Event.find_by(slug: slug)
     raise "no event with slug #{slug.inspect} (have: #{Event.pluck(:slug).join(', ')})" unless event
@@ -238,12 +242,14 @@ module AnkiDeck
         content_type: "application/octet-stream"
       )
 
+      ActiveStorage::PurgeJob.set(wait: FILE_LIFETIME).perform_later(blob)
+
       url = begin
-        blob.url(expires_in: 7.days)
+        blob.url(expires_in: LINK_LIFETIME)
       rescue ArgumentError, NoMethodError
         # Disk service (dev) needs url_options
         ActiveStorage::Current.url_options = { host: "localhost", port: 3000, protocol: "http" }
-        blob.url(expires_in: 7.days)
+        blob.url(expires_in: LINK_LIFETIME)
       end
 
       puts
@@ -253,10 +259,10 @@ module AnkiDeck
         skipped.each { |s| puts "  - #{s}" }
       end
       puts
-      puts "download (valid 7 days):"
+      puts "download (valid #{LINK_LIFETIME.inspect}):"
       puts url
       puts
-      puts "cleanup later with: ActiveStorage::Blob.find_signed(#{blob.signed_id.inspect}).purge"
+      puts "deletes itself in #{FILE_LIFETIME.inspect}; delete it now with: ActiveStorage::Blob.find(#{blob.id.inspect}).purge"
 
       { blob: blob, url: url, cards: cards.size, skipped: skipped }
     end

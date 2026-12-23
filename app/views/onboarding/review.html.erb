@@ -296,7 +296,7 @@
             </div>
             <div>
               <dt class="portal-hint">Phone</dt>
-              <dd class="portal-body"><%= gpe.guardian&.phone.presence || "—" %></dd>
+              <dd class="portal-body"><%= guardian_phone_for_participant(gpe) || "—" %></dd>
             </div>
           </dl>
         <% end %>

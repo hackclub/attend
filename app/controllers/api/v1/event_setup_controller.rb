@@ -58,6 +58,15 @@ module Api
 
       private
 
+      # The waivers step edits the same DocuSeal templates as the integrations
+      # page, so signed-in staff are held to that page's bar, as they are in
+      # the web wizard (Admin::EventSetupController).
+      def authorize_event_access!
+        return super unless action_name == "waivers"
+
+        authorize @event, :manage_integrations?
+      end
+
       def configure_default_waivers
         results = { "waiver" => Docuseal::DefaultTemplateSetup.new(@event).call("waiver") }
         if @event.freedom_waivers_enabled?

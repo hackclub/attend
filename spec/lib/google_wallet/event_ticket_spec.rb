@@ -32,6 +32,24 @@ RSpec.describe GoogleWallet::EventTicket do
     end
   end
 
+  describe "the check-in code" do
+    def object
+      described_class.new(ParticipantEvent.find(participant_event.id)).send(:ticket_object).attributes
+    end
+
+    it "is on the pass only while the registration is confirmed" do
+      # Building the object only needs an issuer id; CI has no wallet credentials.
+      allow(GoogleWallet).to receive(:configuration).and_return(instance_double(GoogleWallet::Configuration, issuer_id: "1234567890"))
+
+      complete_registration(participant_event)
+      expect(object).to include(state: "ACTIVE", barcode: a_hash_including(value: CheckinCode.for(participant_event)))
+
+      participant_event.set_by_staff!(:rejected)
+      expect(object).to include(state: "INACTIVE")
+      expect(object).not_to include(:barcode)
+    end
+  end
+
   describe "#hero_image_url" do
     it "falls back to the default banner when the event has none" do
       expect(ticket.send(:hero_image_url)).to eq(described_class::HERO_IMAGE_URL)

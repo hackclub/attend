@@ -45,7 +45,7 @@ class RegistrationCorrectionMailer < ApplicationMailer
 
     mail(
       to: @participant.email,
-      from: "Hack Club #{@event_name} <#{@support_email}>",
+      from: email_address_with_name(@support_email, "Hack Club #{@event_name}"),
       subject: "More information needed for your #{@event_name} registration",
       reply_to: @support_email
     )
@@ -75,7 +75,7 @@ class RegistrationCorrectionMailer < ApplicationMailer
 
     mail(
       to: @participant.email,
-      from: "Hack Club #{@event_name} <#{@support_email}>",
+      from: email_address_with_name(@support_email, "Hack Club #{@event_name}"),
       subject: "Your #{@event_name} #{@request_label} was approved",
       reply_to: @support_email
     )

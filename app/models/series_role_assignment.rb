@@ -1,4 +1,6 @@
 class SeriesRoleAssignment < ApplicationRecord
+  include AwaitsAcceptance
+
   self.implicit_order_column = "created_at"
 
   has_paper_trail
@@ -40,6 +42,36 @@ class SeriesRoleAssignment < ApplicationRecord
       ]
     }
   }.freeze
+
+  # What removing a member took with it.
+  Removal = Data.define(:event_roles, :api_tokens)
+
+  # Takes this person off the series for good, along with what membership gave
+  # them on its events: the event_admin role they hold on each one they
+  # created, which the event's staff page says is inherited from the series,
+  # and the API keys they issued for the series or its events. Other event
+  # roles were given by hand, so those stay. A global admin keeps their keys,
+  # as they could issue them anyway.
+  #
+  # `keep_earlier_roles` spares the event_admin roles they had confirmed before
+  # this membership existed, for someone declining it: it didn't give them
+  # those. Keys for those events stay with the roles.
+  def remove!(keep_earlier_roles: false)
+    transaction do
+      destroy!
+
+      events = event_series.events.to_a
+      event_roles = user.event_role_assignments.event_admin.where(event: events).to_a
+      event_roles.reject! { |role| !role.pending_acceptance? && role.created_at < created_at } if keep_earlier_roles
+      event_roles.each(&:destroy!)
+      api_tokens = events.flat_map { |event| event.revoke_api_tokens_issued_by_former_admin!(user) }
+      unless user.global_admin?
+        api_tokens += event_series.series_api_tokens.active.where(user: user).to_a.each(&:revoke!)
+      end
+
+      Removal.new(event_roles: event_roles, api_tokens: api_tokens)
+    end
+  end
 
   validates :role, presence: true
   validates :user_id, presence: true, uniqueness: { scope: :event_series_id }
