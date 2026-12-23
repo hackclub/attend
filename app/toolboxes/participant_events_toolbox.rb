@@ -36,6 +36,7 @@ class ParticipantEventsToolbox < ApplicationToolbox
       onboarding_completed_at: pe.onboarding_completed_at,
       onboarding_step: pe.onboarding_step,
       checked_in_at: pe.check_in_time,
+      freedom_waiver: freedom_waiver_state(pe),
       guardians: pe.guardian_participant_events.includes(:guardian).map { |gpe|
         { name: person_name(gpe.guardian&.full_name), primary: gpe.is_primary_guardian, status: gpe.status }
       },
@@ -394,6 +395,18 @@ class ParticipantEventsToolbox < ApplicationToolbox
       url: registration_url(pe),
       public_profile_url: public_profile_url(p)
     }
+  end
+
+  # Whether the freedom waiver was granted, which its consent can't say: a
+  # guardian can sign one to refuse. Held to whoever the scanner shows it to.
+  def freedom_waiver_state(pe)
+    return "not_used" unless pe.event.freedom_waivers_enabled?
+
+    info = pe.safeguarding_info
+    visible = SafeguardingInfoPolicy.new(current_user, info || SafeguardingInfo.new(participant_event: pe)).show_full_details?
+    return "hidden" unless visible
+
+    info&.freedom_waiver_granted? ? "granted" : "not_granted"
   end
 
   def serialize_travel(t)

@@ -23,6 +23,57 @@ RSpec.describe ParticipantEventsToolbox do
     toolbox
   end
 
+  describe "#show freedom waiver" do
+    let(:global_admin) { create(:user, global_role: "global_admin") }
+    let(:pe) { create(:participant_event, event: event) }
+
+    def freedom_waiver(actor)
+      toolbox = described_class.new(params: { "participant_event_id" => pe.id })
+      allow(toolbox).to receive(:current_user).and_return(actor)
+      allow(toolbox).to receive(:authorize!).and_return(true)
+      rendered = nil
+      allow(toolbox).to receive(:render) { |json:| rendered = json }
+      toolbox.show
+      rendered.fetch(:freedom_waiver)
+    end
+
+    def record_waiver(granted)
+      info = pe.safeguarding_info || pe.build_safeguarding_info
+      info.save!
+      info.update_columns(freedom_waiver_granted: granted)
+      pe.reload
+    end
+
+    it "says when the event doesn't use them" do
+      event.update!(freedom_waivers_enabled: false)
+      expect(freedom_waiver(global_admin)).to eq("not_used")
+    end
+
+    context "when the event uses them" do
+      before { event.update!(freedom_waivers_enabled: true) }
+
+      it "says whether it was granted" do
+        record_waiver(true)
+        expect(freedom_waiver(global_admin)).to eq("granted")
+      end
+
+      it "doesn't take a signed refusal for a yes" do
+        create(:consent, participant_event: pe, consent_type: "freedom_waiver", status: "signed")
+        record_waiver(false)
+        expect(freedom_waiver(global_admin)).to eq("not_granted")
+      end
+
+      it "hides it from staff who can't see safeguarding details" do
+        record_waiver(true)
+        ops = create(:user).tap { |u| EventRoleAssignment.create!(user: u, event: event, role: "ops") }
+        lead = create(:user).tap { |u| EventRoleAssignment.create!(user: u, event: event, role: "safeguarding_lead") }
+
+        expect(freedom_waiver(ops)).to eq("hidden")
+        expect(freedom_waiver(lead)).to eq("granted")
+      end
+    end
+  end
+
   describe "#set_status" do
     def run_set_status(pe, status, actor:)
       toolbox = described_class.new(params: { "participant_event_id" => pe.id, "status" => status })
