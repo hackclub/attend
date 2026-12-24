@@ -51,18 +51,13 @@ module Api
         query = params[:q].to_s.strip
         return render json: { results: [] } if query.blank?
 
-        sanitized_like = "%#{ActiveRecord::Base.sanitize_sql_like(query.downcase)}%"
+        # A scanned or pasted participant id finds them too.
+        by_id = Participant.where("CAST(participants.id AS TEXT) LIKE ?", "%#{ActiveRecord::Base.sanitize_sql_like(query.downcase)}%")
         participant_events = @event.participant_events
           .joins(:participant)
-          .includes(:participant, :medical, :dietary, :safeguarding_info, scans: :scan_context)
-          .where(
-            "LOWER(participants.legal_first_name) LIKE :q OR " \
-            "LOWER(participants.legal_last_name) LIKE :q OR " \
-            "LOWER(participants.preferred_name) LIKE :q OR " \
-            "LOWER(participants.email) LIKE :q OR " \
-            "LOWER(CAST(participants.id AS TEXT)) LIKE :q",
-            q: sanitized_like
-          )
+          .merge(Participant.trigram_search(query).or(by_id))
+          .preload(:participant, :medical, :dietary, :safeguarding_info, scans: :scan_context)
+          .order(Arel.sql("#{Participant.trigram_search_rank_sql(query)} DESC"))
           .limit(20)
           .to_a
         preload_invitations_for(participant_events)

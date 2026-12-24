@@ -34,14 +34,7 @@ module Admin
         @participant_events = @participant_events.preload(scans: :scan_context) if current_event.phase_at == :ended
 
         if params[:search].present?
-          search_term = "%#{ActiveRecord::Base.sanitize_sql_like(params[:search])}%"
-          @participant_events = @participant_events.joins(:participant).where(
-            "participants.legal_first_name ILIKE :term OR " \
-            "participants.legal_last_name ILIKE :term OR " \
-            "participants.preferred_name ILIKE :term OR " \
-            "participants.email ILIKE :term",
-            term: search_term
-          )
+          @participant_events = @participant_events.joins(:participant).merge(Participant.trigram_search(params[:search]))
         end
 
         if params[:status].present?
@@ -733,15 +726,9 @@ module Admin
 
       @query = params[:q].to_s.strip
       if @query.present?
-        term = "%#{ActiveRecord::Base.sanitize_sql_like(@query)}%"
         @candidates = Participant
           .where.not(id: @participant.id)
-          .where(
-            "legal_first_name ILIKE :term OR legal_last_name ILIKE :term OR " \
-            "preferred_name ILIKE :term OR email ILIKE :term OR " \
-            "CONCAT(legal_first_name, ' ', legal_last_name) ILIKE :term",
-            term: term
-          )
+          .trigram_search_ranked(@query)
           .includes(:user, participant_events: :event)
           .order(:legal_last_name, :legal_first_name)
           .limit(20)
@@ -1371,14 +1358,7 @@ module Admin
     def apply_table_search(scope)
       return scope unless @search
 
-      term = "%#{ActiveRecord::Base.sanitize_sql_like(@search)}%"
-      scope.joins(:participant).where(
-        "participants.legal_first_name ILIKE :term OR " \
-        "participants.legal_last_name ILIKE :term OR " \
-        "participants.preferred_name ILIKE :term OR " \
-        "participants.email ILIKE :term",
-        term: term
-      )
+      scope.joins(:participant).merge(Participant.trigram_search(@search))
     end
 
     def apply_table_filters(scope)
