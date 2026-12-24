@@ -1,8 +1,7 @@
 FactoryBot.define do
   factory :incident_comment do
-    incident { nil }
-    user { nil }
-    body { "MyText" }
-    new_status { "MyString" }
+    incident
+    user
+    body { "Made-up comment" }
   end
 end

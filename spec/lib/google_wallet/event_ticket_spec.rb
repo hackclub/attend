@@ -1,11 +1,6 @@
 require "rails_helper"
 
 RSpec.describe GoogleWallet::EventTicket do
-  # Banners are validated as real images, so dummy bytes won't attach.
-  ONE_PIXEL_PNG = Base64.decode64(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
-  ).freeze
-
   let(:participant_event) { create(:participant_event) }
   let(:event) { participant_event.event }
   let(:ticket) { described_class.new(participant_event) }
