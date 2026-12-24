@@ -22,6 +22,11 @@ Rails.application.configure do
   config.consider_all_requests_local = true
   config.cache_store = :null_store
 
+  # CI never reads log/test.log, and at debug level writing it (every SQL
+  # statement of every example) is real work, shared by every process of a
+  # parallel run. Locally the full log stays, for debugging a failing spec.
+  config.log_level = :warn if ENV["CI"].present?
+
   # Render exception templates for rescuable exceptions and raise for other exceptions.
   config.action_dispatch.show_exceptions = :rescuable
 

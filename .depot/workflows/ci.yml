@@ -1,8 +1,11 @@
-# Depot CI Migration
-# Source: .github/workflows/ci.yml
+# Depot CI. CodeQL and Brakeman's SARIF upload stay on GitHub Actions
+# (.github/workflows) because they report to GitHub code scanning.
 #
-# Changes made:
-# - Changed GitHub runs-on labels to their Depot equivalents
+# The merge queue and the main-branch ruleset require the checks
+# "CI / lint", "CI / test", "CI / scan_js" and "CI / scan_ruby". "test" is a
+# gate job: it passes only when every job it needs passed, so rspec and the
+# schema/entrypoint/JS checks can run side by side without renaming the
+# required check. Add any new must-pass job to its `needs`.
 
 name: CI
 
@@ -15,12 +18,29 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR makes the old run's result worthless, so stop it rather
+# than let it hold a runner. Merge-queue and main runs get a group of their
+# own (the run id), so they always finish and never queue behind each other.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Booting the app touches the passkit gem, which reads its config straight
+  # from ENV and raises on nil. There are no credentials on a runner, so give
+  # it inert values and two empty cert files (nothing reads their contents
+  # unless a pass is actually generated).
+  PASSKIT_CERTIFICATE_KEY: ci
+  PASSKIT_APPLE_TEAM_IDENTIFIER: CITEAMID
+  PASSKIT_PASS_TYPE_IDENTIFIER: pass.com.example.ci
+  PASSKIT_WEB_SERVICE_HOST: https://ci.invalid
+  PASSKIT_PRIVATE_P12_CERTIFICATE: tmp/ci-certs/certificate.p12
+  PASSKIT_APPLE_INTERMEDIATE_CERTIFICATE: tmp/ci-certs/WWDR.cer
+
 jobs:
   scan_ruby:
-    runs-on: depot-ubuntu-latest # was: ubuntu-latest. Mapped standard GitHub runner to Depot equivalent.
-    permissions:
-      contents: read
-
+    runs-on: depot-ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -38,10 +58,8 @@ jobs:
       # fail CI on unrelated PRs.
 
   scan_js:
-    runs-on: depot-ubuntu-latest # was: ubuntu-latest. Mapped standard GitHub runner to Depot equivalent.
-    permissions:
-      contents: read
-
+    runs-on: depot-ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -49,7 +67,9 @@ jobs:
       # bin/importmap boots the Rails app, which loads ruby-vips and needs the
       # libvips shared library present on the runner.
       - name: Install libvips
-        run: sudo apt-get update && sudo apt-get install -y libvips
+        run: |
+          ldconfig -p | grep -q 'libvips\.so\.42' && exit 0
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libvips
 
       - name: Set up Ruby
         uses: ruby/setup-ruby@v1
@@ -59,10 +79,12 @@ jobs:
       - name: Scan for security vulnerabilities in JavaScript dependencies
         run: bin/importmap audit
 
-  test:
-    runs-on: depot-ubuntu-latest # was: ubuntu-latest. Mapped standard GitHub runner to Depot equivalent.
-    permissions:
-      contents: read
+  # The specs, spread over every core of one big runner with parallel_tests.
+  # One machine and one Postgres beats a matrix of small runners: each extra
+  # runner pays the ~45s of checkout, libvips, Ruby and schema load again.
+  rspec:
+    runs-on: depot-ubuntu-24.04-16
+    timeout-minutes: 15
 
     services:
       postgres:
@@ -74,23 +96,21 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd "pg_isready -U postgres"
-          --health-interval 10s
+          --health-interval 2s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 30
 
     env:
       RAILS_ENV: test
-      DATABASE_URL: postgres://postgres:postgres@localhost:5432/attend_test
-      # Booting the app touches the passkit gem, which reads its config straight
-      # from ENV and raises on nil. There are no credentials on a runner, so give
-      # it inert values and two empty cert files (nothing reads their contents
-      # unless a pass is actually generated).
-      PASSKIT_CERTIFICATE_KEY: ci
-      PASSKIT_APPLE_TEAM_IDENTIFIER: CITEAMID
-      PASSKIT_PASS_TYPE_IDENTIFIER: pass.com.example.ci
-      PASSKIT_WEB_SERVICE_HOST: https://ci.invalid
-      PASSKIT_PRIVATE_P12_CERTIFICATE: tmp/ci-certs/certificate.p12
-      PASSKIT_APPLE_INTERMEDIATE_CERTIFICATE: tmp/ci-certs/WWDR.cer
+      # Connection details come from libpq's own variables rather than
+      # DATABASE_URL, which would pin every parallel process to one database.
+      # config/database.yml names each process's database
+      # (attend_test1..attend_testN).
+      PGHOST: localhost
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PARALLEL_TEST_PROCESSORS: "16"
 
     steps:
       - name: Checkout code
@@ -99,7 +119,98 @@ jobs:
       # libvips backs ruby-vips, which the app loads at boot (see the
       # vips_svg_loader initializer) — without it nothing boots.
       - name: Install libvips
-        run: sudo apt-get update && sudo apt-get install -y libvips
+        run: |
+          ldconfig -p | grep -q 'libvips\.so\.42' && exit 0
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libvips
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true
+
+      # Throwaway database: durability buys nothing here and costs every
+      # schema load and commit an fsync. All three settings reload without a
+      # restart.
+      - name: Tune Postgres for tests
+        run: |
+          bundle exec ruby -rpg -e '
+            c = PG.connect(dbname: "postgres")
+            %w[fsync synchronous_commit full_page_writes].each { |s| c.exec("ALTER SYSTEM SET #{s} = off") }
+            c.exec("SELECT pg_reload_conf()")
+          '
+
+      - name: Create placeholder passkit certificates
+        run: mkdir -p tmp/ci-certs && touch tmp/ci-certs/certificate.p12 tmp/ci-certs/WWDR.cer
+
+      # The layouts link tailwind.css by name, and it only exists once built
+      # (app/assets/builds is gitignored), so every rendered page needs it.
+      - name: Build Tailwind
+        run: bin/rails tailwindcss:build
+
+      # Per-file runtimes from earlier runs, so parallel_tests can hand every
+      # process the same amount of work. A miss only costs balance (it falls
+      # back to splitting by file size), never correctness.
+      - name: Restore spec runtimes
+        uses: actions/cache/restore@v6
+        with:
+          path: tmp/parallel_runtime_rspec.log
+          key: rspec-runtime-${{ github.run_id }}
+          restore-keys: rspec-runtime-
+
+      - name: Run tests
+        run: bin/parallel_rspec
+
+      - name: Save spec runtimes
+        if: success() && github.event_name == 'push'
+        uses: actions/cache/save@v6
+        with:
+          path: tmp/parallel_runtime_rspec.log
+          key: rspec-runtime-${{ github.run_id }}
+
+      - name: Upload failure artifacts
+        uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: rspec-artifacts
+          path: |
+            tmp/screenshots
+            tmp/parallel_rspec*.log
+          if-no-files-found: ignore
+
+  # Everything test-shaped that isn't rspec, off rspec's critical path.
+  checks:
+    runs-on: depot-ubuntu-latest
+    timeout-minutes: 10
+
+    services:
+      postgres:
+        image: postgres:14
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+
+    env:
+      RAILS_ENV: test
+      PGHOST: localhost
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: postgres
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install libvips
+        run: |
+          ldconfig -p | grep -q 'libvips\.so\.42' && exit 0
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libvips
 
       - name: Set up Ruby
         uses: ruby/setup-ruby@v1
@@ -112,7 +223,7 @@ jobs:
       # Production is built by running db/migrate, but the test database comes
       # from schema.rb, so a table or column that's only in schema.rb passes
       # every test and then fails in production. Build a database from the
-      # migrations alone and check its dump is the schema.rb the tests will use.
+      # migrations alone and check its dump is the schema.rb the tests use.
       - name: Check schema.rb matches the migrations
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/attend_migrations_only
@@ -120,36 +231,31 @@ jobs:
           bin/rails db:create db:migrate
           git diff --exit-code -- db/schema.rb
 
-      - name: Prepare the test database
-        run: bin/rails db:test:prepare
-
-      # The layouts link tailwind.css by name, and it only exists once built
-      # (app/assets/builds is gitignored), so every rendered page needs it.
-      - name: Build Tailwind
-        run: bin/rails tailwindcss:build
-
       - name: Test container entrypoint
         run: bash spec/bin/docker_entrypoint_spec.sh
-
-      - name: Run tests
-        run: bundle exec rspec
 
       # Plain node:test files with no dependencies, so the runner's Node is enough.
       - name: Run JavaScript tests
         run: node --test spec/javascript/*.mjs
 
-      - name: Upload failure screenshots
-        uses: actions/upload-artifact@v7
-        if: failure()
-        with:
-          name: rspec-artifacts
-          path: tmp/screenshots
-          if-no-files-found: ignore
+  # The required "CI / test" check. Fails unless every job it needs succeeded:
+  # a skipped or cancelled job is not a pass.
+  test:
+    if: always()
+    needs: [ rspec, checks ]
+    runs-on: depot-ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: All test jobs passed
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          echo "$RESULTS" | jq -e 'length > 0 and all(. == "success")'
 
   lint:
-    runs-on: depot-ubuntu-latest # was: ubuntu-latest. Mapped standard GitHub runner to Depot equivalent.
-    permissions:
-      contents: read
+    runs-on: depot-ubuntu-latest
+    timeout-minutes: 10
     env:
       RUBOCOP_CACHE_ROOT: tmp/rubocop
     steps:

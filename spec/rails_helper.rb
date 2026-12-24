@@ -70,6 +70,16 @@ RSpec.configure do |config|
   # sign set their own keyring.
   config.before { CheckinCode.keyring = {} }
 
+  # Per-request state that only a real request clears. An example that sets it
+  # outside one (a toolbox call, a rake task, a model spec) would otherwise
+  # hand it to whichever example runs next: PaperTrail's whodunnit lives in
+  # RequestStore, and Current holds a user whose row has been rolled back and
+  # the event that policies resolve roles against.
+  config.after do
+    RequestStore.clear!
+    Current.reset
+  end
+
   # Filter lines from Rails gems in backtraces.
   config.filter_rails_from_backtrace!
   # arbitrary gems may also be filtered via:

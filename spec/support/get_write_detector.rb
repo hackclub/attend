@@ -11,8 +11,15 @@
 # GET write seen (allowlisted or not) to that file, for pruning the allowlist.
 module GetWriteReport
   class << self
+    # Each process of a parallel run (parallel_tests numbers them in
+    # TEST_ENV_NUMBER) writes its own file, report.txt becoming report.3.txt,
+    # so they don't overwrite one another's.
     def path
-      ENV["GET_WRITE_REPORT"].presence
+      report = ENV["GET_WRITE_REPORT"].presence
+      return report if report.nil? || ENV["TEST_ENV_NUMBER"].blank?
+
+      extension = File.extname(report)
+      "#{report.delete_suffix(extension)}.#{ENV['TEST_ENV_NUMBER']}#{extension}"
     end
 
     def seen

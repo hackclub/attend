@@ -27,6 +27,13 @@ global:
       Devise trackable. Fires on whichever request authenticates the session:
       the OAuth callback, or the first page after a remember-me cookie signs
       someone back in. (In specs, the first request after sign_in.)
+  # The same Devise trackable write. Rails lists changed columns in schema
+  # order, so a user who has signed in before (last_sign_in_at changes too)
+  # produces this prefix instead of the one above.
+  - sql: 'UPDATE "users" SET "last_sign_in_at"'
+    reason: >-
+      Devise trackable, for a user with an earlier sign-in on record. See the
+      current_sign_in_at entry above.
   - sql: 'UPDATE "mobile_tokens" SET "last_used_at"'
     reason: API credential last-used stamp, at most once per 15 minutes per token (LastUsedTracking).
   - sql: 'UPDATE "global_api_tokens" SET "last_used_at"'

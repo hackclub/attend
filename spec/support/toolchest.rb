@@ -3,9 +3,6 @@
 # tagged `type: :toolbox`.
 require "toolchest/rspec"
 
-# A tool call sets Current.user, and nothing clears it between examples the
-# way Rails does between requests. Left behind, the next example sees a user
-# whose row was rolled back.
-RSpec.configure do |config|
-  config.after(:each, type: :toolbox) { Current.reset }
-end
+# A tool call sets Current.user and Current.event, and nothing clears them
+# between examples the way Rails does between requests: rails_helper resets
+# Current after every example.
