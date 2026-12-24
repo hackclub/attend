@@ -2636,8 +2636,10 @@ paths:
       description: >-
         The message with its deliveries grouped per recipient, and what the
         caller can do with it next. For callers in a PII-restricted role
-        (`limited`), an SMS delivery's `recipient_identifier` — a phone number
-        — is `null`; email addresses and Slack IDs are still shown.
+        (`limited`), `recipient_identifier` is `null` on every SMS delivery and
+        on every delivery to a guardian, and that delivery's `error_message`
+        has the recipient's contact details replaced with `[hidden]`. A
+        participant's own email address and Slack ID are still shown.
         `read_only` staff get the message and its counts, with `recipients` and
         `participant_event_ids` empty.
       parameters:
@@ -4952,9 +4954,16 @@ components:
                           nullable: true
                           description: >-
                             The email address, Slack ID or phone number it went
-                            to. An SMS identifier is `null` for PII-restricted
-                            roles.
-                        error_message: { type: string, nullable: true }
+                            to. `null` for PII-restricted roles on an SMS
+                            delivery or a delivery to a guardian.
+                        error_message:
+                          type: string
+                          nullable: true
+                          description: >-
+                            Why the delivery failed. For PII-restricted roles,
+                            on an SMS delivery or a delivery to a guardian, the
+                            recipient's email address, phone number and Slack
+                            ID are replaced with `[hidden]`.
                         delivered_at: { type: string, format: date-time, nullable: true }
                         read_at: { type: string, format: date-time, nullable: true }
             permissions:
