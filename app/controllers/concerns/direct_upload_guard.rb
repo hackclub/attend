@@ -1,6 +1,6 @@
 # Rails mounts Active Storage's direct upload endpoint for everyone, and each
 # call hands back a signed URL to PUT a file into the bucket. Attend only uses
-# it for photos picked by a signed-in person (see utils/direct_upload.js), so
+# it for photos picked by a signed-in person (see helpers/direct_upload.js), so
 # that's all it accepts. Anything it turns away falls back to posting the file
 # with the form, where the model says what's wrong with it.
 #

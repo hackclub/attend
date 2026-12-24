@@ -172,14 +172,6 @@ RSpec.describe "Content Security Policy", type: :request do
       expect_csp_clean(admin_event_dashboard_path(event), inline_scripts: admin_layout_inline_scripts)
     end
 
-    # /docs uses its own bare layout rather than the app one, hence the count.
-    # It is also the Scalar fallback: once MINTLIFY_DOCS_HOST is set the
-    # response is Mintlify's HTML under Mintlify's own policy, and this stops
-    # being ours to check.
-    it "the API docs page is clean" do
-      expect_csp_clean(docs_path, inline_scripts: 1)
-    end
-
     # The assistant widget loads from Mintlify and talks to their API. Losing
     # any of these origins breaks it with nothing in the server logs.
     it "allows the Mintlify assistant's origins" do

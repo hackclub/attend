@@ -85,12 +85,12 @@ class HackFoundationLetter
   # Envoy's Arial in the watermark and footer, and for any character Tinos
   # doesn't have, such as a name in another script.
   def register_fonts
-    tinos = ->(style) { Rails.root.join("app/assets/fonts/tinos/Tinos-#{style}.ttf").to_s }
+    tinos = ->(style) { Rails.root.join("lib/fonts/tinos/Tinos-#{style}.ttf").to_s }
     @pdf.font_families.update(
       "Tinos" => { normal: tinos.("Regular"), bold: tinos.("Bold"), italic: tinos.("Italic"), bold_italic: tinos.("BoldItalic") },
       "DejaVu" => {
-        normal: Rails.root.join("app/assets/fonts/DejaVuSans.ttf").to_s,
-        bold: Rails.root.join("app/assets/fonts/DejaVuSans-Bold.ttf").to_s
+        normal: Rails.root.join("lib/fonts/DejaVuSans.ttf").to_s,
+        bold: Rails.root.join("lib/fonts/DejaVuSans-Bold.ttf").to_s
       }
     )
     @pdf.fallback_fonts [ "DejaVu" ]

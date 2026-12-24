@@ -40,12 +40,8 @@ if ! grep -qx 'jobs:' "$calls_file"; then
   echo "worker process did not start bin/jobs" >&2
   exit 1
 fi
-if grep -q '^rails:db:prepare$' "$calls_file"; then
+if grep -q '^rails:db:prepare' "$calls_file"; then
   echo "worker process ran db:prepare" >&2
-  exit 1
-fi
-if grep -q '^rails:db:ensure_secondary_schemas$' "$calls_file"; then
-  echo "worker process ensured secondary schemas" >&2
   exit 1
 fi
 if grep -q '^rails:server$' "$calls_file"; then
@@ -105,8 +101,7 @@ fi
     "$repo_root/bin/docker-entrypoint" ./bin/thrust ./bin/rails server >/dev/null
 )
 
-grep -qx 'rails:db:prepare' "$calls_file"
-grep -qx 'rails:db:ensure_secondary_schemas' "$calls_file"
+grep -qx 'rails:db:prepare db:ensure_secondary_schemas' "$calls_file"
 grep -qx 'thrust:./bin/rails server' "$calls_file"
 
 : > "$calls_file"
@@ -117,6 +112,5 @@ grep -qx 'thrust:./bin/rails server' "$calls_file"
     "$repo_root/bin/docker-entrypoint" ./bin/thrust ./bin/rails server >/dev/null
 )
 
-grep -qx 'rails:db:prepare' "$calls_file"
-grep -qx 'rails:db:ensure_secondary_schemas' "$calls_file"
+grep -qx 'rails:db:prepare db:ensure_secondary_schemas' "$calls_file"
 grep -qx 'thrust:./bin/rails server' "$calls_file"

@@ -68,7 +68,7 @@ WORKDIR /rails
 # write in the brotli decoder.
 RUN apt-get update -qq && \
     apt-get upgrade -y --no-install-recommends && \
-    apt-get install --no-install-recommends -y curl libjemalloc2 libvips libde265-0 libdav1d7 postgresql-client && \
+    apt-get install --no-install-recommends -y curl libjemalloc2 libvips libde265-0 libdav1d7 && \
     ln -s /usr/lib/$(uname -m)-linux-gnu/libjemalloc.so.2 /usr/local/lib/libjemalloc.so && \
     rm -rf /var/lib/apt/lists /var/cache/apt/archives
 
@@ -80,7 +80,7 @@ RUN ldconfig
 ENV RAILS_ENV="production" \
     BUNDLE_DEPLOYMENT="1" \
     BUNDLE_PATH="/usr/local/bundle" \
-    BUNDLE_WITHOUT="development" \
+    BUNDLE_WITHOUT="development:test:assets" \
     LD_PRELOAD="/usr/local/lib/libjemalloc.so"
 
 # Throw-away build stage to reduce size of final image
@@ -91,10 +91,10 @@ RUN apt-get update -qq && \
     apt-get install --no-install-recommends -y build-essential git libpq-dev libyaml-dev pkg-config && \
     rm -rf /var/lib/apt/lists /var/cache/apt/archives
 
-# Install application gems
+# Install application gems, plus the assets group for precompiling below
 COPY Gemfile Gemfile.lock vendor ./
 
-RUN bundle install && \
+RUN BUNDLE_WITHOUT="development:test" bundle install && \
     rm -rf ~/.bundle/ "${BUNDLE_PATH}"/ruby/*/cache "${BUNDLE_PATH}"/ruby/*/bundler/gems/*/.git && \
     # -j 1 disable parallel compilation to avoid a QEMU bug: https://github.com/rails/bootsnap/issues/495
     bundle exec bootsnap precompile -j 1 --gemfile
@@ -125,7 +125,12 @@ RUN bundle exec bootsnap precompile -j 1 app/ lib/
 # production environment reads credentials (mailer settings, config.hosts), and
 # none of those values affect the compiled assets. With no key at all the reads
 # return nil, which is what a local or CI build has always done.
-RUN env -u RAILS_MASTER_KEY SECRET_KEY_BASE_DUMMY=1 ./bin/rails assets:precompile
+#
+# The assets group (tailwindcss) is loaded for this step only, then removed.
+RUN env -u RAILS_MASTER_KEY SECRET_KEY_BASE_DUMMY=1 RAILS_GROUPS=assets BUNDLE_WITHOUT="development:test" \
+      ./bin/rails assets:precompile && \
+    ls public/assets/tailwind-*.css > /dev/null && \
+    bundle clean --force
 
 
 

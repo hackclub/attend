@@ -1,7 +1,7 @@
 <% content_for :breadcrumbs, cs_event_breadcrumbs([ "Participants", admin_event_participants_path(current_event) ], [ "Import participants", new_admin_event_import_path(current_event) ], [ "Import progress", nil ]) %>
 <% progress_state_class = @import_batch.completed? ? "cs-progress-success" : (@import_batch.failed? ? "cs-progress-error" : nil) %>
 
-<div data-controller="import-progress" data-import-progress-import-batch-id-value="<%= @import_batch.id %>">
+<div data-controller="import-progress" data-import-progress-import-batch-id-value="<%= @import_batch.id %>" data-import-progress-finished-value="<%= @import_batch.completed? || @import_batch.failed? %>">
   <div class="cs-header">
     <div class="cs-header-text">
       <h1 class="cs-h1">Import progress</h1>

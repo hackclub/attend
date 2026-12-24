@@ -1,19 +1,18 @@
 # The public API reference.
 #
 # `show` reverse-proxies /docs onto the Mintlify-hosted docs (Mintlify::Proxy).
-# While MINTLIFY_DOCS_HOST is unset it falls back to the vendored Scalar
-# reference instead, so this ships before the Mintlify site is live and the
-# cutover is one env var in Orchard rather than a deploy.
+# Where MINTLIFY_DOCS_HOST is unset (development, tests) there is no reference
+# to show; /openapi.json still serves the spec.
 #
 # `openapi` serves docs/openapi.yml — the same file Mintlify builds the
 # reference from, so there is one spec and nothing to keep in sync. It sits at
 # /openapi.json rather than under /docs because the proxy claims that prefix.
 #
-# None of this is gated any more. The reference was admin-only under Scalar,
-# but the spec now lives in a public repo and Mintlify renders it publicly, so
-# a gate on our copy would protect nothing and would only stop people pointing
-# tooling at it. Every endpoint it documents is token-authenticated in its own
-# right; the spec describes that surface, it does not open it.
+# None of this is gated: the spec lives in a public repo and Mintlify renders
+# it publicly, so a gate on our copy would protect nothing and would only stop
+# people pointing tooling at it. Every endpoint it documents is
+# token-authenticated in its own right; the spec describes that surface, it
+# does not open it.
 class DocsController < ApplicationController
   # Rails appends verify_same_origin_request to stop another site embedding our
   # JavaScript with a <script> tag and reading whatever user-specific data it
@@ -25,20 +24,10 @@ class DocsController < ApplicationController
   # Skip only that check. Token verification stays on, so a non-GET route added
   # here later is still protected; skip_forgery_protection would have disarmed
   # both and left nothing to notice it.
-  skip_after_action :verify_same_origin_request, only: %i[show vercel_verification]
+  skip_after_action :verify_same_origin_request, only: :show
 
-  layout false
-
+  # Also Mintlify's domain-ownership check under /.well-known/vercel (see routes).
   def show
-    return render :index unless Mintlify::Proxy.configured?
-
-    proxy
-  end
-
-  # Mintlify proves it controls the proxied domain by fetching
-  # /.well-known/vercel/... on the *apex* rather than under the base path,
-  # which is why this route sits outside /docs.
-  def vercel_verification
     return head :not_found unless Mintlify::Proxy.configured?
 
     proxy
@@ -58,7 +47,7 @@ class DocsController < ApplicationController
     # unsafe-inline and we have no way to nonce someone else's markup — so let
     # their policy through untouched instead of layering ours on top. Setting
     # this to nil stops the middleware emitting our header for this response
-    # only; the Scalar fallback above still gets the full app policy.
+    # only.
     request.content_security_policy = nil
 
     result.headers.each { |name, value| response.set_header(canonical_header(name), value) }
