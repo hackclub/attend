@@ -17,6 +17,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_120100) do
   enable_extension "pgcrypto"
   enable_extension "unaccent"
 
+
   create_function :f_unaccent, sql_definition: <<-'SQL'
       CREATE OR REPLACE FUNCTION public.f_unaccent(text)
        RETURNS text
@@ -26,7 +27,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_120100) do
         SELECT public.unaccent('public.unaccent'::regdictionary, $1)
       $function$
   SQL
-
   create_table "accessibilities", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.text "communication_needs"
     t.datetime "created_at", null: false
@@ -613,10 +613,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_120100) do
     t.datetime "updated_at", null: false
     t.string "venue_name"
     t.datetime "waiver_dates_stale_since"
+    t.index "f_unaccent((((((COALESCE(name, ''::character varying))::text || ' '::text) || (COALESCE(location_city, ''::character varying))::text) || ' '::text) || (COALESCE(location_country, ''::character varying))::text)) gin_trgm_ops", name: "index_events_on_search_document", using: :gin
     t.index ["airtable_config_updated_by_id"], name: "index_events_on_airtable_config_updated_by_id"
     t.index ["event_series_id"], name: "index_events_on_event_series_id"
     t.index ["hotel_scan_context_id"], name: "index_events_on_hotel_scan_context_id"
-    t.index "f_unaccent((((((COALESCE(name, ''::character varying))::text || ' '::text) || (COALESCE(location_city, ''::character varying))::text) || ' '::text) || (COALESCE(location_country, ''::character varying))::text)) gin_trgm_ops", name: "index_events_on_search_document", using: :gin
     t.index ["slug"], name: "index_events_on_slug", unique: true
   end
 
@@ -724,10 +724,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_120100) do
     t.datetime "updated_at", null: false
     t.uuid "user_id"
     t.uuid "person_id"
+    t.index "f_unaccent((((((COALESCE(legal_first_name, ''::character varying))::text || ' '::text) || (COALESCE(legal_last_name, ''::character varying))::text) || ' '::text) || (COALESCE(email, ''::character varying))::text)) gin_trgm_ops", name: "index_guardians_on_search_document", using: :gin
     t.index ["email"], name: "index_guardians_on_email"
     t.index ["person_id"], name: "index_guardians_on_person_id"
     t.index ["phone"], name: "index_guardians_on_phone", where: "(phone IS NOT NULL)"
-    t.index "f_unaccent((((((COALESCE(legal_first_name, ''::character varying))::text || ' '::text) || (COALESCE(legal_last_name, ''::character varying))::text) || ' '::text) || (COALESCE(email, ''::character varying))::text)) gin_trgm_ops", name: "index_guardians_on_search_document", using: :gin
     t.index ["user_id"], name: "index_guardians_on_user_id"
   end
 
@@ -1088,12 +1088,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_120100) do
     t.uuid "person_id"
     t.string "public_profile_name"
     t.boolean "public_profile_show_pronouns", default: false, null: false
+    t.index "f_unaccent((((((((COALESCE(legal_first_name, ''::character varying))::text || ' '::text) || (COALESCE(legal_last_name, ''::character varying))::text) || ' '::text) || (COALESCE(preferred_name, ''::character varying))::text) || ' '::text) || (COALESCE(email, ''::character varying))::text)) gin_trgm_ops", name: "index_participants_on_search_document", using: :gin
     t.index ["email"], name: "index_participants_on_email"
     t.index ["legal_last_name"], name: "index_participants_on_legal_last_name"
     t.index ["person_id"], name: "index_participants_on_person_id"
     t.index ["phone"], name: "index_participants_on_phone", where: "(phone IS NOT NULL)"
     t.index ["public_profile_slug"], name: "index_participants_on_public_profile_slug", unique: true
-    t.index "f_unaccent((((((((COALESCE(legal_first_name, ''::character varying))::text || ' '::text) || (COALESCE(legal_last_name, ''::character varying))::text) || ' '::text) || (COALESCE(preferred_name, ''::character varying))::text) || ' '::text) || (COALESCE(email, ''::character varying))::text)) gin_trgm_ops", name: "index_participants_on_search_document", using: :gin
     t.index ["user_id"], name: "index_participants_on_user_id"
   end
 
@@ -1912,12 +1912,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_120100) do
     t.uuid "person_id"
     t.boolean "incident_reports_access", default: false, null: false
     t.string "session_version"
+    t.index "f_unaccent((((((COALESCE(name, ''::character varying))::text || ' '::text) || (COALESCE(display_name, ''::character varying))::text) || ' '::text) || (COALESCE(email, ''::character varying))::text)) gin_trgm_ops", name: "index_users_on_search_document", using: :gin
     t.index ["email"], name: "index_users_on_email", unique: true
     t.index ["global_role"], name: "index_users_on_global_role"
     t.index ["hack_club_account_id"], name: "index_users_on_hack_club_account_id", unique: true
     t.index ["person_id"], name: "index_users_on_person_id"
     t.index ["reset_password_token"], name: "index_users_on_reset_password_token", unique: true
-    t.index "f_unaccent((((((COALESCE(name, ''::character varying))::text || ' '::text) || (COALESCE(display_name, ''::character varying))::text) || ' '::text) || (COALESCE(email, ''::character varying))::text)) gin_trgm_ops", name: "index_users_on_search_document", using: :gin
     t.index ["verified_slack_id"], name: "index_users_on_verified_slack_id"
   end
 
