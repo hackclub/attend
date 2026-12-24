@@ -9,6 +9,9 @@ require Rails.root.join("app/services/docuseal/host_config")
 Rails.application.configure do
   docuseal_origins = Docuseal::HostConfig.all_hosts.map { |h| "https://#{h}" }
 
+  # Usage analytics (lib/umami_analytics.rb): the tracker script, and where it sends.
+  umami = UmamiAnalytics.enabled? ? [ UmamiAnalytics.origin ] : []
+
   # Mintlify's docs assistant widget (app/views/shared/_mintlify_assistant).
   # widget.mintlify.com serves the loader, runtime and its fonts; api. carries
   # config, messages and feedback; ph. is their analytics; hcaptcha is the bot
@@ -42,9 +45,9 @@ Rails.application.configure do
     policy.object_src  :none
     # Uploaded lesson videos stream from the storage bucket.
     policy.media_src   :self, :https
-    policy.script_src  :self, "https://cdn.docuseal.com", *docuseal_origins, "https://cdn.cloudflare.com", "https://unpkg.com", "https://cdn.jsdelivr.net", "https://challenges.cloudflare.com", "https://plausible.io", mintlify_widget, *hcaptcha, *training_video_apis, *google_maps
+    policy.script_src  :self, "https://cdn.docuseal.com", *docuseal_origins, "https://cdn.cloudflare.com", "https://unpkg.com", "https://cdn.jsdelivr.net", "https://challenges.cloudflare.com", "https://plausible.io", *umami, mintlify_widget, *hcaptcha, *training_video_apis, *google_maps
     policy.style_src   :self, :unsafe_inline, "https://cdn.docuseal.com", *docuseal_origins, "https://cdn.jsdelivr.net", mintlify_widget
-    policy.connect_src :self, "https://api.docuseal.com", *docuseal_origins, "ws://localhost:9876", "ws://127.0.0.1:9876", "https://challenges.cloudflare.com", "https://plausible.io", mintlify_widget, *mintlify_api, *hcaptcha, *google_maps, *r2_buckets
+    policy.connect_src :self, "https://api.docuseal.com", *docuseal_origins, "ws://localhost:9876", "ws://127.0.0.1:9876", "https://challenges.cloudflare.com", "https://plausible.io", *umami, mintlify_widget, *mintlify_api, *hcaptcha, *google_maps, *r2_buckets
     policy.frame_src   :self, *docuseal_origins, "https://challenges.cloudflare.com", *hcaptcha, *training_video_players
     policy.frame_ancestors :self
     policy.base_uri    :self

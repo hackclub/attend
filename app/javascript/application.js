@@ -6,12 +6,14 @@ import { startConsoleConfirm } from "utils/console_confirm"
 import { startTurboScriptNonce } from "utils/turbo_script_nonce"
 import { startIncompleteDateTimeMessages } from "utils/incomplete_date_time"
 import { startLoadingStates } from "utils/loading"
+import { startUmami } from "utils/umami"
 
 startToggleHidden()
 startConsoleConfirm()
 startTurboScriptNonce()
 startIncompleteDateTimeMessages()
 startLoadingStates()
+startUmami()
 
 // The incident form used to leave unfinished reports here, for whoever opened
 // it next in this browser. Now it keeps them for one login only, in the tab
