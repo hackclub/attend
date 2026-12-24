@@ -27,8 +27,8 @@ info:
       when issued, in which case it reaches only the endpoints that accept
       that scope and returns `403` everywhere else, read-only endpoints
       included. An unscoped token carries its owner's full access. Scopes are
-      noted on the endpoints that accept them: `bans:write` and
-      `support:read`.
+      noted on the endpoints that accept them: `bans:write`,
+      `support:people` and `support:read`.
     - **Series API key** — one key for a whole event series, issued from
       **Series → API Keys** in the dashboard by a series owner. Does **not** set
       a current user. It acts as an event API key on *every* event in its
@@ -341,6 +341,60 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+
+  /support/people/search:
+    post:
+      tags: [Account]
+      summary: Find the people behind a support ticket
+      x-mint:
+        href: /api-reference/account/find-the-people-behind-a-support-ticket
+      description: >-
+        Global admins only. Finds participants, guardians and event admins, across
+        all events, by email address, by the Slack ID Hack Club Auth verified
+        (one typed into a profile is ignored) or by registration ID, and says how
+        each of their registrations is going. A `POST` so that email addresses
+        stay out of URLs; it changes nothing. Everyone whose details are in the
+        answer is recorded in the audit log.
+
+
+        Health and safeguarding answers are never included, only whether there
+        are any (`on_file`) and a link to them.
+
+
+        Reachable by a global API token scoped to `support:people`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: At most 25 of each kind of identifier are used.
+              properties:
+                emails:
+                  type: array
+                  items: { type: string, format: email }
+                slack_ids:
+                  type: array
+                  items: { type: string, example: U0123ABCDEF }
+                registration_ids:
+                  type: array
+                  items: { type: string, format: uuid }
+                reference:
+                  type: string
+                  description: The ticket the lookup is for, kept in the audit log.
+      responses:
+        "200":
+          description: Everyone found, 25 at most. Empty when nobody matches.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  people:
+                    type: array
+                    items: { $ref: "#/components/schemas/SupportPerson" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   /events:
     get:
@@ -3489,6 +3543,143 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
 
   schemas:
+    SupportPerson:
+      type: object
+      properties:
+        type: { type: string, enum: [participant, guardian, organizer] }
+        id: { type: string, format: uuid }
+        matched_by:
+          type: array
+          description: The identifiers from the request that led to this person.
+          items: { type: string }
+        name: { type: string }
+        preferred_name: { type: string, nullable: true }
+        pronouns: { type: string, nullable: true }
+        email: { type: string, format: email }
+        email_undeliverable:
+          type: boolean
+          description: Emails to this address bounce. Not present for organizers.
+        phone: { type: string, nullable: true }
+        age: { type: integer, nullable: true }
+        country: { type: string, nullable: true }
+        slack_id: { type: string, nullable: true }
+        global_admin: { type: boolean, description: Organizers only. }
+        events:
+          type: array
+          description: Organizers only. The events they run that have not ended.
+          items: { $ref: "#/components/schemas/SupportEvent" }
+        registrations:
+          type: array
+          description: >-
+            For a participant their own, for a guardian the ones of the children
+            they are linked to. Coming events first, 10 at most.
+          items: { $ref: "#/components/schemas/SupportRegistration" }
+        registrations_total: { type: integer }
+    SupportEvent:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        slug: { type: string }
+        starts_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: With the offset of the event's own time zone.
+        ends_at: { type: string, format: date-time, nullable: true }
+        url: { type: string, format: uri }
+    SupportRegistration:
+      type: object
+      description: Keys without a value are left out.
+      properties:
+        id: { type: string, format: uuid }
+        url: { type: string, format: uri }
+        event: { $ref: "#/components/schemas/SupportEvent" }
+        participant:
+          type: object
+          description: Whose registration it is. Only on a guardian's registrations.
+        status:
+          type: string
+          enum: [invited, in_progress, awaiting_guardian, complete, withdrawn, rejected]
+        status_label: { type: string, example: Awaiting Parent }
+        waiting_on: { type: string, enum: [participant, guardian] }
+        requirements:
+          type: array
+          items:
+            type: object
+            properties:
+              key: { type: string, example: guardian_portal }
+              owner: { type: string, enum: [participant, guardian] }
+              met: { type: boolean }
+        registered_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time }
+        checked_in_at: { type: string, format: date-time }
+        groups:
+          type: array
+          items: { type: string }
+        guardians:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+              relationship: { type: string, nullable: true }
+              is_primary: { type: boolean }
+              email: { type: string, format: email }
+              email_undeliverable: { type: boolean }
+              phone: { type: string, nullable: true }
+              status: { type: string, enum: [pending, in_progress, completed] }
+              invite_sent_at: { type: string, format: date-time, nullable: true }
+              completed_at: { type: string, format: date-time, nullable: true }
+        consents:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              status: { type: string }
+              pending_on: { type: string, nullable: true }
+              guardian_signed_at: { type: string, format: date-time, nullable: true }
+              participant_signed_at: { type: string, format: date-time, nullable: true }
+              signed_at: { type: string, format: date-time, nullable: true }
+        consents_url: { type: string, format: uri }
+        travel:
+          type: object
+          properties:
+            url: { type: string, format: uri }
+            unaccompanied_minor: { type: string, enum: [none, pending, approved, rejected] }
+            inbound: { $ref: "#/components/schemas/SupportJourney" }
+            outbound: { $ref: "#/components/schemas/SupportJourney" }
+        accommodation:
+          type: object
+          properties:
+            url: { type: string, format: uri }
+            room: { type: string, nullable: true }
+            check_in_date: { type: string, format: date, nullable: true }
+            check_out_date: { type: string, format: date, nullable: true }
+        visa_letter_status: { type: string }
+        on_file:
+          type: object
+          description: Whether there are answers, never what they say.
+          properties:
+            medical: { $ref: "#/components/schemas/SupportOnFile" }
+            safeguarding: { $ref: "#/components/schemas/SupportOnFile" }
+    SupportJourney:
+      type: object
+      nullable: true
+      properties:
+        mode: { type: string, enum: [plane, train, car, bus, other] }
+        route: { type: string, nullable: true, description: Left empty for cars. }
+        reference: { type: string, nullable: true, example: BA117 }
+        departs_at: { type: string, format: date-time, nullable: true }
+        arrives_at: { type: string, format: date-time, nullable: true }
+        visa_status: { type: string, nullable: true }
+    SupportOnFile:
+      type: object
+      properties:
+        present: { type: boolean }
+        url: { type: string, format: uri }
     Error:
       type: object
       properties:

@@ -774,6 +774,9 @@ Rails.application.routes.draw do
       # Global-admin only: who someone is and which events they run, by Slack ID.
       get "users/lookup", to: "users#lookup"
 
+      # Global-admin only: who a support ticket is from and about.
+      post "support/people/search", to: "support/people#search"
+
       resources :push_tokens, only: [ :create, :destroy ], param: :token
 
       # Global-admin only: adds emails to the app-wide ban list.
