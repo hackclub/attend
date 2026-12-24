@@ -4,6 +4,10 @@ class Event < ApplicationRecord
   include RasterizesSvgLogo
   include DecodableImageAttachment
   include TravelCalendarCacheInvalidatable
+  include TrigramSearchable
+
+  # Backed by index_events_on_search_document; see TrigramSearchable.
+  trigram_searchable :name, :location_city, :location_country
 
   # The Airtable token is encrypted; a version would store it in plaintext.
   has_paper_trail skip: %i[airtable_api_key]

@@ -6,6 +6,10 @@ class User < ApplicationRecord
 
   include NormalizesPhoneNumbers
   include DecodableImageAttachment
+  include TrigramSearchable
+
+  # Backed by index_users_on_search_document; see TrigramSearchable.
+  trigram_searchable :name, :display_name, :email
 
   self.implicit_order_column = "created_at"
 

@@ -1,7 +1,7 @@
 class ParticipantsToolbox < ApplicationToolbox
   tool "Search participants by name or email, restricted to events you can access.",
     access: :read, scope: "participants:read" do
-    param :query, :string, "Name or email substring (case-insensitive)"
+    param :query, :string, "Name or email; every word must match, ignoring case, accents and small typos, best matches first"
     param :event_id, :string, "Restrict to a single event", optional: true
     param :event_slug, :string, "Restrict to a single event by slug", optional: true
     param :limit, :integer, "Max results (default 25, max 100)", optional: true, default: 25
@@ -11,11 +11,11 @@ class ParticipantsToolbox < ApplicationToolbox
     if (event = resolve_optional_event)
       scope = scope.where(id: event.participant_events.select(:participant_id))
     end
-    scope = matching_query(scope, params[:query].to_s.downcase)
     limit = params[:limit].to_i.clamp(1, 100)
+    participants = matching_query(scope, params[:query].to_s).limit(limit).to_a
     render json: {
-      count: scope.limit(limit).size,
-      participants: scope.limit(limit).map { |p| serialize_participant(p) }
+      count: participants.size,
+      participants: participants.map { |p| serialize_participant(p) }
     }
   end
 
@@ -80,14 +80,14 @@ class ParticipantsToolbox < ApplicationToolbox
       return scope.where(
         "LOWER(legal_first_name) = :q OR LOWER(legal_last_name) = :q OR LOWER(preferred_name) = :q OR " \
         "LOWER(CONCAT_WS(' ', legal_first_name, legal_last_name)) = :q OR " \
-        "LOWER(CONCAT_WS(' ', preferred_name, legal_last_name)) = :q", q: query.squish
+        "LOWER(CONCAT_WS(' ', preferred_name, legal_last_name)) = :q", q: query.downcase.squish
       )
     end
 
-    scope.where(
-      "LOWER(legal_first_name) LIKE :q OR LOWER(legal_last_name) LIKE :q OR " \
-      "LOWER(preferred_name) LIKE :q OR LOWER(email) LIKE :q", q: "%#{query}%"
-    )
+    # An empty query lists everyone this call can see, as it always has.
+    return scope if query.blank?
+
+    scope.trigram_search_ranked(query)
   end
 
   # A participant has no event of their own, so editing one takes a registration

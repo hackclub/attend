@@ -21,7 +21,7 @@ module Admin
 
     def index
       scope = people_scope
-      scope = scope.where("users.email ILIKE :term OR users.name ILIKE :term", term: "%#{ActiveRecord::Base.sanitize_sql_like(params[:search])}%") if params[:search].present?
+      scope = scope.trigram_search(params[:search]) if params[:search].present?
       @profile_filter = params[:profile].presence_in(PROFILE_FILTERS.keys)
       scope = filter_by_profile(scope, @profile_filter)
       @check_filter = params[:check].presence_in(CHECK_FILTERS.keys)

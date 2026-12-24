@@ -8,7 +8,7 @@ module Admin
       scope = User.all
 
       if params[:search].present?
-        scope = scope.where("email ILIKE :term OR name ILIKE :term", term: search_like(params[:search]))
+        scope = scope.trigram_search(params[:search])
       end
 
       if params[:role].present?
@@ -36,7 +36,7 @@ module Admin
       # only exists on User.
       @unlinked_participants =
         if params[:search].present? && params[:role].blank?
-          unlinked_participants_matching(search_like(params[:search]))
+          unlinked_participants_matching(params[:search])
         else
           []
         end
@@ -94,10 +94,6 @@ module Admin
 
     private
 
-    def search_like(term)
-      "%#{ActiveRecord::Base.sanitize_sql_like(term)}%"
-    end
-
     def load_participant_events
       @participant_records = @user.participant_records.includes(participant_events: :event).to_a
       @participant_events = @participant_records
@@ -129,7 +125,7 @@ module Admin
 
     UNLINKED_PARTICIPANT_LIMIT = 25
 
-    def unlinked_participants_matching(term)
+    def unlinked_participants_matching(query)
       # `user_id` only gets filled in when someone runs through onboarding, so a
       # null there doesn't mean "no account" — the person may well have signed
       # in and be listed in the table above. Match on the email instead, or the
@@ -139,11 +135,7 @@ module Admin
         .where.not(
           "EXISTS (SELECT 1 FROM users WHERE LOWER(users.email) = LOWER(participants.email))"
         )
-        .where(
-          "email ILIKE :term OR preferred_name ILIKE :term " \
-          "OR CONCAT(legal_first_name, ' ', legal_last_name) ILIKE :term",
-          term: term
-        )
+        .trigram_search_ranked(query)
         .includes(participant_events: :event)
         .order(:email)
         .limit(UNLINKED_PARTICIPANT_LIMIT)
