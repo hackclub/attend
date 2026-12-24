@@ -1660,7 +1660,14 @@ paths:
       x-mint:
         href: /api-reference/participants/search-participants
       description: >-
-        Case-insensitive search by name, email, or id. Returns up to 20
+        Search by name, email, or id. Every word of `q` must match the
+        participant's legal or preferred name or email, in any order, so
+        `ada lovelace` and `lovelace ada` find the same person. Matching
+        ignores case and accents. Words of three or more letters also match
+        small typos (`lovelaec` finds Lovelace); words containing digits or
+        symbols, such as emails, match only as typed. A participant id, or
+        part of one, also matches. Results come best match first, with the
+        query as typed ranked above partial matches. Returns up to 20
         matches. Not available to event API keys.
       parameters:
         - $ref: "#/components/parameters/EventId"
