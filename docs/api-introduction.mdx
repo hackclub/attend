@@ -78,4 +78,5 @@ them), and removed from the event with `DELETE` on the same path.
 
 Errors are JSON, with an `error` key describing what went wrong. A `401` means
 the token is missing, expired or revoked; a `403` means the token is valid but
-its scope or event doesn't cover the request.
+its scope or event doesn't cover the request, or that the signed-in account is
+restricted from attending Hack Club events (staff are exempt).
