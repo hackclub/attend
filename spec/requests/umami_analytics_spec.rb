@@ -8,8 +8,13 @@ RSpec.describe "Umami analytics", type: :request do
     Nokogiri::HTML(response.body)
   end
 
-  def tracker
-    html.at_css("script#umami-script")
+  # Read by app/javascript/utils/umami.js, which loads the tracker itself.
+  def config
+    meta("umami-config")
+  end
+
+  def tracker_script
+    html.at_css("script[src*='umami']")
   end
 
   def meta(name)
@@ -19,7 +24,8 @@ RSpec.describe "Umami analytics", type: :request do
   it "stays off without a website id, as in development and test" do
     get root_path
 
-    expect(tracker).to be_nil
+    expect(config).to be_nil
+    expect(tracker_script).to be_nil
     expect(meta("umami-page")).to be_nil
   end
 
@@ -28,28 +34,14 @@ RSpec.describe "Umami analytics", type: :request do
       allow(UmamiAnalytics).to receive_messages(website_id: "umami-site", host: "https://umami.example")
     end
 
-    it "loads the tracker with its own pageviews off, so Turbo renders are counted instead" do
+    it "leaves loading the tracker to Attend's JavaScript, so nothing is sent before its redaction is in place" do
       get root_path
 
-      expect(tracker["src"]).to eq("https://umami.example/script.js")
-      expect(tracker["async"]).not_to be_nil
-      expect(tracker["data-website-id"]).to eq("umami-site")
-      expect(tracker["data-auto-pageview"]).to eq("false")
-      expect(tracker["data-before-send"]).to eq("attendUmamiBeforeSend")
-      expect(tracker["data-errors"]).to eq("true")
-      expect(tracker["data-performance"]).to eq("true")
+      expect(tracker_script).to be_nil
+      expect(config["data-src"]).to eq("https://umami.example/script.js")
+      expect(config["data-website-id"]).to eq("umami-site")
       expect(meta("umami-page")["content"]).to eq("home#index")
       expect(meta("umami-user")).to be_nil
-    end
-
-    it "keeps the same <script> tag on every page, so Turbo doesn't run it twice" do
-      get root_path
-      first = tracker.to_html
-      sign_in create(:user, global_role: "global_admin")
-      get admin_root_path
-
-      expect(meta("umami-page")["content"]).to start_with("admin/")
-      expect(tracker.to_html).to eq(first)
     end
 
     it "names a signed-in person by their user id and kind of account only" do
@@ -61,7 +53,7 @@ RSpec.describe "Umami analytics", type: :request do
 
       expect(meta("umami-user")["content"]).to eq(user.id)
       expect(meta("umami-user")["data-account-type"]).to eq("member")
-      expect(html.css("meta[name^='umami'], script#umami-script").to_html).not_to include(user.email)
+      expect(html.css("meta[name^='umami']").to_html).not_to include(user.email)
     end
 
     it "marks global admins, in the admin layout too" do
@@ -70,7 +62,7 @@ RSpec.describe "Umami analytics", type: :request do
 
       get admin_root_path
 
-      expect(tracker).to be_present
+      expect(config).to be_present
       expect(meta("umami-user")["data-account-type"]).to eq("global_admin")
       expect(meta("umami-page")["content"]).to start_with("admin/")
     end
@@ -84,23 +76,25 @@ RSpec.describe "Umami analytics", type: :request do
       get dashboard_path
       follow_redirect! while response.redirect?
 
-      expect(tracker).to be_present
+      expect(config).to be_present
       expect(meta("umami-user")).to be_nil
     end
 
     it "marks a private page so a Turbo visit to it sends nothing" do
       get guardian_portal_path(token: "no-such-link")
 
-      expect(tracker).to be_nil
+      expect(config).to be_nil
+      expect(tracker_script).to be_nil
       expect(meta("umami-private")["content"]).to eq("true")
     end
 
     it "lets the tracker count the API reference itself, which has no Turbo" do
       get docs_path
 
-      expect(tracker["data-auto-pageview"]).to eq("true")
-      expect(tracker["data-exclude-search"]).to eq("true")
-      expect(tracker["data-before-send"]).to be_nil
+      expect(tracker_script["src"]).to eq("https://umami.example/script.js")
+      expect(tracker_script["data-auto-pageview"]).to be_nil
+      expect(tracker_script["data-exclude-search"]).to eq("true")
+      expect(config).to be_nil
     end
   end
 end

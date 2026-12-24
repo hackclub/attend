@@ -1,6 +1,6 @@
 // Usage analytics on Hack Club's self-hosted Umami (lib/umami_analytics.rb).
-// The tracker script comes from app/views/shared/_umami.html.erb with its own
-// pageviews turned off; this file decides what it sends.
+// This file loads the tracker (settings from app/views/shared/_umami.html.erb),
+// with its own pageviews turned off, and decides what it sends.
 //
 // - A pageview after every render, not when Turbo pushes the new address:
 //   Turbo does that before the page arrives, so the tracker would record the
@@ -31,7 +31,15 @@ const KEPT_QUERY_PARAMS = new Set([
   "event_id", "series_id", "stay_id", "role", "locale"
 ])
 
-const ID_SEGMENT = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d+|[A-Za-z0-9_-]{20,})$/i
+// UUIDs, numbers, and anything long enough to be a token: signed ids and
+// base64 carry "=", "+", "%" and "." as well as word characters.
+const ID_SEGMENT = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d+|[A-Za-z0-9_\-=+%.~]{20,})$/i
+
+// An Active Storage address is itself a working link to the file (its signed
+// id), and ends in the file's name, which can be a person's. Only the kind of
+// link is kept: /rails/active_storage/blobs/redirect/<signed id>/<name> ->
+// /rails/active_storage/blobs/redirect/:file.
+const ACTIVE_STORAGE_PATH = /^(\/rails\/active_storage\/(?:blobs|representations|disk)(?:\/(?:redirect|proxy))?)\/.*$/
 
 const DOWNLOAD_EXTENSION = /\.(?:csv|tsv|xlsx?|pdf|ics|pkpass|zip|vcf|apkg|json|txt|docx?)$/i
 const DOWNLOAD_PATH = /\/(?:download|export)(?:s|_[a-z_]+)?(?:\/|$)/i
@@ -68,16 +76,21 @@ export function cleanUrl(url) {
     query.append(key, KEPT_QUERY_PARAMS.has(key) ? value : "_")
   }
   const search = query.toString()
-  const path = `${parsed.pathname}${search ? `?${search}` : ""}`
+  const path = `${scrubFilePath(parsed.pathname)}${search ? `?${search}` : ""}`
   // A bare path stays a bare path: that's how the tracker sends same-origin
   // referrers, and errors' addresses.
   return String(url).startsWith("/") ? path : `${parsed.origin}${path}`
 }
 
+function scrubFilePath(path) {
+  if (!path.startsWith("/rails/active_storage/")) return path
+  return `${path.match(ACTIVE_STORAGE_PATH)?.[1] || "/rails/active_storage"}/:file`
+}
+
 // A path with its ids taken out, for naming forms and downloads:
 // /admin/events/3f2b.../participants/42 -> /admin/events/:id/participants/:id.
 export function normalizePath(path) {
-  return String(path || "/")
+  return scrubFilePath(String(path || "/"))
     .split("/")
     .map((segment) => (ID_SEGMENT.test(segment) ? ":id" : segment))
     .join("/")
@@ -217,12 +230,42 @@ function trackPageview() {
   }
 }
 
+// The tracker is added here, after attendUmamiBeforeSend exists, rather than
+// by the server: it reports errors and page speed on its own schedule, and
+// whatever it sends before the redaction above is in place goes out as it
+// is. If this file never runs, the tracker never loads. The settings come
+// from the umami-config meta tag (app/views/shared/_umami.html.erb).
+function loadTracker() {
+  const config = meta(document, "umami-config")
+  if (!config?.dataset?.src || document.getElementById("umami-script")) return
+
+  const script = document.createElement("script")
+  script.id = "umami-script"
+  script.async = true
+  script.src = config.dataset.src
+  const settings = {
+    "website-id": config.dataset.websiteId,
+    "auto-pageview": "false",
+    "before-send": "attendUmamiBeforeSend",
+    "exclude-hash": "true",
+    performance: "true",
+    errors: "true",
+    environment: config.dataset.environment,
+    release: config.dataset.release
+  }
+  for (const [name, value] of Object.entries(settings)) {
+    if (value) script.setAttribute(`data-${name}`, value)
+  }
+  // It loads async, so it can arrive before or after the first turbo:load;
+  // whichever comes second sends the pageview.
+  script.addEventListener("load", trackPageview)
+  document.head.append(script)
+}
+
 export function startUmami() {
   window.attendUmamiBeforeSend = (type, payload) => beforeSend(type, payload)
+  loadTracker()
 
-  // The tracker loads async, so it can arrive before or after the first
-  // turbo:load; whichever comes second sends the pageview.
-  document.getElementById("umami-script")?.addEventListener("load", trackPageview)
   document.addEventListener("turbo:load", trackPageview)
   document.addEventListener("turbo:frame-load", trackPageview)
   if (document.readyState !== "loading") trackPageview()

@@ -155,3 +155,73 @@ test("submit buttons and data-umami-event elements are left to other tracking", 
     null
   )
 })
+
+test("Active Storage links lose their signed id and file name", () => {
+  const blob = "/rails/active_storage/blobs/redirect/eyJfcmFpbHMiOnsiZGF0YSI6NDIsInB1ciI6ImJsb2JfaWQifX0=--9f2c1e0d7b3a/jo_example_waiver.pdf"
+  const variant = "/rails/active_storage/representations/proxy/eyJfcmFpbHMiOnsi==--abc/eyJfcmFpbHMiOnsi==--def/headshot.jpg"
+
+  assert.equal(normalizePath(blob), "/rails/active_storage/blobs/redirect/:file")
+  assert.equal(normalizePath(variant), "/rails/active_storage/representations/proxy/:file")
+  assert.equal(cleanUrl(`https://attend.example${blob}`), "https://attend.example/rails/active_storage/blobs/redirect/:file")
+  assert.deepEqual(
+    describeClick(element("A", {}, { href: `https://attend.example${blob}` })),
+    { name: "download", data: { file: "/rails/active_storage/blobs/redirect/:file" } }
+  )
+})
+
+test("long token-shaped segments are taken out, base64 padding and all", () => {
+  assert.equal(normalizePath("/files/eyJfcmFpbHMiOnsiZGF0YSI6NDJ9fQ==--9f2c/edit"), "/files/:id/edit")
+  assert.equal(normalizePath("/files/abc%2Bdef%3Dghijklmnopqrst/edit"), "/files/:id/edit")
+})
+
+test("the tracker is only added once the redaction exists, from the config tag", async () => {
+  const appended = []
+  const listeners = {}
+  const configTag = { content: "", dataset: { src: "https://umami.example/script.js", websiteId: "site", environment: "production" } }
+  globalThis.window = {}
+  globalThis.document = {
+    readyState: "loading",
+    head: { append: (script) => { assert.equal(typeof window.attendUmamiBeforeSend, "function"); appended.push(script) } },
+    getElementById: (id) => appended.find((script) => script.id === id) || null,
+    querySelector: (selector) => (selector === 'meta[name="umami-config"]' ? configTag : null),
+    addEventListener: (type, listener) => { listeners[type] = listener },
+    createElement: () => {
+      const attrs = {}
+      return { attrs, setAttribute: (name, value) => { attrs[name] = value }, addEventListener() {} }
+    }
+  }
+
+  const { startUmami } = await import(new URL("../../app/javascript/utils/umami.js?load", import.meta.url))
+  startUmami()
+
+  assert.equal(appended.length, 1)
+  const [script] = appended
+  assert.equal(script.src, "https://umami.example/script.js")
+  assert.equal(script.async, true)
+  assert.equal(script.attrs["data-website-id"], "site")
+  assert.equal(script.attrs["data-before-send"], "attendUmamiBeforeSend")
+  assert.equal(script.attrs["data-auto-pageview"], "false")
+
+  delete globalThis.window
+  delete globalThis.document
+})
+
+test("no config tag, no tracker", async () => {
+  const appended = []
+  globalThis.window = {}
+  globalThis.document = {
+    readyState: "loading",
+    head: { append: (script) => appended.push(script) },
+    getElementById: () => null,
+    querySelector: () => null,
+    addEventListener() {},
+    createElement: () => ({ setAttribute() {}, addEventListener() {} })
+  }
+
+  const { startUmami } = await import(new URL("../../app/javascript/utils/umami.js?private", import.meta.url))
+  startUmami()
+
+  assert.equal(appended.length, 0)
+  delete globalThis.window
+  delete globalThis.document
+})
