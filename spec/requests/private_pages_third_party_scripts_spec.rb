@@ -5,7 +5,11 @@ require "rails_helper"
 RSpec.describe "Third-party scripts on pages with a private address", type: :request do
   include Devise::Test::IntegrationHelpers
 
-  let(:scripts) { [ "plausible.io/js", "widget.mintlify.com/v1/embed.js" ] }
+  let(:scripts) { [ "plausible.io/js", "widget.mintlify.com/v1/embed.js", "umami.example/script.js" ] }
+
+  before do
+    allow(UmamiAnalytics).to receive_messages(website_id: "umami-site", host: "https://umami.example")
+  end
 
   def loaded
     Nokogiri::HTML(response.body).css("script[src]").map { |script| script["src"] }.join(" ")
