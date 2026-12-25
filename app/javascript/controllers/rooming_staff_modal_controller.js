@@ -1,5 +1,5 @@
 import { Controller } from "@hotwired/stimulus"
-import { roomingRequest, renderStream, errorMessage } from "utils/rooming_request"
+import { roomingRequest, renderStream, errorMessage } from "helpers/rooming_request"
 
 // The "Add staff" modal on the rooming wizard's assignments step. A room
 // card opens it with a rooming-room:add-staff event carrying its room id;

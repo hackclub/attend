@@ -16,16 +16,19 @@ gem "importmap-rails"
 gem "turbo-rails"
 # Hotwire's modest JavaScript framework [https://stimulus.hotwired.dev]
 gem "stimulus-rails"
-# Use Tailwind CSS [https://github.com/rails/tailwindcss-rails]
-gem "tailwindcss-rails"
+# Use Tailwind CSS [https://github.com/rails/tailwindcss-rails]. Production
+# needs it only to precompile assets (RAILS_GROUPS=assets in the Dockerfile),
+# which keeps its ~100 MB compiler out of the final image.
+gem "tailwindcss-rails", group: [ :development, :test, :assets ]
 
 # yay logging!
 gem "appsignal"
 
-# Distributed tracing
-gem "opentelemetry-sdk"
-gem "opentelemetry-exporter-otlp"
-gem "opentelemetry-instrumentation-all"
+# Distributed tracing, loaded by config/initializers/opentelemetry.rb only when
+# an OTLP endpoint is configured
+gem "opentelemetry-sdk", require: false
+gem "opentelemetry-exporter-otlp", require: false
+gem "opentelemetry-instrumentation-all", require: false
 
 # Authentication
 gem "devise"
@@ -73,8 +76,9 @@ gem "phonelib"
 # Twilio for SMS and WhatsApp
 gem "twilio-ruby"
 
-# Claude, for screening outgoing broadcasts (BroadcastScreener)
-gem "anthropic", "~> 2.8"
+# Claude, for screening outgoing broadcasts. Required by BroadcastScreener
+# rather than at boot: it loads ~2,600 files and ~50 MB.
+gem "anthropic", "~> 2.8", require: false
 
 # Rate limiting
 gem "rack-attack"

@@ -19,8 +19,8 @@ class TicketPdfService
 
     pdf.font_families.update(
       "DejaVu" => {
-        normal: Rails.root.join("app/assets/fonts/DejaVuSans.ttf").to_s,
-        bold: Rails.root.join("app/assets/fonts/DejaVuSans-Bold.ttf").to_s
+        normal: Rails.root.join("lib/fonts/DejaVuSans.ttf").to_s,
+        bold: Rails.root.join("lib/fonts/DejaVuSans-Bold.ttf").to_s
       }
     )
     pdf.font "DejaVu"

@@ -1,5 +1,6 @@
-# Skip Rack::Attack configuration if database isn't ready (e.g., during db:prepare)
-return unless ActiveRecord::Base.connection.table_exists?("solid_cache_entries") rescue false
+# Throttle counts live in Rails.cache (Solid Cache), read and written per
+# request. Off in development and test; specs that need it turn it on.
+Rack::Attack.enabled = !Rails.env.local?
 
 class Rack::Attack
   # Health probes hit /up every few seconds from the same node IPs. Counting

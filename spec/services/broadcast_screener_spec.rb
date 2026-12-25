@@ -1,4 +1,5 @@
 require "rails_helper"
+require "anthropic" # BroadcastScreener requires it on first use; the expectations below name it
 
 RSpec.describe BroadcastScreener do
   let(:event) { create(:event, name: "Lantern Hackathon") }

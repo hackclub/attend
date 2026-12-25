@@ -120,4 +120,19 @@ RSpec.describe "Admin CSV import", type: :request do
     )
     expect(controller.instance_variable_get(:@valid_rows).pluck(:email)).to eq([ "known@example.com", "self@example.com" ])
   end
+
+  it "cancels an import that hasn't started, and leaves one that has alone" do
+    upload("Email,First Name,Last Name\nada@example.com,Ada,Lovelace\n")
+    waiting = last_batch
+    delete cancel_admin_event_import_path(event.slug, waiting)
+    expect(ImportBatch.exists?(waiting.id)).to be(false)
+
+    upload("Email,First Name,Last Name\nada@example.com,Ada,Lovelace\n")
+    running = last_batch
+    running.update!(status: :importing)
+    delete cancel_admin_event_import_path(event.slug, running)
+
+    expect(response).to redirect_to(progress_admin_event_import_path(event.slug, running))
+    expect(running.reload.rows_data.pluck("email")).to eq([ "ada@example.com" ])
+  end
 end

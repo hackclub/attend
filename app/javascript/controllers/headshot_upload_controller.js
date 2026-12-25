@@ -1,5 +1,5 @@
 import { Controller } from "@hotwired/stimulus"
-import { directUpload } from "utils/direct_upload"
+import { directUpload } from "helpers/direct_upload"
 
 // Uploads a headshot as soon as it's picked, so it's already stored by the
 // time the participant presses Save & Continue. The server only stages it: its
@@ -7,7 +7,7 @@ import { directUpload } from "utils/direct_upload"
 // headshot when the form is submitted. If the upload can't reach the server,
 // the file stays in the input and goes up with the form as before.
 //
-// The bytes go straight to storage first (utils/direct_upload), and the server
+// The bytes go straight to storage first (helpers/direct_upload), and the server
 // is sent only the stored blob's signed id to check and stage. When that
 // direct upload fails, the file is posted to the server instead, the way it
 // was before direct uploads.

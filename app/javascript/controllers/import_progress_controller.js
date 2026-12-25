@@ -3,7 +3,7 @@ import consumer from "channels/consumer"
 import { html } from "utils/html"
 
 export default class extends Controller {
-  static values = { importBatchId: String }
+  static values = { importBatchId: String, finished: Boolean }
   static targets = [
     "statusMessage",
     "percentage",
@@ -18,9 +18,13 @@ export default class extends Controller {
   ]
 
   connect() {
+    if (this.finishedValue) return
+
     this.subscription = consumer.subscriptions.create(
       { channel: "ImportBatchChannel", import_batch_id: this.importBatchIdValue },
       {
+        // Catch up on anything that happened while the page was connecting.
+        connected: () => this.subscription.perform("refresh"),
         received: (data) => this.handleProgress(data)
       }
     )

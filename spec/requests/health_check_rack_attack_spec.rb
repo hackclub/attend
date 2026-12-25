@@ -1,18 +1,16 @@
 require "rails_helper"
 
 RSpec.describe "Health check and Rack::Attack", type: :request do
-  # The initializer skips itself when solid_cache_entries is missing, which it
-  # is in the test DB, so load the real rules by hand.
+  # Rack::Attack is off in the test environment; turn it on, with a cache that
+  # keeps counts.
   before do
     @original_store = Rack::Attack.cache.store
     Rack::Attack.cache.store = ActiveSupport::Cache::MemoryStore.new
-    allow(ActiveRecord::Base.connection).to receive(:table_exists?).and_call_original
-    allow(ActiveRecord::Base.connection).to receive(:table_exists?).with("solid_cache_entries").and_return(true)
-    load Rails.root.join("config/initializers/rack_attack.rb")
+    Rack::Attack.enabled = true
   end
 
   after do
-    Rack::Attack.clear_configuration
+    Rack::Attack.enabled = false
     Rack::Attack.cache.store = @original_store
   end
 

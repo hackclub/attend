@@ -4,14 +4,14 @@ import test from "node:test"
 
 // The rooming wizard's assignments step: rooming_assignments_controller
 // (drag and drop, server changes), rooming_room_controller (one room card)
-// and rooming_staff_modal_controller, with utils/rooming_request under them.
+// and rooming_staff_modal_controller, with helpers/rooming_request under them.
 // There is no DOM here, so the page is a small tree of fake elements that
 // answer the handful of DOM calls the controllers make.
 
 const source = (path) => readFile(new URL(`../../app/javascript/${path}`, import.meta.url), "utf8")
 const asModule = (code) => import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`)
 const STIMULUS_IMPORT = 'import { Controller } from "@hotwired/stimulus"'
-const REQUEST_IMPORT = 'import { roomingRequest, renderStream, errorMessage } from "utils/rooming_request"'
+const REQUEST_IMPORT = 'import { roomingRequest, renderStream, errorMessage } from "helpers/rooming_request"'
 
 // Stimulus' dispatch(), which the room card uses to ask for changes.
 const CONTROLLER_STUB = `class Controller {
@@ -22,7 +22,7 @@ const CONTROLLER_STUB = `class Controller {
   }
 }`
 
-const requestSource = (await source("utils/rooming_request.js"))
+const requestSource = (await source("helpers/rooming_request.js"))
   .replace('import { Turbo } from "@hotwired/turbo-rails"', "const Turbo = { renderStreamMessage: (html) => globalThis.renderedStreams.push(html) }")
 const requestUrl = `data:text/javascript;base64,${Buffer.from(requestSource).toString("base64")}`
 const withRequest = (code) => code.replace(REQUEST_IMPORT, `import { roomingRequest, renderStream, errorMessage } from "${requestUrl}"`)

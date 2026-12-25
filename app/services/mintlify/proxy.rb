@@ -1,9 +1,7 @@
 # Reverse proxy onto the Mintlify-hosted API reference.
 #
 # Mintlify serves the docs from <subdomain>.mintlifysite.com. We proxy them
-# under attend.hackclub.com/docs rather than giving them their own host so they
-# stay behind the same admin gate the Scalar reference had: Mintlify's own auth
-# is a paid tier, and the API surface has never been public.
+# under attend.hackclub.com/docs rather than giving them their own host.
 #
 # The header contract is theirs (https://mintlify.com/docs/deploy/reverse-proxy):
 # send Origin, X-Forwarded-For, X-Forwarded-Proto, X-Real-IP and User-Agent, and
@@ -150,8 +148,8 @@ module Mintlify
     end
 
     # A redirect upstream points at the Mintlify host. Left alone it would walk
-    # the browser straight off attend.hackclub.com and out from behind the admin
-    # gate, so send it back to the same path on our own origin instead.
+    # the browser straight off attend.hackclub.com, so send it back to the same
+    # path on our own origin instead.
     def rewrite_location(location)
       uri = URI.parse(location)
       return location unless uri.host == @host

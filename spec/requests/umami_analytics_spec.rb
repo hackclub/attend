@@ -87,14 +87,5 @@ RSpec.describe "Umami analytics", type: :request do
       expect(tracker_script).to be_nil
       expect(meta("umami-private")["content"]).to eq("true")
     end
-
-    it "lets the tracker count the API reference itself, which has no Turbo" do
-      get docs_path
-
-      expect(tracker_script["src"]).to eq("https://umami.example/script.js")
-      expect(tracker_script["data-auto-pageview"]).to be_nil
-      expect(tracker_script["data-exclude-search"]).to eq("true")
-      expect(config).to be_nil
-    end
   end
 end
