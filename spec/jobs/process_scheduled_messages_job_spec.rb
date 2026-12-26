@@ -44,6 +44,36 @@ RSpec.describe ProcessScheduledMessagesJob do
     expect(message.message_deliveries).to be_empty
   end
 
+  it "skips a message rescheduled during screening" do
+    message = scheduled_message
+    message.update!(body: "Edited notice")
+    future = 1.day.from_now.change(usec: 0)
+    allow(BroadcastScreener).to receive(:call) do
+      Message.find(message.id).update!(scheduled_at: future)
+      flagged
+    end
+
+    described_class.perform_now
+
+    expect(message.reload).to have_attributes(status: "scheduled", scheduled_at: future)
+    expect(message.broadcast_reviews).to be_empty
+    expect(message.message_deliveries).to be_empty
+  end
+
+  it "skips a message moved back to a draft during screening" do
+    message = scheduled_message
+    message.update!(body: "Edited notice")
+    allow(BroadcastScreener).to receive(:call) do
+      Message.find(message.id).update!(status: :draft, scheduled_at: nil)
+      BroadcastScreener::Result.clear
+    end
+
+    described_class.perform_now
+
+    expect(message.reload).to be_draft
+    expect(message.message_deliveries).to be_empty
+  end
+
   it "screens a global admin's scheduled series broadcast that was edited afterwards" do
     allow(BroadcastScreener).to receive(:call).and_return(flagged)
     broadcast = SeriesBroadcast.create!(event_series: event.event_series || create(:event_series).tap { |s| event.update!(event_series: s) },

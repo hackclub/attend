@@ -117,8 +117,12 @@ module Api
         return render_error("Message body cannot be empty.") if @message.body.blank?
 
         if scheduled_in_future?
-          held = !@message.schedule!(sender: current_user)
+          scheduled = @message.schedule!(sender: current_user)
           return render_error(@message.errors.full_messages.to_sentence) if @message.errors.any?
+
+          held = @message.pending_review?
+          # Someone edited or sent it while it was being screened.
+          return render_error("This message changed while it was being scheduled. Check it and try again.") unless scheduled || held
 
           audit_api_change!(:send_now, @message)
           notice = held ? @message.held_notice : "Message scheduled for #{@message.local_scheduled_at.strftime("%B %d, %Y at %l:%M %p %Z")}."

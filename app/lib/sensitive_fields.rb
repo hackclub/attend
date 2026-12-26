@@ -117,12 +117,36 @@ module SensitiveFields
       date_of_birth dob
       address street_address address_line1 address_line2 mailing_address
       postal_code postcode zip zipcode city state
+      origin_address bus_departure_location bus_arrival_location other_details confirmation_code
+      carrier departure_city arrival_city train_departure_station train_arrival_station
+      roommate_preferences roommate_exclusions authorized_pickup_adults
+      high_support_notes other_instructions engagement_notes
       passport_number national_id ip_address
-      public_profile_url
+      public_profile_url recipient_identifier location_address
     ]
   }.transform_values(&:freeze).freeze
 
+  # Columns holding text someone typed that can name a person or say where they
+  # live, on the records the MCP tools change. The tools keep it from anonymized
+  # connections and out of their audit rows (see TypedText). By column rather
+  # than in RESPONSE_KEYS because `notes` is also a room's or an event's.
+  TYPED_TEXT = {
+    "Medical" => %w[emergency_action_plan additional_notes],
+    "Dietary" => %w[notes],
+    "Accessibility" => %w[mobility_needs sensory_needs communication_needs religious_practices other_needs
+      neurodivergent_notes distance_limitations unavailable_times],
+    "SafeguardingInfo" => %w[authorized_pickup_adults other_instructions high_support_notes],
+    "Accommodation" => %w[gender_identity_other roommate_preferences roommate_exclusions assigned_room
+      accessibility_needs notes],
+    "Travel" => %w[carrier departure_city arrival_city train_departure_station train_arrival_station
+      bus_departure_location bus_arrival_location origin_address other_details notes]
+  }.transform_values(&:freeze).freeze
+
   class << self
+    def typed_text_names(model)
+      TYPED_TEXT.fetch(model_name_for(model), NO_NAMES)
+    end
+
     def field(model, name)
       BY_MODEL.dig(model_name_for(model), name.to_s)
     end
