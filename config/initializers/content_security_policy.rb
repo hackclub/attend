@@ -31,7 +31,7 @@ Rails.application.configure do
   # maps.googleapis.com. Without these the script is blocked and the field
   # silently shows no suggestions.
   google_maps = %w[https://maps.googleapis.com https://maps.gstatic.com]
-  # Direct uploads (utils/direct_upload.js) PUT photos straight to the R2
+  # Direct uploads (helpers/direct_upload.js) PUT photos straight to the R2
   # bucket, addressed as <bucket>.<account>.r2.cloudflarestorage.com. Scoped
   # to our account so a script can't post data to anyone else's bucket. If
   # this is missing the upload fails and the form posts the file instead.

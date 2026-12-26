@@ -3,6 +3,10 @@ class ImportBatch < ApplicationRecord
 
   belongs_to :event
 
+  # Everything but rows_data, the whole uploaded sheet, which only the preview
+  # and the import job read.
+  scope :without_rows, -> { select(column_names - %w[rows_data]) }
+
   enum :status, {
     pending: "pending",
     previewing: "previewing",
@@ -56,22 +60,23 @@ class ImportBatch < ApplicationRecord
     end
   end
 
+  def progress
+    {
+      status: status,
+      progress_percentage: progress_percentage,
+      status_message: current_status_message,
+      imported_count: imported_count,
+      skipped_count: skipped_count,
+      error_count: error_count,
+      invites_sent_count: invites_sent_count,
+      total_count: total_count,
+      errors: errors_data.last(10),
+      completed: completed?
+    }
+  end
+
   def broadcast_progress
-    ActionCable.server.broadcast(
-      "import_batch_#{id}",
-      {
-        status: status,
-        progress_percentage: progress_percentage,
-        status_message: current_status_message,
-        imported_count: imported_count,
-        skipped_count: skipped_count,
-        error_count: error_count,
-        invites_sent_count: invites_sent_count,
-        total_count: total_count,
-        errors: errors_data.last(10),
-        completed: completed?
-      }
-    )
+    ActionCable.server.broadcast("import_batch_#{id}", progress)
   rescue => e
     Rails.logger.error("[ImportBatch#broadcast_progress] Failed to broadcast: #{e.message}")
   end

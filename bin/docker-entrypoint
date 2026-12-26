@@ -17,27 +17,17 @@ echo "Command: $@"
 echo "RAILS_MASTER_KEY set: ${RAILS_MASTER_KEY:+yes}"
 echo "DATABASE_URL set: ${DATABASE_URL:+yes}"
 
-# Test credentials loading
-echo "=== Testing Rails boot ==="
-./bin/rails runner "puts 'Rails booted successfully'" 2>&1 || { 
-  echo "Rails boot failed with exit code $?"
-  echo "Sleeping for debugging..."
-  sleep 300
-  exit 1
-}
-
-# If running the rails server then create or migrate existing database
+# If running the rails server then create or migrate existing database. Both
+# tasks run in one command because each `bin/rails` call is a full Rails boot.
+#
+# db:prepare cannot create the cache/queue/cable tables when those connections
+# share the primary database — see lib/tasks/secondary_schemas.rake. Without
+# db:ensure_secondary_schemas, a new environment boots and then dies in Solid
+# Queue's supervisor.
 if [ "${@: -2:1}" == "./bin/rails" ] && [ "${@: -1:1}" == "server" ]; then
-  echo "=== Running db:prepare ==="
-  ./bin/rails db:prepare 2>&1 || { echo "db:prepare failed with exit code $?"; exit 1; }
-  echo "=== db:prepare complete ==="
-
-  # db:prepare cannot create the cache/queue/cable tables when those connections
-  # share the primary database — see lib/tasks/secondary_schemas.rake. Without
-  # this, a new environment boots and then dies in Solid Queue's supervisor.
-  echo "=== Ensuring secondary schemas ==="
-  ./bin/rails db:ensure_secondary_schemas 2>&1 || { echo "db:ensure_secondary_schemas failed with exit code $?"; exit 1; }
-  echo "=== secondary schemas complete ==="
+  echo "=== Preparing database ==="
+  ./bin/rails db:prepare db:ensure_secondary_schemas 2>&1 || { echo "Database preparation failed with exit code $?"; exit 1; }
+  echo "=== Database ready ==="
 fi
 
 echo "=== Starting server ==="

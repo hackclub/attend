@@ -10,10 +10,10 @@ async function importWith(path, replacements) {
 
 const { default: DirectUploadController } = await importWith("../../app/javascript/controllers/direct_upload_controller.js", [
   [ 'import { Controller } from "@hotwired/stimulus"', "class Controller {}" ],
-  [ 'import { directUpload } from "utils/direct_upload"', "const directUpload = (...args) => globalThis.directUpload(...args)" ]
+  [ 'import { directUpload } from "helpers/direct_upload"', "const directUpload = (...args) => globalThis.directUpload(...args)" ]
 ])
 
-const { directUpload } = await importWith("../../app/javascript/utils/direct_upload.js", [
+const { directUpload } = await importWith("../../app/javascript/helpers/direct_upload.js", [
   [ 'import { DirectUpload } from "@rails/activestorage"', "function DirectUpload(...args) { return new globalThis.FakeDirectUpload(...args) }" ]
 ])
 

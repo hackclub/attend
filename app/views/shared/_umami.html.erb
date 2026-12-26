@@ -1,26 +1,12 @@
-<%# Usage analytics: see lib/umami_analytics.rb. On pages with Attend's
-    JavaScript, app/javascript/utils/umami.js loads the tracker from the
-    umami-config tag once its redaction is in place, and sends a pageview
-    after each Turbo render. A page without that JavaScript passes
-    standalone: true and gets the tracker here, counting its one pageview
-    itself, with the query string left off.
+<%# Usage analytics: see lib/umami_analytics.rb. app/javascript/utils/umami.js
+    loads the tracker from the umami-config tag once its redaction is in
+    place, and sends a pageview after each Turbo render.
 
     The meta tags change with every Turbo render. %>
-<% standalone = local_assigns.fetch(:standalone, false) %>
 <% if UmamiAnalytics.enabled? %>
   <meta name="umami-page" content="<%= umami_page_name %>">
   <% if CredentialPaths.private_page?(request) %>
     <meta name="umami-private" content="true">
-  <% elsif standalone %>
-    <%= tag.script nil, async: true, src: UmamiAnalytics.script_url, data: {
-          website_id: UmamiAnalytics.website_id,
-          exclude_search: true,
-          exclude_hash: true,
-          performance: true,
-          errors: true,
-          environment: Rails.env,
-          release: UmamiAnalytics.release
-        }.compact %>
   <% else %>
     <% if (user = umami_user) %>
       <meta name="umami-user" content="<%= user.id %>" data-account-type="<%= umami_account_type(user) %>">

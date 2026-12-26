@@ -101,6 +101,20 @@ RSpec.describe "Live stream access", type: :channel do
 
       expect(subscribe_as(user)).to be_rejected
     end
+
+    it "stops a series organizer's updates once the event moves to another series" do
+      assignment.destroy!
+      series = create(:event_series)
+      event.update!(event_series: series)
+      SeriesRoleAssignment.create!(user: user, event_series: series, role: "organizer")
+      listener = subscribe_as(user)
+
+      listener.broadcast(broadcasting, "before")
+      event.update!(event_series: create(:event_series))
+      listener.broadcast(broadcasting, "after")
+
+      expect(listener.received).to eq([ "before" ])
+    end
   end
 
   describe Turbo::StreamsChannel do

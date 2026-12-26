@@ -1,7 +1,7 @@
 require "rails_helper"
 
-# Rack::Attack's rules are off in the test environment, so load the real ones
-# by hand (see health_check_rack_attack_spec.rb).
+# Rack::Attack is off in the test environment, so turn it on by hand (see
+# health_check_rack_attack_spec.rb).
 RSpec.describe "Guardian portal rate limits", type: :request do
   include ActiveSupport::Testing::TimeHelpers
 
@@ -17,14 +17,12 @@ RSpec.describe "Guardian portal rate limits", type: :request do
   before do
     @original_store = Rack::Attack.cache.store
     Rack::Attack.cache.store = ActiveSupport::Cache::MemoryStore.new
-    allow(ActiveRecord::Base.connection).to receive(:table_exists?).and_call_original
-    allow(ActiveRecord::Base.connection).to receive(:table_exists?).with("solid_cache_entries").and_return(true)
-    load Rails.root.join("config/initializers/rack_attack.rb")
+    Rack::Attack.enabled = true
     freeze_time
   end
 
   after do
-    Rack::Attack.clear_configuration
+    Rack::Attack.enabled = false
     Rack::Attack.cache.store = @original_store
   end
 
