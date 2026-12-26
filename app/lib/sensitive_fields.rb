@@ -142,6 +142,13 @@ module SensitiveFields
       bus_departure_location bus_arrival_location origin_address other_details notes]
   }.transform_values(&:freeze).freeze
 
+  # Columns that are a working link, kept out of audit rows. The models skip them
+  # in PaperTrail as well.
+  LINK_TOKENS = {
+    "Invitation" => %w[token],
+    "VisaLetterInvitation" => %w[token]
+  }.transform_values(&:freeze).freeze
+
   class << self
     def typed_text_names(model)
       TYPED_TEXT.fetch(model_name_for(model), NO_NAMES)
@@ -221,7 +228,7 @@ module SensitiveFields
     def redacted_audit_names(record)
       encrypted = Array(record.class.try(:encrypted_attributes)).map(&:to_s)
       pii = BY_MODEL.fetch(record.class.name, {}).values.select(&:pii?).map(&:name)
-      (encrypted | pii).to_set
+      (encrypted | pii | LINK_TOKENS.fetch(record.class.name, NO_NAMES)).to_set
     end
 
     def deep_redact(value, hidden)

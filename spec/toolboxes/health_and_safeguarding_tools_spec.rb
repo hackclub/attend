@@ -105,20 +105,23 @@ RSpec.describe "MCP health and safeguarding tools", type: :toolbox do
     expect(log.attributes.to_s).not_to match(/wrenna/i)
   end
 
-  it "shows neurodivergence only to roles with full medical detail" do
+  it "shows ops only the accessibility fields on their admin page" do
     registration.create_accessibility!(has_autism: true, neurodivergent_notes: "Likes a plan", noise_sensitivity: true,
-      distance_limitations: "500 metres", unavailable_times: "Friday evenings")
+      distance_limitations: "500 metres", unavailable_times: "Friday evenings", mobility_needs: "Walks with a cane",
+      sensory_needs: "Quiet corner", communication_needs: "Written instructions", religious_practices: "Friday prayer",
+      uses_wheelchair: true, other_needs: "Front row seat")
 
     full = call_as("limited", "medical_show")
     expect(full["detail_level"]).to eq("full")
     expect(full["accessibility"]).to include("has_autism" => true, "neurodivergent_notes" => "Likes a plan",
-      "distance_limitations" => "500 metres", "unavailable_times" => "Friday evenings")
+      "distance_limitations" => "500 metres", "unavailable_times" => "Friday evenings",
+      "mobility_needs" => "Walks with a cane", "religious_practices" => "Friday prayer")
 
     limited = call_as("ops", "medical_show")
     expect(limited["detail_level"]).to eq("limited")
-    expect(limited["accessibility"]).to include("noise_sensitivity" => true)
-    expect(limited["accessibility"].keys).not_to include("has_autism", "has_adhd", "has_dyslexia", "neurodivergent_notes",
-      "distance_limitations", "unavailable_times")
+    expect(limited["accessibility"]).to eq("uses_wheelchair" => true, "step_free_required" => false,
+      "needs_captioning" => false, "needs_large_print" => false, "needs_sign_language" => false,
+      "other_needs" => "Front row seat")
   end
 
   describe "safeguarding_show" do

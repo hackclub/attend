@@ -33,9 +33,9 @@ class MedicalToolbox < ApplicationToolbox
     needs_captioning needs_large_print needs_sign_language other_needs mobility_needs sensory_needs communication_needs
     light_sensitivity noise_sensitivity strobe_sensitivity prayer_space_required requires_private_space
     religious_practices distance_limitations unavailable_times].freeze
-  # Left out with MedicalPolicy::FULL_DETAIL_FIELDS for ops, whose read-only
-  # medical page in the admin doesn't have them.
-  FULL_DETAIL_ONLY = %i[distance_limitations unavailable_times].freeze
+  # All that ops get, as on their read-only medical page in the admin.
+  LIMITED_ACCESSIBILITY_FIELDS = %i[uses_wheelchair step_free_required needs_captioning needs_large_print
+    needs_sign_language other_needs].freeze
 
   tool "Update a participant's medical record, creating it if there is none. Event admins and safeguarding leads only. " \
        "Only what you pass changes; an empty string clears a text field.",
@@ -157,7 +157,7 @@ class MedicalToolbox < ApplicationToolbox
   def serialize_accessibility(a, full:)
     return nil if a.nil?
 
-    hidden = full ? [] : MedicalPolicy::FULL_DETAIL_FIELDS.fetch("Accessibility").map(&:to_sym) + FULL_DETAIL_ONLY
-    without_typed_text(Accessibility, (ACCESSIBILITY_FIELDS - hidden).index_with { |field| a.public_send(field) })
+    fields = full ? ACCESSIBILITY_FIELDS : LIMITED_ACCESSIBILITY_FIELDS
+    without_typed_text(Accessibility, fields.index_with { |field| a.public_send(field) })
   end
 end
