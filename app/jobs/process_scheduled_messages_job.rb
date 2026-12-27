@@ -9,7 +9,7 @@ class ProcessScheduledMessagesJob < ApplicationJob
     Message.pending_scheduled.find_each do |message|
       Rails.logger.info("[ScheduledMessages] Processing scheduled message #{message.id}")
 
-      message.send!(trust_sender: false)
+      message.send!(trust_sender: false, only_if_due: true)
     end
 
     SeriesBroadcast.pending_scheduled.find_each do |broadcast|

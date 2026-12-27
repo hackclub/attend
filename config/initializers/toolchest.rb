@@ -14,6 +14,9 @@ Toolchest.configure do |config|
     To port a rooming sheet, call rooming_overview first to see the event's stays, map names
     to participant_event_ids and see existing rooms, then rooming_bulk_assign with the
     stay_id (it can create rooms by name as it fills them).
+    For paginated results, pass next_offset as offset until next_offset is null.
+    Use staff_index for incident staff IDs and staff_ticket_assignees for eligible ticket
+    assignees. Use scans_contexts to find scan context IDs and scans_index for scan history.
     A connection can also be restricted by the user who created it: scoped to specific
     events, and/or anonymized so names arrive as initials with emails, phone numbers and
     addresses stripped and every write refused. Call me_show to see which restrictions
@@ -57,16 +60,16 @@ Toolchest.configure do |config|
   # offered; the user's actual event roles and Pundit policies still enforce access
   # per-request inside each toolbox.
   config.scopes = {
-    "events:read"        => "View events, staff, and event settings",
+    "events:read"        => "View events, event settings, staff, volunteers, and scan contexts",
     "events:write"       => "Create and update events and event settings",
-    "participants:read"  => "View participants, travel, accommodation, and registrations",
-    "participants:write" => "Add, edit, and withdraw participants and their travel/accommodation",
+    "participants:read"  => "View participants, registrations, notes, travel, accommodation, and scan history",
+    "participants:write" => "Invite, edit, and withdraw participants, manage travel and accommodation, record and undo check-in",
     "groups:read"        => "View groups, rooming plans, and room assignments",
     "groups:write"       => "Manage groups, rooming, and room assignments",
     "messages:read"      => "View messages and delivery status",
-    "messages:write"     => "Compose and send messages and blasts",
-    "tickets:read"       => "View support tickets, messages, and notes",
-    "tickets:write"      => "Reply to, assign, and resolve support tickets",
+    "messages:write"     => "Compose, schedule, send, and manage message delivery",
+    "tickets:read"       => "View support tickets, messages, and eligible assignees",
+    "tickets:write"      => "Reply to, assign, merge, close, and reopen support tickets",
     "medical:read"       => "View medical, dietary, and accessibility records (sensitive)",
     "medical:write"      => "Edit medical, dietary, and accessibility records (sensitive)",
     "safeguarding:read"  => "View incidents and safeguarding information (sensitive)",

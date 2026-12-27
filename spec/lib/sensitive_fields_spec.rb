@@ -46,7 +46,11 @@ RSpec.describe SensitiveFields do
         date_of_birth dob
         address street_address address_line1 address_line2 mailing_address
         postal_code postcode zip zipcode city state
-        passport_number national_id ip_address public_profile_url
+        origin_address bus_departure_location bus_arrival_location other_details confirmation_code
+        carrier departure_city arrival_city train_departure_station train_arrival_station
+        roommate_preferences roommate_exclusions authorized_pickup_adults
+        high_support_notes other_instructions engagement_notes
+        passport_number national_id ip_address public_profile_url recipient_identifier location_address
       ].to_set)
     end
 
