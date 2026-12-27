@@ -49,5 +49,20 @@ module Registration
     validates :to_status, presence: true
 
     scope :chronological, -> { order(:created_at) }
+
+    # Tells the event's webhook endpoints, if it has any. After commit, so a
+    # receiver that calls straight back finds the status it was told about.
+    # A webhook that can't be queued never undoes or interrupts the change
+    # it was about.
+    after_create_commit :dispatch_webhooks
+
+    private
+
+    def dispatch_webhooks
+      Webhooks::RegistrationEvent.dispatch(self)
+    rescue StandardError => e
+      Rails.logger.error("[Webhooks] Couldn't queue deliveries for transition #{id}: #{e.class} - #{e.message}")
+      Sentry.capture_exception(e) if defined?(Sentry)
+    end
   end
 end

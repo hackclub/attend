@@ -248,6 +248,18 @@ Rails.application.routes.draw do
     post "/complete", to: "onboarding#complete", as: :complete_onboarding
   end
 
+  # The hosted signing page for an event that runs its own registration
+  # site. The token in the path is the whole credential, like a guardian's.
+  scope "/sign/:token" do
+    get "/", to: "registration_signing#show", as: :registration_signing
+    get "/status", to: "registration_signing#status", as: :registration_signing_status
+    post "/documents/:consent_id/signed", to: "registration_signing#document_signed", as: :registration_signing_document_signed
+    post "/documents/:consent_id/upload", to: "registration_signing#upload", as: :registration_signing_upload
+    get "/documents/:consent_id/uploads/:upload_id", to: "registration_signing#physical_upload", as: :registration_signing_physical_upload
+    delete "/documents/:consent_id/uploads/:upload_id", to: "registration_signing#remove_upload", as: :registration_signing_remove_upload
+    post "/return", to: "registration_signing#finish", as: :registration_signing_finish
+  end
+
   scope "/guardian" do
     get "/invite/:token", to: "guardian_portal#show", as: :guardian_invite
     get "/portal/:token", to: "guardian_portal#show", as: :guardian_portal
@@ -684,6 +696,11 @@ Rails.application.routes.draw do
     post ":slug/integrations/airtable/connection", to: "airtable_connections#create", as: :event_airtable_connection, constraints: { slug: /[a-z0-9-]+/ }
     delete ":slug/integrations/airtable/connection", to: "airtable_connections#destroy", constraints: { slug: /[a-z0-9-]+/ }
     post ":slug/integrations/vote_event", to: "dashboard#create_vote_event", as: :event_create_vote_event, constraints: { slug: /[a-z0-9-]+/ }
+    patch ":slug/api/registration_site", to: "event_webhooks#update_site", as: :event_registration_site, constraints: { slug: /[a-z0-9-]+/ }
+    post ":slug/api/webhooks", to: "event_webhooks#create", as: :event_webhooks, constraints: { slug: /[a-z0-9-]+/ }
+    post ":slug/api/webhooks/:id/test", to: "event_webhooks#test", as: :test_event_webhook, constraints: { slug: /[a-z0-9-]+/ }
+    post ":slug/api/webhooks/:id/enable", to: "event_webhooks#enable", as: :enable_event_webhook, constraints: { slug: /[a-z0-9-]+/ }
+    delete ":slug/api/webhooks/:id", to: "event_webhooks#destroy", as: :event_webhook, constraints: { slug: /[a-z0-9-]+/ }
     post ":slug/integrations/api_tokens", to: "event_api_tokens#create", as: :event_api_tokens, constraints: { slug: /[a-z0-9-]+/ }
     post ":slug/integrations/api_tokens/:id/rotate", to: "event_api_tokens#rotate", as: :rotate_event_api_token, constraints: { slug: /[a-z0-9-]+/ }
     delete ":slug/integrations/api_tokens/:id", to: "event_api_tokens#destroy", as: :event_api_token, constraints: { slug: /[a-z0-9-]+/ }
@@ -778,6 +795,35 @@ Rails.application.routes.draw do
 
       resources :push_tokens, only: [ :create, :destroy ], param: :token
 
+      # The Registration API: a participant's own registration, for an event
+      # that runs its own registration site. The token names the registration,
+      # so no path carries an id. See docs/whitelabel.
+      scope path: "registration", module: "onboarding", as: "registration" do
+        # A browser's CORS preflight carries no token.
+        match "(*path)", to: "cors#preflight", via: :options
+
+        get "/", to: "registrations#show"
+        get "schema", to: "registrations#schema"
+        post "submit", to: "registrations#submit"
+        delete "session", to: "registrations#destroy"
+
+        resource :profile, only: [ :show, :update ] do
+          post :headshot
+        end
+        resource :travel, only: [ :show, :update ] do
+          post :um_proof
+        end
+        resource :accommodation, only: [ :show, :update ]
+        resource :health, only: [ :show, :update ], controller: "health"
+        resource :guardian, only: [ :show, :update ]
+        resource :emergency_contacts, only: [ :show, :update ]
+
+        get "documents", to: "documents#index"
+        post "documents/signing_session", to: "documents#signing_session"
+        post "documents/optional/:id", to: "documents#add_optional"
+        delete "documents/optional/:id", to: "documents#remove_optional"
+      end
+
       # Global-admin only: adds emails to the app-wide ban list.
       resources :bans, only: [ :create ]
 
@@ -805,6 +851,19 @@ Rails.application.routes.draw do
         # Event staff and their roles. `:id` is the assignment id from #index,
         # never an email address — those don't belong in a URL.
         resources :staff, only: [ :index, :create, :update, :destroy ], controller: "event_staff"
+
+        # For an event that runs its own registration site: trading a
+        # participant's Hack Club Auth sign-in for a registration token, the
+        # site's origins, and where to send status changes.
+        resources :registration_sessions, only: [ :create ]
+        resource :registration_site, only: [ :show, :update ], controller: "registration_site"
+        resources :webhook_endpoints, only: [ :index, :create, :update, :destroy ] do
+          member do
+            post :test
+            post :rotate_secret
+          end
+          resources :deliveries, only: [ :index ], controller: "webhook_deliveries"
+        end
 
         # People working the event without a role: on the roster for their
         # training, with no access to the event itself.

@@ -74,8 +74,13 @@ module Api
         # safeguarding leads read the roster, not add to it.
         authorize @event, :invite_participants? unless api_key_request?
 
+        # `send_invitation: false` is for an event with its own registration
+        # site: the person is on the roster and can register there, and
+        # Attend doesn't email them a link to its own form.
+        silent = params.key?(:send_invitation) && !ActiveModel::Type::Boolean.new.cast(params[:send_invitation])
         result = Invitations::AddToEvent.call(
-          event: @event, email: params[:email], first_name: params[:first_name], last_name: params[:last_name], details: params
+          event: @event, email: params[:email], first_name: params[:first_name], last_name: params[:last_name], details: params,
+          deliver: !silent
         )
         return render json: { success: false, error: result.error }, status: result.status unless result.success?
 
@@ -83,10 +88,16 @@ module Api
         email = result.invitation.email
         participant_event = result.participant_event
 
+        message = if silent then "Added #{email} without an invitation email"
+        elsif held then "Invitation held for #{email}"
+        else "Invitation sent to #{email}"
+        end
+
         render json: {
           success: true,
           held: held,
-          message: held ? "Invitation held for #{email}" : "Invitation sent to #{email}",
+          invitation_sent: !silent && !held,
+          message: message,
           event: @event.name,
           participant_id: participant_event.participant_id,
           participant_event_id: participant_event.id,

@@ -20,7 +20,12 @@ module Invitations
     # `details` are optional things already known about the person, keyed as the
     # API takes them: preferred_name, date_of_birth, phone, country and
     # Participant::ADDRESS_FIELDS.
-    def initialize(event:, email:, first_name: nil, last_name: nil, details: {})
+    #
+    # `deliver: false` records the invitation without emailing it, for an
+    # event that sends people to its own registration site. It stays unsent,
+    # so releasing held invitations later still emails it.
+    def initialize(event:, email:, first_name: nil, last_name: nil, details: {}, deliver: true)
+      @deliver = deliver
       @event = event
       @email = email&.strip&.downcase
       @first_name = first_name&.strip
@@ -48,7 +53,7 @@ module Invitations
       # resurrect and email an invitation the rollback had just undone.
       # Honours the event's hold: while onboarding invitations are held,
       # the invitation is recorded and goes out when they're released.
-      result.invitation&.deliver_later
+      result.invitation&.deliver_later if @deliver
       result
     rescue ActiveRecord::RecordInvalid => e
       Result.refused(e.record.errors.full_messages.join(", "))

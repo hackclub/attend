@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_24_120100) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_26_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -613,6 +613,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_120100) do
     t.datetime "updated_at", null: false
     t.string "venue_name"
     t.datetime "waiver_dates_stale_since"
+    t.string "registration_site_origins", default: [], null: false, array: true
     t.index "f_unaccent((((((COALESCE(name, ''::character varying))::text || ' '::text) || (COALESCE(location_city, ''::character varying))::text) || ' '::text) || (COALESCE(location_country, ''::character varying))::text)) gin_trgm_ops", name: "index_events_on_search_document", using: :gin
     t.index ["airtable_config_updated_by_id"], name: "index_events_on_airtable_config_updated_by_id"
     t.index ["event_series_id"], name: "index_events_on_event_series_id"
@@ -1202,6 +1203,25 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_120100) do
     t.index ["requested_by_id"], name: "index_registration_change_requests_on_requested_by_id"
     t.index ["resolved_by_id"], name: "index_registration_change_requests_on_resolved_by_id"
     t.index ["status", "created_at"], name: "index_registration_change_requests_on_status_and_created_at"
+  end
+
+  create_table "registration_tokens", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "participant_event_id", null: false
+    t.uuid "user_id", null: false
+    t.string "purpose", default: "api", null: false
+    t.string "token_digest", null: false
+    t.string "return_url"
+    t.uuid "event_api_token_id"
+    t.uuid "series_api_token_id"
+    t.datetime "expires_at", null: false
+    t.datetime "last_used_at"
+    t.datetime "revoked_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["expires_at"], name: "index_registration_tokens_on_expires_at"
+    t.index ["participant_event_id"], name: "index_registration_tokens_on_participant_event_id"
+    t.index ["token_digest"], name: "index_registration_tokens_on_token_digest", unique: true
+    t.index ["user_id"], name: "index_registration_tokens_on_user_id"
   end
 
   create_table "registration_transitions", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -2004,6 +2024,38 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_120100) do
     t.index ["is_default"], name: "index_visa_letter_templates_one_global_default", unique: true, where: "(is_default AND (event_id IS NULL))"
   end
 
+  create_table "webhook_deliveries", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "webhook_endpoint_id", null: false
+    t.string "event_type", null: false
+    t.jsonb "payload", default: {}, null: false
+    t.string "status", default: "pending", null: false
+    t.integer "attempts", default: 0, null: false
+    t.integer "response_code"
+    t.string "last_error"
+    t.datetime "delivered_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["created_at"], name: "index_webhook_deliveries_on_created_at"
+    t.index ["webhook_endpoint_id", "created_at"], name: "index_webhook_deliveries_on_webhook_endpoint_id_and_created_at"
+    t.index ["webhook_endpoint_id"], name: "index_webhook_deliveries_on_webhook_endpoint_id"
+  end
+
+  create_table "webhook_endpoints", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "event_id", null: false
+    t.uuid "user_id"
+    t.string "url", null: false
+    t.string "description"
+    t.text "secret", null: false
+    t.datetime "disabled_at"
+    t.string "disabled_reason"
+    t.integer "consecutive_failures", default: 0, null: false
+    t.datetime "last_success_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["event_id"], name: "index_webhook_endpoints_on_event_id"
+    t.index ["user_id"], name: "index_webhook_endpoints_on_user_id"
+  end
+
   add_foreign_key "accessibilities", "participant_events"
   add_foreign_key "accommodations", "participant_events"
   add_foreign_key "active_storage_attachments", "active_storage_blobs", column: "blob_id"
@@ -2107,6 +2159,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_120100) do
   add_foreign_key "registration_change_requests", "participant_events"
   add_foreign_key "registration_change_requests", "users", column: "requested_by_id"
   add_foreign_key "registration_change_requests", "users", column: "resolved_by_id"
+  add_foreign_key "registration_tokens", "participant_events", on_delete: :cascade
+  add_foreign_key "registration_tokens", "users", on_delete: :cascade
   add_foreign_key "registration_transitions", "participant_events", on_delete: :cascade
   add_foreign_key "registration_transitions", "users", column: "actor_id", on_delete: :nullify
   add_foreign_key "room_assignments", "participant_events"
@@ -2195,4 +2249,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_120100) do
   add_foreign_key "visa_letter_invitations", "events"
   add_foreign_key "visa_letter_invitations", "users", column: "issued_by_id", on_delete: :nullify
   add_foreign_key "visa_letter_templates", "events"
+  add_foreign_key "webhook_deliveries", "webhook_endpoints", on_delete: :cascade
+  add_foreign_key "webhook_endpoints", "events", on_delete: :cascade
+  add_foreign_key "webhook_endpoints", "users", on_delete: :nullify
 end
