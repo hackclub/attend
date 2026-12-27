@@ -6371,7 +6371,7 @@ components:
           description: Who has to act next.
         requires_guardian: { type: boolean, description: "Under 18 on the event's first day." }
         too_old: { type: boolean, description: "19 or older on the event's last day. They can't register; staff have to step in." }
-        locked: { type: boolean, description: Submitted, and no longer editable except for a section marked `editable`. }
+        locked: { type: boolean, description: "Submitted, and no longer editable except for a section marked `editable`." }
         can_submit: { type: boolean, description: "`POST /registration/submit` would be accepted." }
         next_action:
           type: string
@@ -6692,7 +6692,7 @@ components:
               name: { type: string, example: Event Waiver }
               kind: { type: string, enum: [waiver, custom_document] }
               description: { type: string, nullable: true }
-              physical: { type: boolean, description: Signed on paper and uploaded as a photo or scan, on the signing page. }
+              physical: { type: boolean, description: "Signed on paper and uploaded as a photo or scan, on the signing page." }
               state:
                 type: string
                 enum: [preparing, ready, upload_required, signed, failed, paused, needs_guardian_details]
@@ -6701,7 +6701,7 @@ components:
                   `upload_required` is a paper document waiting for its photo.
               participant_signed: { type: boolean }
               participant_signed_at: { type: string, format: date-time, nullable: true }
-              fully_signed: { type: boolean, description: Everyone has signed, a minor's guardian included. }
+              fully_signed: { type: boolean, description: "Everyone has signed, a minor's guardian included." }
         optional_documents:
           type: array
           items:
