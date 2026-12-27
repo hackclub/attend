@@ -1,0 +1,80 @@
+---
+title: "Minors and guardians"
+description: "What your site does for a participant under 18, and what Attend does."
+---
+
+A participant who is under 18 on the event's first day needs a parent or
+guardian's consent. Your site collects who that is. Everything the guardian
+then does happens on Attend.
+
+## How to tell
+
+After the profile is saved with a date of birth, the overview says:
+
+```json
+{ "requires_guardian": true, "sections": [ { "key": "guardian", "complete": false, "editable": true } ] }
+```
+
+A minor has a `guardian` section and no `emergency_contacts` section; their
+guardian supplies emergency contacts in the portal. Read the section list
+again whenever the date of birth changes.
+
+## Collect the guardian
+
+```http
+PUT /registration/guardian
+```
+
+```json
+{
+  "guardian": {
+    "first_name": "Jane",
+    "last_name": "Example",
+    "email": "jane@example.com",
+    "phone": "+12025550101",
+    "relationship": "Parent"
+  }
+}
+```
+
+- `relationship` is one of `schema.options.guardian_relationship`.
+- The guardian's email can't be the participant's own.
+- Saving this doesn't email anyone.
+
+## What submitting does
+
+When the participant submits, Attend:
+
+1. Moves the registration to `awaiting_guardian`.
+2. Emails the guardian a private link to the guardian portal on
+   `attend.hackclub.com`.
+3. Locks the participant's answers. They are what the guardian is agreeing to.
+
+In the portal the guardian reviews what the participant entered, adds their
+own details and emergency contacts, and signs. When they finish, the
+registration becomes `complete`, and your webhook endpoint hears about it.
+
+Your site never handles the guardian's link, and can't act for the guardian.
+
+## What to show while waiting
+
+`next_action` is `wait_for_guardian`, and `registration.guardian` tells you
+how far things are:
+
+```json
+{ "guardian": { "added": true, "invited": true, "invited_at": "2026-09-01T12:00:00Z", "completed": false } }
+```
+
+A good waiting screen says who was emailed and when, and tells the participant
+to ask their guardian to check their inbox, spam folder included.
+
+## Fixing a guardian's details
+
+- **Before submitting**, save the section again.
+- **After the guardian has been emailed**, their email address is fixed. A
+  wrong address needs the organizers: point the participant to
+  `schema.event.support_email`.
+- If something the participant owes goes missing after they submitted (staff
+  removed the guardian, say, or the event switched travel on), Attend reopens
+  that one section: it shows as `editable` again and `next_action` returns to
+  `complete_sections`. Saving it picks the submission up where it stopped.

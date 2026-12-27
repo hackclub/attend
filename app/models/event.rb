@@ -155,6 +155,40 @@ class Event < ApplicationRecord
   has_many :visa_letter_invitations, dependent: :destroy
   has_many :visa_letter_templates, dependent: :destroy
   has_many :event_api_tokens, dependent: :destroy
+  has_many :webhook_endpoints, dependent: :destroy
+
+  # The event's own registration site, for events that run one with Attend
+  # behind it (see docs/whitelabel). An origin is a scheme and host with no
+  # path: browsers on these may call the Registration API, and the hosted
+  # signing page only sends people back to one of them.
+  MAX_REGISTRATION_SITE_ORIGINS = 10
+  normalizes :registration_site_origins, with: ->(origins) {
+    Array(origins).filter_map { |origin| Event.normalize_origin(origin) || origin.to_s.strip.presence }.uniq
+  }
+  validate :registration_site_origins_are_origins, if: :will_save_change_to_registration_site_origins?
+
+  # "https://Example.com/path" => "https://example.com". nil when it isn't
+  # an http(s) URL. Plain http is for a site running on localhost.
+  def self.normalize_origin(value)
+    uri = URI.parse(value.to_s.strip)
+    return nil unless uri.is_a?(URI::HTTP) && uri.host.present? && uri.userinfo.nil?
+    return nil if uri.scheme == "http" && !%w[localhost 127.0.0.1].include?(uri.host)
+
+    default_port = uri.port == uri.default_port
+    "#{uri.scheme}://#{uri.host.downcase}#{":#{uri.port}" unless default_port}"
+  rescue URI::InvalidURIError
+    nil
+  end
+
+  def registration_site_origin?(origin)
+    normalized = self.class.normalize_origin(origin)
+    normalized.present? && registration_site_origins.include?(normalized)
+  end
+
+  # Whether a URL is on the event's own site, so it's safe to redirect to.
+  def registration_site_url?(url)
+    registration_site_origin?(url)
+  end
   has_many :slack_blasts, dependent: :destroy
   has_many :messages, dependent: :destroy
   has_many :scan_contexts, dependent: :destroy
@@ -336,6 +370,19 @@ class Event < ApplicationRecord
     end
   end
   private :workers_by_confirmation
+
+  def registration_site_origins_are_origins
+    if registration_site_origins.size > MAX_REGISTRATION_SITE_ORIGINS
+      errors.add(:registration_site_origins, "can list at most #{MAX_REGISTRATION_SITE_ORIGINS} sites")
+    end
+
+    bad = registration_site_origins.reject { |origin| self.class.normalize_origin(origin) == origin }
+    return if bad.empty?
+
+    errors.add(:registration_site_origins,
+      "must be https:// addresses with no path (#{bad.to_sentence} #{bad.one? ? "isn't" : "aren't"})")
+  end
+  private :registration_site_origins_are_origins
 
   scope :not_ended, -> { where(ends_at: nil).or(where(ends_at: Time.current..)) }
 

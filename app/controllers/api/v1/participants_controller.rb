@@ -125,14 +125,25 @@ module Api
           # resurrect and email an invitation the rollback had just undone.
           # Honours the event's hold: while onboarding invitations are held,
           # the invitation is recorded and goes out when they're released.
-          invitation.deliver_later
+          #
+          # `send_invitation: false` is for an event with its own registration
+          # site: the person is on the roster and can register there, and
+          # Attend doesn't email them a link to its own form. The invitation
+          # stays unsent, so releasing held invitations later still emails it.
+          silent = params.key?(:send_invitation) && !ActiveModel::Type::Boolean.new.cast(params[:send_invitation])
+          invitation.deliver_later unless silent
 
           held = @event.onboarding_invites_held?
+          message = if silent then "Added #{email} without an invitation email"
+          elsif held then "Invitation held for #{email}"
+          else "Invitation sent to #{email}"
+          end
 
           render json: {
             success: true,
             held: held,
-            message: held ? "Invitation held for #{email}" : "Invitation sent to #{email}",
+            invitation_sent: !silent && !held,
+            message: message,
             event: @event.name,
             participant_id: participant_event.participant_id,
             participant_event_id: participant_event.id,

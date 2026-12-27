@@ -35,6 +35,8 @@ global:
     reason: API credential last-used stamp, at most once per 15 minutes per token (LastUsedTracking).
   - sql: 'UPDATE "series_api_tokens" SET "last_used_at"'
     reason: API credential last-used stamp, at most once per 15 minutes per token (LastUsedTracking).
+  - sql: 'UPDATE "registration_tokens" SET "last_used_at"'
+    reason: API credential last-used stamp, at most once per 15 minutes per token (LastUsedTracking).
   - sql: 'UPDATE "guardian_participant_events" SET "invite_last_used_at"'
     reason: >-
       Guardian portal: using a link slides its expiry window, stamped at most
@@ -54,6 +56,7 @@ actions:
   onboarding#index: Accepts the invitation and creates the participant and registration on arrival.
   onboarding#show: Creates the consent rows for the step being opened and records signatures on return from signing.
   dashboard#sign_document: Creates the consent row for a custom document the first time it is opened to sign.
+  registration_signing#show: The hosted signing page for an event's own site. Same as onboarding#show on the documents step.
 
   # --- Guardian portal. Same shape as onboarding: opening a step creates or
   # --- heals the consent it shows, and returning from signing completes it.

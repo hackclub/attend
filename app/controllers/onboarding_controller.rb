@@ -350,94 +350,44 @@ class OnboardingController < ApplicationController
   end
 
   def complete
-    unless all_steps_complete?
-      redirect_to onboarding_path(event_id: current_event.id), alert: "Please complete all steps before submitting."
-      return
-    end
-
-    if (missing = missing_required_accounts).any?
-      redirect_to onboarding_step_path(step: ACCOUNTS_STEP, event_id: current_event.id),
-                  alert: "Please connect your #{missing.map { |provider| AccountLinking.provider_name(provider) }.to_sentence} account before submitting."
-      return
-    end
-
-    unless params[:code_of_conduct_accepted] == "1" && params[:code_of_conduct_signature].present?
-      redirect_to onboarding_step_path(step: REVIEW_STEP, event_id: current_event.id), alert: "You must accept the Code of Conduct and Safeguarding Policy and provide your signature."
-      return
-    end
-
-    @participant_event.update!(
-      code_of_conduct_accepted_at: Time.current,
-      code_of_conduct_signature: params[:code_of_conduct_signature]
+    result = submission.call(
+      accepted: params[:code_of_conduct_accepted] == "1",
+      signature: params[:code_of_conduct_signature]
     )
-
-    update_user_name_from_participant
-    request_um_review
-    finish_submission
+    follow_submission(result)
   end
 
   private
 
-  # What follows the code of conduct being accepted: the status moves on, the
-  # waiver is prepared and the guardian is invited. Also where a submission
-  # resumes after the lock reopened a step (see #resume_submission), so
-  # everything here has to be safe to run twice.
   def finish_submission
-    # An adult has no use for guardian links left over from before their
-    # date of birth was corrected. They go before the status is derived: a
-    # guardian's emergency contacts count towards an adult's registration,
-    # so deriving it first could complete (and confirm by email) someone who
-    # is about to be sent back for a contact of their own.
-    unless @participant_event.requires_guardian?
-      SyncsRegistration.suspended { @participant_event.guardian_participant_events.destroy_all }
-    end
+    follow_submission(submission.finish)
+  end
 
-    # Submitting is a requirement like any other: a minor moves on to waiting
-    # for their guardian, and someone whose signatures are already in is done.
-    @participant_event.sync_status!(cause: :submitted)
+  def submission
+    @submission ||= RegistrationForm::Submission.new(@participant_event, user: current_user)
+  end
 
-    if @participant_event.requires_guardian?
-      if @participant_event.guardian_participant_events.empty?
-        redirect_to onboarding_step_path(step: GUARDIAN_STEP, event_id: current_event.id),
-                    alert: "Please add your guardian's details before submitting."
-        return
-      end
+  # Sends the participant wherever the submission left them.
+  def follow_submission(result)
+    event_id = current_event.id
 
-      # The guardian can finish everything, waiver and portal, before the
-      # participant hits submit, so accepting the code of conduct just now
-      # may have been the last piece.
-      if @participant_event.complete?
-        redirect_after_submit
-      elsif current_event.guardian_invites_locked? || Setting.waiver_sending_paused?
-        redirect_after_submit
-      elsif waiver_participant_portion_signed?
-        # Already signed during the documents step
-        send_guardian_invites
-        redirect_after_submit
+    case result.code
+    when nil
+      if result[:outcome] == :sign_waiver
+        redirect_to onboarding_waiver_path(event_id: event_id), notice: result[:notice]
       else
-        trigger_minor_waiver
-        send_guardian_invites
-        redirect_to onboarding_waiver_path(event_id: current_event.id), notice: completion_notice("Almost done! Please sign your waiver, then we'll send it to your guardian.")
+        redirect_after_submit
       end
+    when :steps_incomplete
+      redirect_to onboarding_path(event_id: event_id), alert: result.message
+    when :accounts_missing
+      redirect_to onboarding_step_path(step: ACCOUNTS_STEP, event_id: event_id), alert: result.message
+    when :guardian_missing
+      redirect_to onboarding_step_path(step: GUARDIAN_STEP, event_id: event_id), alert: result.message
+    when :emergency_contact_missing
+      redirect_to onboarding_step_path(step: EMERGENCY_STEP, event_id: event_id), alert: result.message
     else
-      if @participant_event.emergency_contacts.empty?
-        redirect_to onboarding_step_path(step: EMERGENCY_STEP, event_id: current_event.id),
-                    alert: "Please add at least one emergency contact before submitting."
-        return
-      end
-
-      @participant_event.safeguarding_info || @participant_event.create_safeguarding_info!
-
-      if current_event.guardian_invites_locked? || Setting.waiver_sending_paused?
-        redirect_after_submit
-      elsif waiver_participant_portion_signed?
-        # Already signed during the documents step. If DocuSeal has finished
-        # with it the sync above completed them; if not, its webhook will.
-        redirect_after_submit
-      else
-        trigger_adult_waiver
-        redirect_to onboarding_waiver_path(event_id: current_event.id), notice: completion_notice("Almost done! Please sign the waiver to complete your registration.")
-      end
+      redirect_to onboarding_step_path(step: REVIEW_STEP, event_id: event_id), alert: result.message
     end
   end
 
@@ -895,161 +845,33 @@ class OnboardingController < ApplicationController
     end
   end
 
-  GUARDIAN_EMAIL_LOCKED_MESSAGE = "This guardian's email cannot be changed here after access or consent was issued. Please ask event staff to correct it.".freeze
-  SHARED_GUARDIAN_MISMATCH_MESSAGE = "We couldn't save these guardian details. Please check the name, email address and phone number, or ask event staff for help.".freeze
+  GUARDIAN_EMAIL_LOCKED_MESSAGE = RegistrationForm::Guardian::EMAIL_LOCKED_MESSAGE
+  SHARED_GUARDIAN_MISMATCH_MESSAGE = RegistrationForm::Guardian::SHARED_MISMATCH_MESSAGE
 
-  # Guardian rows are shared: two siblings registering with the same parent
-  # link to one row, and that row's contact details are what the portal centre
-  # verifies ownership against. Typing a guardian's email proves nothing about
-  # being that guardian, so onboarding may only rewrite a row that is linked to
-  # this registration alone. Anyone else's row is linked to as-is, and only
-  # when the typed details agree with what is already on file.
   def guardian_shared?(guardian)
-    guardian.linked_outside?(@participant_event)
+    guardian_form.shared?(guardian)
   end
 
-  # A guardian can have a row for more than one event (see
-  # Guardian.only_on_event), and an older one may be out of date. This event's
-  # rows come first, then the oldest.
   def guardians_with_email(email)
-    return [] if email.blank?
-
-    on_this_event = GuardianParticipantEvent.joins(:participant_event)
-      .where(participant_events: { event_id: @participant_event.event_id }).select(:guardian_id)
-    guardians = Guardian.where("LOWER(email) = ?", email.to_s.strip.downcase).order(:created_at)
-    guardians.where(id: on_this_event) + guardians.where.not(id: on_this_event)
+    guardian_form.guardians_with_email(email)
   end
 
-  # phone_required: for a guardian this registration isn't linked to yet. The
-  # number on file has to be typed too, or a name and an email would be enough
-  # to link to someone else's guardian. Once linked, the form leaves a shared
-  # guardian's number out, so a blank one only means it wasn't retyped.
   def guardian_details_match?(guardian, attrs, phone_required: false)
-    return false unless guardian.email.to_s.strip.casecmp?(attrs[:email].to_s.strip)
-    return false unless guardian.legal_first_name.to_s.strip.casecmp?(attrs[:legal_first_name].to_s.strip)
-    return false unless guardian.legal_last_name.to_s.strip.casecmp?(attrs[:legal_last_name].to_s.strip)
-    return !phone_required || guardian.phone.blank? if attrs[:phone].blank?
-
-    PhoneNormalizer.normalize(attrs[:phone]) == PhoneNormalizer.normalize(guardian.phone)
+    guardian_form.details_match?(guardian, attrs, phone_required: phone_required)
   end
 
   def guardian_autosave_email_locked?(guardian, requested_email)
-    return false if guardian.email.to_s.strip.casecmp?(requested_email.to_s.strip)
-
-    links = guardian.guardian_participant_events
-    access_issued = links.where.not(invite_token_sent_at: nil)
-      .or(links.where.not(invite_last_used_at: nil))
-      .exists?
-    consent_recorded = links.where.not(accepted_at: nil)
-      .or(links.where.not(completed_at: nil))
-      .or(links.where.not(participant_info_reviewed_at: nil))
-      .or(links.where.not(emergency_medical_consent: nil))
-      .or(links.where.not(otc_medication_consent: nil))
-      .or(links.where.not(media_permission: nil))
-      .or(links.where.not(photo_permission: nil))
-      .or(links.where.not(travel_permission: nil))
-      .or(links.where.not(status: "pending"))
-      .exists?
-
-    access_issued || consent_recorded || Consent.where(guardian_participant_event_id: links.select(:id)).exists?
+    guardian_form.email_locked?(guardian, requested_email)
   end
 
   def save_travel_data
-    @travel_inbound = @participant_event.travel_inbound || @participant_event.travels.build(direction: "inbound")
-    @travel_outbound = @participant_event.travel_outbound || @participant_event.travels.build(direction: "outbound")
+    form = RegistrationForm::Travel.new(@participant_event)
+    @travel_inbound = form.inbound
+    @travel_outbound = form.outbound
 
-    inbound_params = travel_params(:inbound)
-    outbound_params = travel_params(:outbound)
-
-    errors = []
-
-    errors << "Please choose the status of your arrival travel" if inbound_params[:arrangement_status].blank?
-    errors << "Please choose the status of your departure travel" if outbound_params[:arrangement_status].blank?
-
-    # Skip saving legs if not plane mode
-    if inbound_params[:mode] != "plane"
-      inbound_params.delete(:travel_legs_attributes)
-    end
-    if outbound_params[:mode] != "plane"
-      outbound_params.delete(:travel_legs_attributes)
-    end
-
-    # Convert manual wall-clock leg times to UTC using their picked/airport timezone
-    normalize_leg_times!(inbound_params)
-    normalize_leg_times!(outbound_params)
-
-    # Assign all attributes including travel_legs_attributes for proper nested handling
-    @travel_inbound.assign_attributes(inbound_params)
-    @travel_outbound.assign_attributes(outbound_params)
-
-    # Declaring the airline UM service requires proof of the booking — this is a
-    # hard blocker so unverifiable "I'm under 18 so I'm a UM" claims can't proceed.
-    um_declared = um_declared_in?(inbound_params) || um_declared_in?(outbound_params)
-    if um_declared && params[:um_proof].blank? && !@participant_event.um_proof.attached?
-      errors << "Unaccompanied minor: please upload proof of your UM booking with the airline (e.g. a booking confirmation showing the unaccompanied minor service)"
-    end
-
-    if um_declared && params[:um_proof].present? && (proof_error = um_proof_error(params[:um_proof]))
-      errors << proof_error
-    end
-
-    if errors.any?
-      flash.now[:alert] = errors.join(". ")
-      return false
-    end
-
-    inbound_saved = false
-    outbound_saved = false
-    Travel.transaction do
-      if @travel_inbound.valid? && @travel_outbound.valid?
-        @travel_inbound.save!
-        @travel_outbound.save!
-        inbound_saved = outbound_saved = true
-      else
-        raise ActiveRecord::Rollback
-      end
-    end
-
-    if inbound_saved && outbound_saved && um_declared && params[:um_proof].present?
-      proof = params[:um_proof]
-      @participant_event.um_proof.attach(
-        io: proof.tempfile, filename: proof.original_filename, content_type: sniffed_upload_content_type(proof), identify: false
-      )
-      # New evidence always goes back through review, even if previously decided.
-      @participant_event.update!(um_status: :pending, um_verified_at: nil, um_verified_by: nil)
-    end
-
-    unless inbound_saved && outbound_saved
-      errors << "Arrival travel: #{@travel_inbound.errors.full_messages.join(', ')}" if @travel_inbound.errors.any?
-      errors << "Departure travel: #{@travel_outbound.errors.full_messages.join(', ')}" if @travel_outbound.errors.any?
-      @travel_inbound.travel_legs.each_with_index do |leg, i|
-        errors << "Arrival flight leg #{i + 1}: #{leg.errors.full_messages.join(', ')}" if leg.errors.any?
-      end
-      @travel_outbound.travel_legs.each_with_index do |leg, i|
-        errors << "Departure flight leg #{i + 1}: #{leg.errors.full_messages.join(', ')}" if leg.errors.any?
-      end
-      flash.now[:alert] = errors.join(". ")
-    end
-
-    inbound_saved && outbound_saved
-  end
-
-  # Checked from the file itself, as PhysicalDocumentUploads does: staff open
-  # what is attached here as an image or a PDF.
-  def um_proof_error(file)
-    return "Unaccompanied minor: please upload the proof of your booking as a file" unless file.is_a?(ActionDispatch::Http::UploadedFile)
-    return "Unaccompanied minor: your proof of booking must be less than 25MB" if file.size > ParticipantEvent::UM_PROOF_MAX_BYTES
-
-    content_type = sniffed_upload_content_type(file)
-    if !content_type.in?(ParticipantEvent::UM_PROOF_CONTENT_TYPES) || (content_type == "application/pdf" && !valid_pdf_upload?(file))
-      "Unaccompanied minor: your proof of booking must be a photo (JPEG, PNG, WebP, HEIC) or a PDF"
-    end
-  end
-
-  def um_declared_in?(travel_params)
-    travel_params[:arrangement_status] == "confirmed" &&
-      travel_params[:mode] == "plane" &&
-      ActiveRecord::Type::Boolean.new.cast(travel_params[:is_unaccompanied_minor])
+    result = form.save(inbound: travel_params(:inbound), outbound: travel_params(:outbound), um_proof: params[:um_proof])
+    flash.now[:alert] = result.message unless result.ok?
+    result.ok?
   end
 
   def validate_travel_mode_fields(params, direction)
@@ -1117,149 +939,49 @@ class OnboardingController < ApplicationController
   end
 
   def save_accommodation_data
-    @accommodation = @participant_event.accommodation || @participant_event.build_accommodation
-    @accommodation.assign_attributes(accommodation_params)
+    form = RegistrationForm::Accommodation.new(@participant_event)
+    @accommodation = form.record
 
-    # Validate required fields
-    gender_base = accommodation_params[:gender_base]
-    is_transgender = ActiveRecord::Type::Boolean.new.cast(accommodation_params[:is_transgender])
-
-    if gender_base.blank?
-      flash.now[:alert] = "Please select your gender identity"
-      return false
-    end
-
-    # Require preferred roommate genders for non-binary/trans identities
-    if gender_base == "non_binary" || is_transgender
-      if accommodation_params[:preferred_roommate_genders].blank? || accommodation_params[:preferred_roommate_genders].reject(&:blank?).empty?
-        flash.now[:alert] = "Please select which gender(s) you'd like to be paired with"
-        return false
-      end
-    end
-
-    @accommodation.save
+    result = form.save(accommodation_params)
+    flash.now[:alert] = result.message unless result.ok? || result.code == :record_invalid
+    result.ok?
   end
 
   def save_health_data
-    @medical = @participant_event.medical || @participant_event.build_medical
-    @dietary = @participant_event.dietary || @participant_event.build_dietary
-    @accessibility = @participant_event.accessibility || @participant_event.build_accessibility
+    form = RegistrationForm::Health.new(@participant_event)
+    @medical = form.medical
+    @dietary = form.dietary
+    @accessibility = form.accessibility
 
-    records = [
-      [ @medical, health_record_params(@medical, health_medical_params), "Medical information" ],
-      [ @dietary, health_record_params(@dietary, health_dietary_params), "Dietary information" ],
-      [ @accessibility, health_record_params(@accessibility, health_accessibility_params), "Accessibility information" ]
-    ]
-
-    records.each { |record, attributes, _label| record.assign_attributes(attributes) }
-    unless records.all? { |record, _attributes, _label| record.valid? }
-      flash.now[:alert] = records.flat_map { |record, _attributes, label|
-        record.errors.full_messages.map { |error| "#{label}: #{error}" }
-      }.to_sentence
-      return false
-    end
-
-    ActiveRecord::Base.transaction { records.each { |record, _attributes, _label| record.save! } }
-    true
+    result = form.save(medical: health_medical_params, dietary: health_dietary_params, accessibility: health_accessibility_params)
+    flash.now[:alert] = result.messages.to_sentence unless result.ok?
+    result.ok?
   end
 
   def save_guardian_data
-    guardian_attrs = {
-      legal_first_name: params[:guardian_first_name],
-      legal_last_name: params[:guardian_last_name],
-      email: params[:guardian_email],
-      phone: params[:guardian_phone]
-    }
-
     relationship = params[:guardian_relationship]
     relationship = params[:guardian_relationship_other] if relationship == "Other"
 
-    if guardian_attrs[:email].blank? || guardian_attrs[:legal_first_name].blank?
-      return true
-    end
+    result = guardian_form.save(
+      {
+        legal_first_name: params[:guardian_first_name],
+        legal_last_name: params[:guardian_last_name],
+        email: params[:guardian_email],
+        phone: params[:guardian_phone]
+      },
+      relationship: relationship
+    )
+    # A record that wouldn't save says so on the form itself.
+    flash.now[:alert] = result.message unless result.ok? || result.code == :record_invalid
+    result.ok?
+  end
 
-    # Ensure guardian phone is not the same as the participant's phone
-    if guardian_attrs[:phone].present? && @participant_event.participant.phone.present?
-      guardian_phone_e164 = PhoneNormalizer.normalize(guardian_attrs[:phone])
-      if guardian_phone_e164 && guardian_phone_e164 == @participant_event.participant.phone
-        flash.now[:alert] = "Guardian phone number cannot be the same as the participant's phone number."
-        return false
-      end
-    end
-
-    # Ensure guardian email is not the same as the participant's email
-    if guardian_email_matches_participant?(guardian_attrs[:email])
-      flash.now[:alert] = "Guardian email address cannot be the same as the participant's email address."
-      return false
-    end
-
-    existing_gpe = @participant_event.guardian_participant_events.first
-
-    if existing_gpe
-      guardian = existing_gpe.guardian
-
-      # See guardian_shared?: a row other registrations link to is never
-      # rewritten from here, and the typed details have to match it.
-      if guardian_shared?(guardian)
-        unless guardian_details_match?(guardian, guardian_attrs)
-          flash.now[:alert] = SHARED_GUARDIAN_MISMATCH_MESSAGE
-          return false
-        end
-
-        return existing_gpe.update(relationship: relationship)
-      end
-
-      if guardian_autosave_email_locked?(guardian, guardian_attrs[:email])
-        flash.now[:alert] = GUARDIAN_EMAIL_LOCKED_MESSAGE
-        return false
-      end
-
-      guardian.assign_attributes(guardian_attrs)
-
-      if guardian.save
-        existing_gpe.relationship = relationship
-        if guardian.email_previously_changed?
-          # A guardian who hasn't finished gets a fresh token, so the link
-          # already sent to the old address stops working.
-          existing_gpe.completed? ? existing_gpe.update!(invite_token_sent_at: nil) : existing_gpe.revoke_invite_token!
-        end
-        existing_gpe.save
-      else
-        false
-      end
-    else
-      # Asked for before the lookup, so the answer is the same whether or not
-      # the guardian is already in Attend.
-      if guardian_attrs[:phone].blank?
-        flash.now[:alert] = "Please enter your guardian's phone number."
-        return false
-      end
-
-      guardians = guardians_with_email(guardian_attrs[:email])
-
-      if guardians.any?
-        guardian = guardians.find { |candidate| guardian_details_match?(candidate, guardian_attrs, phone_required: true) }
-        unless guardian
-          flash.now[:alert] = SHARED_GUARDIAN_MISMATCH_MESSAGE
-          return false
-        end
-      else
-        guardian = Guardian.new(guardian_attrs)
-        return false unless guardian.save
-      end
-
-      gpe = @participant_event.guardian_participant_events.create(guardian: guardian, relationship: relationship)
-      gpe.persisted?
-    end
+  def guardian_form
+    @guardian_form ||= RegistrationForm::Guardian.new(@participant_event)
   end
 
   def guardian_email_matches_participant?(email)
-    return false if email.blank?
-
-    participant_email = @participant_event.participant.email
-    return false if participant_email.blank?
-
-    email.strip.downcase == participant_email.strip.downcase
+    guardian_form.email_matches_participant?(email)
   end
 
   # Not the email: it's the one on their Hack Club account, which is the only
@@ -1276,35 +998,18 @@ class OnboardingController < ApplicationController
     uploaded_files_only(permitted, :headshot)
   end
 
-  # A birthday that ages the participant out is locked: changing it to one
-  # that doesn't would let anyone past the age limit by retyping a year, so
-  # it goes through staff as a change request instead. So is the birthday on
-  # a registration that has been submitted: the profile step can come back
-  # for a missing name, and a new birthday there could make a minor an adult
-  # and drop the guardian their registration was submitted with. The profile
-  # is one record for every event, so a registration submitted or signed
-  # somewhere else locks the birthday and legal name here as well. The lock is
-  # applied to the attribute rather than the param keys, because Rails also
-  # accepts a date as date_of_birth(1i), (2i) and (3i).
   def assign_profile_attributes(attributes)
-    participant = @participant_event.participant
-    locked = locked_identity_fields
-    participant.assign_attributes(attributes)
-    participant.restore_attributes(locked)
-    participant
+    profile_form.assign(attributes)
   end
 
+  def profile_form
+    @profile_form ||= RegistrationForm::Profile.new(@participant_event)
+  end
+
+  # Which of the legal name and birthday can no longer be changed here: see
+  # RegistrationForm::Profile#locked_identity_fields.
   def locked_identity_fields
-    @locked_identity_fields ||= begin
-      participant = @participant_event.participant
-      if @participant_event.code_of_conduct_accepted_at.present? || participant.identity_relied_on_outside?(@participant_event)
-        participant.identity_fields_on_file
-      elsif @participant_event.too_old_for_event?
-        [ :date_of_birth ]
-      else
-        []
-      end
-    end
+    profile_form.locked_identity_fields
   end
   helper_method :locked_identity_fields
 
@@ -1472,31 +1177,11 @@ class OnboardingController < ApplicationController
   end
 
   def save_emergency_data
-    errors = []
-
-    ActiveRecord::Base.transaction do
-      safeguarding_info = @participant_event.safeguarding_info || @participant_event.build_safeguarding_info
-
-      unless safeguarding_info.save
-        errors << "Safeguarding info: #{safeguarding_info.errors.full_messages.join(', ')}"
-        raise ActiveRecord::Rollback
-      end
-
-      unless @participant_event.update(emergency_contacts_params)
-        errors << "Emergency contacts: #{@participant_event.errors.full_messages.join(', ')}"
-        raise ActiveRecord::Rollback
-      end
-
-      if @participant_event.emergency_contacts.reload.empty?
-        errors << "Please add at least one emergency contact"
-        raise ActiveRecord::Rollback
-      end
-
-      return true
-    end
+    result = RegistrationForm::EmergencyContacts.new(@participant_event).save(emergency_contacts_params)
+    return true if result.ok?
 
     load_emergency_step_data
-    flash.now[:alert] = errors.join(". ")
+    flash.now[:alert] = result.message
     false
   end
 
@@ -1515,21 +1200,12 @@ class OnboardingController < ApplicationController
     { emergency_contacts_attributes: permitted_contacts }
   end
 
+  def registration_steps
+    @registration_steps ||= RegistrationForm::Steps.new(@participant_event)
+  end
+
   def steps
-    @steps_list ||= begin
-      s = BASE_STEPS.dup
-      s.delete("travel") unless current_event.travel_enabled?
-      s.delete("accommodation") unless current_event.accommodation_enabled?
-      if @participant_event.requires_guardian?
-        s << GUARDIAN_STEP
-      else
-        s << EMERGENCY_STEP
-      end
-      s << ACCOUNTS_STEP if current_event.account_linking_step?
-      s << DOCUMENTS_STEP
-      s << REVIEW_STEP
-      s
-    end
+    registration_steps.list
   end
 
   def advance_to_next_step
@@ -1567,105 +1243,32 @@ class OnboardingController < ApplicationController
     redirect_to onboarding_done_path(event_id: current_event.id)
   end
 
-  def completion_notice(base)
-    return base unless @participant_event.unaccompanied_minor_declared?
-
-    "#{base} Since you're travelling as an unaccompanied minor, we'll reach out to you with pickup/dropoff information within 2 weeks of the event."
-  end
-
-  # Marks the UM declaration pending on submit. The reviewer email itself only
-  # goes out once the guardian has double-confirmed the airline booking
-  # (see ParticipantEvent#request_um_review!) — usually from the guardian
-  # portal, but here too in case the guardian confirmed before resubmission.
-  def request_um_review
-    return unless @participant_event.unaccompanied_minor_declared?
-
-    @participant_event.update!(um_status: :pending) if @participant_event.um_none?
-    @participant_event.request_um_review!
-  end
-
-  def trigger_adult_waiver
-    consent = @participant_event.find_or_create_consent!(:waiver) do |c|
-      c.status = :pending
-    end
-
-    if consent.failed?
-      return unless Docuseal::WaiverTemplate.retry_failed?(consent)
-
-      consent.update!(status: :pending, failure_reason: nil)
-      DocusealJobs::CreateAdultWaiverJob.perform_later(consent.id)
-    elsif !consent.signed? && consent.docuseal_participant_slug.blank?
-      # perform_later: the DocuSeal round-trip must not block the review-submit
-      # request. The waiver page shows a brief "preparing" state until the job
-      # has stored the signing slug.
-      DocusealJobs::CreateAdultWaiverJob.perform_later(consent.id)
-    end
-  end
-
-  def trigger_minor_waiver
-    guardian_participant_event = @participant_event.guardian_participant_events.first
-    return unless guardian_participant_event
-
-    consent = @participant_event.find_or_create_consent!(:waiver) do |c|
-      c.status = :pending
-      c.guardian_participant_event = guardian_participant_event
-    end
-
-    if consent.failed?
-      return unless Docuseal::WaiverTemplate.retry_failed?(consent)
-
-      consent.update!(status: :pending, failure_reason: nil)
-      DocusealJobs::CreateMinorWaiverJob.perform_later(consent.id)
-    elsif consent.pending?
-      DocusealJobs::CreateMinorWaiverJob.perform_later(consent.id)
-    end
-  end
-
-  def waiver_participant_portion_signed?
-    @participant_event.consents.any? { |c| c.consent_type == "waiver" && c.participant_portion_signed? }
-  end
-
   # Exactly the consents the documents step renders a row for — the same set,
   # in the same order, as the @documents it builds. It has to match: the page
   # reloads as soon as this answer differs from what it was rendered with, so
   # a consent the page never showed (a withdrawn optional document, say)
   # would otherwise put it in a reload loop.
   def pollable_document_consents
-    consents = @participant_event.consents.reload
-    document_ids = @participant_event.applicable_custom_documents.select(&:participant_signs?).map(&:id)
+    documents_form.pollable_consents
+  end
 
-    [
-      consents.find { |c| c.consent_type == "waiver" },
-      *document_ids.map { |id| consents.find { |c| c.custom_document_id == id } }
-    ].compact
+  def documents_form
+    @documents_form ||= RegistrationForm::Documents.new(@participant_event)
   end
 
   def load_documents_step_data
-    @documents_paused = Setting.waiver_sending_paused? || current_event.guardian_invites_locked?
-    @missing_guardian = @participant_event.requires_guardian? && @participant_event.guardian_participant_events.empty?
+    form = documents_form
+    @documents_paused = form.paused?
+    @missing_guardian = form.missing_guardian?
 
-    unless @documents_paused || @missing_guardian
-      ensure_waiver_consent_exists
-      ensure_custom_document_consents_exist
-    end
+    form.prepare!
+    form.sync_pending!
 
-    # Signatures normally land via webhook or the embedded form's completion
-    # callback; also pull pending ones from the API so documents signed in
-    # another tab show up on reload.
-    @participant_event.consents.reload.each do |c|
-      next unless c.consent_type == "waiver" || c.custom_document_id.present?
-      c.sync_from_docuseal! if c.docuseal_envelope_id.present? && !c.participant_portion_signed?
-    end
-
-    consents = @participant_event.consents.reload
-    @documents = [ { name: "Event Waiver", consent: consents.find { |c| c.consent_type == "waiver" } } ]
-    @participant_event.applicable_custom_documents.select(&:participant_signs?).each do |doc|
-      @documents << { name: doc.name, consent: consents.find { |c| c.custom_document_id == doc.id }, custom_document: doc }
-    end
+    @documents = form.entries.map { |entry| { name: entry.name, consent: entry.consent, custom_document: entry.custom_document }.compact }
 
     # Optional activity waivers. Offered here, but never gating the step —
     # skipping them is the whole point.
-    @optional_documents = @participant_event.relevant_optional_custom_documents
+    @optional_documents = form.optional_documents
 
     pending = @documents.reject { |d| d[:consent]&.participant_portion_signed? }
     # Physical documents are downloaded/uploaded rather than signed embedded,
@@ -1689,52 +1292,8 @@ class OnboardingController < ApplicationController
     false
   end
 
-  def ensure_custom_document_consents_exist
-    @participant_event.applicable_custom_documents.select(&:participant_signs?).each do |doc|
-      consent = @participant_event.consents.find_or_create_by!(consent_type: :custom_document, custom_document: doc)
-      # Physical documents are signed on paper — no DocuSeal submission.
-      next if doc.physical?
-
-      consent.restart_with_guardian_signer!
-
-      if consent.docuseal_envelope_id.blank? && !consent.signed? && !consent.failed?
-        DocusealJobs::CreateCustomDocumentJob.perform_later(consent.id)
-      end
-    end
-  end
-
   def ensure_waiver_consent_exists
-    if @participant_event.requires_guardian?
-      guardian_participant_event = @participant_event.guardian_participant_events.first
-      return unless guardian_participant_event
-
-      consent = @participant_event.find_or_create_consent!(:waiver) do |c|
-        c.status = :pending
-        c.guardian_participant_event = guardian_participant_event
-      end
-
-      if consent.docuseal_participant_slug.blank? && !consent.signed? && !consent.failed?
-        DocusealJobs::CreateMinorWaiverJob.perform_later(consent.id)
-      end
-    else
-      consent = @participant_event.find_or_create_consent!(:waiver) do |c|
-        c.status = :pending
-      end
-
-      if consent.docuseal_participant_slug.blank? && !consent.signed? && !consent.failed?
-        DocusealJobs::CreateAdultWaiverJob.perform_later(consent.id)
-      end
-    end
-  end
-
-  def send_guardian_invites
-    return if @participant_event.event.guardian_invites_locked?
-
-    @participant_event.guardian_participant_events.each do |gpe|
-      next if gpe.invite_token_sent_at.present?
-
-      GuardianMailer.invitation(guardian_participant_event: gpe).deliver_later
-    end
+    documents_form.prepare_waiver!
   end
 
   def redirect_if_withdrawn
@@ -1742,16 +1301,6 @@ class OnboardingController < ApplicationController
 
     redirect_to dashboard_path, alert: "Your registration has been withdrawn from this event."
   end
-
-  # The wizard step that fills in each requirement a participant can be
-  # missing after they've submitted.
-  STEP_FOR_MISSING_REQUIREMENT = {
-    "profile" => "profile",
-    "travel" => "travel",
-    "accommodation" => "accommodation",
-    "health" => "health",
-    "guardian_details" => GUARDIAN_STEP
-  }.freeze
 
   # Once submitted, a minor's answers are what their guardian is signing
   # for, and a complete registration is what the ticket was issued on.
@@ -1775,34 +1324,11 @@ class OnboardingController < ApplicationController
   end
 
   def step_reopened_after_submission
-    return if @participant_event.complete?
-
-    missing_step_after_submission || (GUARDIAN_STEP if guardian_never_contacted?)
+    registration_steps.reopened_step
   end
 
   def missing_step_after_submission
-    blocking = @participant_event.registration_requirements.blocking
-    return unless blocking&.kind == :data
-
-    step = STEP_FOR_MISSING_REQUIREMENT[blocking.key]
-    step if steps.include?(step)
-  end
-
-  # A guardian is on file but nothing has gone to them: no waiver was
-  # prepared and no invitation sent. That is a guardian added after the
-  # participant submitted whose step was never saved for real. Autosave
-  # creates the guardian as the form is typed, which meets the requirement
-  # before the participant presses continue, so the step has to stay open
-  # past that point or the submission could never resume. Not while sending
-  # is on hold, though: nothing goes out to anyone's guardian then.
-  def guardian_never_contacted?
-    return false unless @participant_event.requires_guardian?
-    return false if current_event.guardian_invites_locked? || Setting.waiver_sending_paused?
-
-    links = @participant_event.guardian_participant_events
-    links.any? &&
-      links.none? { |link| link.invite_token_sent_at.present? || link.completed? } &&
-      @participant_event.consent_of_type("waiver").nil?
+    registration_steps.missing_step_after_submission
   end
 
   def store_invitation_token
@@ -1927,61 +1453,11 @@ class OnboardingController < ApplicationController
   end
 
   def backfill_participant_from_oidc(participant)
-    oidc_attrs = participant_attrs_from_oidc
-    updates = {}
-
-    # Only backfill fields that are blank/placeholder
-    updates[:legal_first_name] = oidc_attrs[:legal_first_name] if Participant.name_placeholder?(participant.legal_first_name)
-    updates[:legal_last_name] = oidc_attrs[:legal_last_name] if Participant.name_placeholder?(participant.legal_last_name)
-    updates[:preferred_name] = oidc_attrs[:preferred_name] if participant.preferred_name.blank? && oidc_attrs[:preferred_name].present?
-    updates[:phone] = oidc_attrs[:phone] if participant.phone.blank? && oidc_attrs[:phone].present?
-    updates[:date_of_birth] = oidc_attrs[:date_of_birth] if participant.date_of_birth.blank? && oidc_attrs[:date_of_birth].present?
-    updates[:address_line_1] = oidc_attrs[:address_line_1] if participant.address_line_1.blank? && oidc_attrs[:address_line_1].present?
-    updates[:address_line_2] = oidc_attrs[:address_line_2] if participant.address_line_2.blank? && oidc_attrs[:address_line_2].present?
-    updates[:city] = oidc_attrs[:city] if participant.city.blank? && oidc_attrs[:city].present?
-    updates[:state] = oidc_attrs[:state] if participant.state.blank? && oidc_attrs[:state].present?
-    updates[:postal_code] = oidc_attrs[:postal_code] if participant.postal_code.blank? && oidc_attrs[:postal_code].present?
-    updates[:country_of_residence] = oidc_attrs[:country_of_residence] if participant.country_of_residence.blank? && oidc_attrs[:country_of_residence].present?
-
-    participant.update(updates) if updates.present?
+    RegistrationForm::HackClubProfile.new(current_user).backfill(participant)
   end
 
   def participant_attrs_from_oidc
-    claims = current_user.oidc_claims || {}
-    address = current_user.hack_club_auth_addresses.first || {}
-
-    # Prefer legal names from HCA API, fall back to given/family name
-    first_name = claims["legal_first_name"].presence || claims["given_name"].presence
-    last_name = claims["legal_last_name"].presence || claims["family_name"].presence
-
-    attrs = {
-      email: current_user.email,
-      legal_first_name: first_name,
-      legal_last_name: last_name
-    }
-
-    attrs[:preferred_name] = claims["preferred_name"] if claims["preferred_name"].present?
-    attrs[:phone] = claims["phone_number"] if claims["phone_number"].present?
-    attrs[:date_of_birth] = Date.parse(claims["birthdate"]) if claims["birthdate"].present?
-
-    # Handle both HCA API format (line_1) and OIDC format (street_address),
-    # which an older sign-in's address can still be in
-    attrs[:address_line_1] = address["line_1"] || address["street_address"] if (address["line_1"] || address["street_address"]).present?
-    attrs[:address_line_2] = address["line_2"] if address["line_2"].present?
-    attrs[:city] = address["city"] || address["locality"] if (address["city"] || address["locality"]).present?
-    attrs[:state] = address["state"] || address["region"] if (address["state"] || address["region"]).present?
-    attrs[:postal_code] = address["postal_code"] if address["postal_code"].present?
-    attrs[:country_of_residence] = address["country"] if address["country"].present?
-
-    attrs
-  rescue Date::Error
-    attrs
-  end
-
-  def update_user_name_from_participant
-    participant = @participant_event.participant
-    display_name = [ participant.preferred_name.presence || participant.legal_first_name, participant.legal_last_name ].compact.join(" ")
-    current_user.update!(name: display_name) if display_name.present?
+    RegistrationForm::HackClubProfile.new(current_user).attributes
   end
 
   def force_html_format

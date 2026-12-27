@@ -1,0 +1,131 @@
+---
+title: "Webhooks"
+description: "Hear about registration changes, and check each delivery is from Attend."
+---
+
+Most of what happens to a registration happens when the participant isn't on
+your site: a guardian signs, staff withdraw someone, a document finishes
+processing. Webhooks tell your server.
+
+## Add an endpoint
+
+On **Settings → API access** in the dashboard, or:
+
+```bash
+curl -X POST https://attend.hackclub.com/api/v1/events/$EVENT_SLUG/webhook_endpoints \
+  -H "Authorization: Bearer $ATTEND_EVENT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"url":"https://register.example.com/webhooks/attend"}'
+```
+
+The response includes `secret` (`whsec_…`). It is shown once; store it as a
+server-side secret. The URL has to be `https` and public. An event can have 5
+endpoints.
+
+## What you receive
+
+A `POST` with a JSON body:
+
+```json
+{
+  "id": "8f0e3c1a-…",
+  "type": "registration.status_changed",
+  "created_at": "2026-10-01T15:04:05Z",
+  "event": { "id": "…", "slug": "sunbeam-summer" },
+  "registration": {
+    "id": "…",
+    "participant_id": "…",
+    "status": "complete",
+    "previous_status": "awaiting_guardian",
+    "cause": "guardian_completed",
+    "waiting_on": null
+  }
+}
+```
+
+| `type` | When |
+| --- | --- |
+| `registration.created` | A registration is made: someone signed in for the first time, or was invited or imported |
+| `registration.status_changed` | Its status moved |
+| `webhook.test` | You asked for a test delivery. No `registration` |
+
+Payloads carry ids and statuses and no personal details. Match
+`registration.id` to the id you stored when the session started.
+
+| `status` | Meaning |
+| --- | --- |
+| `invited` | On the roster, hasn't started |
+| `in_progress` | The participant has something left to do |
+| `awaiting_guardian` | A minor has submitted; their guardian hasn't finished |
+| `complete` | Nothing left. They're coming |
+| `withdrawn`, `rejected` | Ended by staff |
+
+A registration can move backwards. `complete` returns to `in_progress` when
+organizers add a document, for example. Treat each delivery as the current
+state, not as a step in a fixed sequence.
+
+## Check the signature
+
+Every delivery has these headers:
+
+```http
+Attend-Event: registration.status_changed
+Attend-Delivery: 5b2f…
+Attend-Signature: t=1790000000,v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+```
+
+`v1` is the HMAC-SHA256, in hex, of the timestamp, a full stop and the raw
+request body, keyed with the endpoint's secret.
+
+```js
+import crypto from "node:crypto";
+
+export function verifyAttendWebhook(rawBody, header, secret, toleranceSeconds = 300) {
+  const parts = Object.fromEntries(header.split(",").map((part) => part.split("=")));
+  const timestamp = Number(parts.t);
+  if (!timestamp || Math.abs(Date.now() / 1000 - timestamp) > toleranceSeconds) return false;
+
+  const expected = crypto.createHmac("sha256", secret).update(`${parts.t}.${rawBody}`).digest("hex");
+  const given = Buffer.from(parts.v1 ?? "", "hex");
+  const wanted = Buffer.from(expected, "hex");
+  return given.length === wanted.length && crypto.timingSafeEqual(given, wanted);
+}
+```
+
+```python
+import hashlib, hmac, time
+
+def verify_attend_webhook(raw_body: bytes, header: str, secret: str, tolerance: int = 300) -> bool:
+    parts = dict(part.split("=", 1) for part in header.split(","))
+    if abs(time.time() - int(parts.get("t", 0))) > tolerance:
+        return False
+    expected = hmac.new(secret.encode(), parts["t"].encode() + b"." + raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, parts.get("v1", ""))
+```
+
+Three things go wrong most often:
+
+- **Verify the raw bytes.** Parsing the JSON and serialising it again changes
+  the body and breaks the signature.
+- **Reject old timestamps**, so a captured delivery can't be replayed later.
+- **Compare in constant time**, as both examples do.
+
+## Answer quickly, and expect repeats
+
+- Answer with any `2xx` within 10 seconds. Do slow work after you've answered.
+- Anything else is a failure. Attend tries a delivery up to 8 times, waiting
+  30 seconds, 2 minutes, 10 minutes, 1 hour, 3 hours, 8 hours and then 24
+  hours.
+- A retry has the same body and the same `id`, with a new timestamp and
+  signature. Record the ids you've handled and ignore repeats.
+- Deliveries can arrive out of order. To be sure of the current state, read it
+  rather than trusting the order.
+- After 20 failed deliveries in a row, Attend switches the endpoint off. Switch
+  it back on from the dashboard or with `PATCH … {"enabled": true}`.
+
+## See what was sent
+
+The dashboard lists recent deliveries, and so does
+`GET /events/{event_id}/webhook_endpoints/{id}/deliveries`. Deliveries are kept
+for 30 days. `POST …/test` sends a `webhook.test` delivery, and
+`POST …/rotate_secret` replaces the secret.

@@ -11,6 +11,32 @@ RSpec.describe "Api::V1::Participants", type: :request do
     { "Authorization" => "Bearer #{mobile_token.token}" }
   end
 
+  describe "POST /api/v1/events/:event_id/participants with send_invitation: false" do
+    include ActiveJob::TestHelper
+
+    it "adds the person without emailing them, for an event with its own registration site" do
+      expect {
+        post "/api/v1/events/#{event.id}/participants", headers: auth_headers, as: :json,
+          params: { email: "quiet@example.com", first_name: "Quiet", last_name: "Example", send_invitation: false }
+      }.not_to have_enqueued_mail
+
+      expect(response).to have_http_status(:created), response.body
+      body = JSON.parse(response.body)
+      expect(body).to include("invitation_sent" => false, "message" => "Added quiet@example.com without an invitation email")
+      expect(event.invitations.for_email("quiet@example.com").sole).not_to be_sent
+      expect(event.participants.where(email: "quiet@example.com")).to exist
+    end
+
+    it "still emails by default" do
+      expect {
+        post "/api/v1/events/#{event.id}/participants", headers: auth_headers, as: :json,
+          params: { email: "loud@example.com", first_name: "Loud", last_name: "Example" }
+      }.to have_enqueued_mail
+
+      expect(JSON.parse(response.body)).to include("invitation_sent" => true)
+    end
+  end
+
   describe "GET /api/v1/events/:event_id/participants" do
     it "returns the sync payload with checked-in time from the earliest check-in scan" do
       pe = create(:participant_event, event: event)

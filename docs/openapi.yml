@@ -16,7 +16,7 @@ info:
     Authorization: Bearer <token>
     ```
 
-    Four kinds of token are accepted:
+    Five kinds of token are accepted:
 
     - **Mobile token** — issued to a signed-in user by `POST /session`. Sets the
       current user. May return the response header
@@ -41,6 +41,12 @@ info:
       `roster`, `create`, `update` and `delete`, event setup, event staff,
       event volunteers, and the travel calendar).
 
+    - **Registration token** — a 2-hour token for one participant's own
+      registration (`attr_…`), for an event that runs its own registration
+      site. Your server gets one from `POST /events/{id}/registration_sessions`
+      and it is the only credential the **Registration** endpoints accept. See
+      [Build your own registration site](/whitelabel/overview).
+
     Missing or invalid credentials return `401 { "error": "Unauthorized" }`.
 
     ### What an API key cannot do
@@ -57,6 +63,7 @@ info:
     | `PATCH`/`DELETE` a participant | ✅ any event in the series | ✅ its own event |
     | `/events/{id}/setup/…` and `/events/{id}/staff` | ✅ any event in the series | ✅ its own event |
     | `/events/{id}/volunteers` | ✅ any event in the series | ✅ its own event |
+    | `/events/{id}/registration_sessions`, `registration_site`, `webhook_endpoints` | ✅ any event in the series | ✅ its own event |
     | `GET /events/{id}/travel` | ✅ any event in the series | ✅ its own event |
     | `GET /events/{id}/participants` (full payload) | ❌ `403` | ❌ `403` |
     | Notes, scans, scan contexts, Slack blasts, NFC badges | ❌ `403` | ❌ `403` |
@@ -154,6 +161,20 @@ tags:
     description: >-
       Airport and flight lookups. These endpoints authenticate with the web
       session cookie (Devise), not a bearer token.
+
+  - name: Registration Site
+    description: >-
+      Setting an event up to run its own registration site with Attend behind
+      it: trading a participant's Hack Club Auth sign-in for a registration
+      token, the site's origins, and webhooks for registration changes. These
+      take an event or series API key and are called from your server.
+  - name: Registration
+    description: >-
+      One participant's own registration, section by section. Every endpoint
+      takes a registration token and nothing else, and has no id in its path:
+      the token names the registration. Safe to call from the participant's
+      browser, from the origins the event lists. Problems come back as
+      `{ error, code, errors }`.
 
 # Every operation pins its documentation URL with `x-mint.href`.
 #
@@ -1594,9 +1615,18 @@ paths:
                 city: { type: string }
                 state: { type: string }
                 postal_code: { type: string }
+                send_invitation:
+                  type: boolean
+                  default: true
+                  description: >-
+                    `false` puts the person on the roster without emailing
+                    them a link to Attend's own form. For an event with its own
+                    registration site, which sends people there itself. The
+                    invitation stays unsent: if the event later holds and
+                    releases its invitations, it goes out then.
       responses:
         "201":
-          description: Invitation enqueued, or recorded as held.
+          description: Invitation enqueued, recorded as held, or recorded without an email.
           content:
             application/json:
               schema:
@@ -1609,6 +1639,9 @@ paths:
                     description: >-
                       True when the event is holding onboarding invitations and
                       this one was recorded without an email.
+                  invitation_sent:
+                    type: boolean
+                    description: False when the invitation was held, or `send_invitation` was `false`.
                   message: { type: string, example: Invitation sent to jane@example.com }
                   event: { type: string, example: My Event }
                   participant_id:
@@ -3396,8 +3429,1057 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/FlightValidation" }
 
+  /events/{event_id}/registration_sessions:
+    post:
+      tags: [Registration Site]
+      summary: Start a registration session
+      x-mint:
+        href: /api-reference/registration-site/start-a-registration-session
+      description: >-
+        Trades a participant's Hack Club Auth sign-in for a registration token.
+        Call it from your server, never from the browser: it takes your event
+        or series API key.
+
+
+        Sign the participant in with your own Hack Club Auth client, asking for
+        the `email` scope, then send the access token you were issued. Attend
+        asks Hack Club Auth who the token belongs to; it doesn't take your word
+        for an email address. The answer is a token that reaches that one
+        person's registration for this event and nothing else, so it can go to
+        their browser. It lasts 2 hours. Call this again on each sign-in.
+
+
+        Someone the event invited or imported gets the registration it already
+        made for them. Someone with no invitation is refused with
+        `not_invited`, unless you send `register: true`, which starts a
+        registration for them.
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hack_club_access_token]
+              properties:
+                hack_club_access_token:
+                  type: string
+                  description: The access token Hack Club Auth issued your client for this participant.
+                register:
+                  type: boolean
+                  default: false
+                  description: Start a registration for someone the event hasn't invited.
+      responses:
+        "201":
+          description: Session started.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:
+                    type: string
+                    example: attr_3q2-7wEXAMPLE
+                    description: The registration token. Send it as the bearer token on every Registration call.
+                  expires_at: { type: string, format: date-time }
+                  registration: { $ref: "#/components/schemas/RegistrationOverview" }
+        "401":
+          description: >-
+            `hack_club_token_invalid`: Hack Club Auth didn't accept the access
+            token. Also returned, without a `code`, when the API key is missing
+            or wrong.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegistrationProblem" }
+        "403":
+          description: >-
+            `banned`, `held` (the event isn't letting people in yet) or
+            `inactive` (the registration was withdrawn or rejected). Also
+            returned when the API key belongs to another event.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegistrationProblem" }
+        "404":
+          description: "`not_invited`: no invitation for this person, and `register` wasn't set."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegistrationProblem" }
+        "409":
+          description: "`account_mismatch`: the email belongs to an Attend account that another Hack Club account signs in to."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegistrationProblem" }
+        "422":
+          description: "`hack_club_email_missing`: the access token wasn't issued with the `email` scope."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegistrationProblem" }
+        "503":
+          description: "`hack_club_auth_unavailable`: Hack Club Auth couldn't be reached. Try again."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegistrationProblem" }
+
+  /events/{event_id}/registration_site:
+    get:
+      tags: [Registration Site]
+      summary: Show the registration site's origins
+      x-mint:
+        href: /api-reference/registration-site/show-the-registration-sites-origins
+      description: >-
+        The origins of the event's own registration site. Accepts an event or
+        series API key, or a token belonging to an event admin.
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+      responses:
+        "200":
+          description: The origins.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegistrationSite" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [Registration Site]
+      summary: Set the registration site's origins
+      x-mint:
+        href: /api-reference/registration-site/set-the-registration-sites-origins
+      description: >-
+        Replaces the list. Browsers on these origins may call the Registration
+        endpoints, and the hosted signing page only sends people back to them.
+        Each is `https://` with no path; `http://localhost` is allowed for
+        development. At most 10.
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [registration_site]
+              properties:
+                registration_site:
+                  type: object
+                  required: [origins]
+                  properties:
+                    origins:
+                      type: array
+                      items: { type: string, format: uri }
+                      example: ["https://register.example.com"]
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegistrationSite" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422":
+          description: An origin isn't an https address with no path.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /events/{event_id}/webhook_endpoints:
+    get:
+      tags: [Registration Site]
+      summary: List webhook endpoints
+      x-mint:
+        href: /api-reference/registration-site/list-webhook-endpoints
+      description: Accepts an event or series API key, or a token belonging to an event admin.
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+      responses:
+        "200":
+          description: The event's webhook endpoints, oldest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  webhook_endpoints:
+                    type: array
+                    items: { $ref: "#/components/schemas/WebhookEndpoint" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [Registration Site]
+      summary: Create a webhook endpoint
+      x-mint:
+        href: /api-reference/registration-site/create-a-webhook-endpoint
+      description: >-
+        Attend sends a signed `POST` to the URL whenever one of the event's
+        registrations is created or changes status. The signing `secret` is in
+        this response and is never shown again. An event can have 5 endpoints.
+        The URL has to be `https` and resolve to a public address.
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url: { type: string, format: uri, example: "https://register.example.com/webhooks/attend" }
+                description: { type: string, maxLength: 200 }
+      responses:
+        "201":
+          description: Created. `secret` is included this once.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  webhook_endpoint: { $ref: "#/components/schemas/WebhookEndpointWithSecret" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422":
+          description: The URL was refused, or the event already has 5 endpoints.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /events/{event_id}/webhook_endpoints/{id}:
+    patch:
+      tags: [Registration Site]
+      summary: Update a webhook endpoint
+      x-mint:
+        href: /api-reference/registration-site/update-a-webhook-endpoint
+      description: >-
+        Change the URL or description, or send `enabled`. Attend switches an
+        endpoint off after 20 deliveries in a row fail; `enabled: true`
+        switches it back on.
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+        - $ref: "#/components/parameters/WebhookEndpointId"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                url: { type: string, format: uri }
+                description: { type: string, maxLength: 200 }
+                enabled: { type: boolean }
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  webhook_endpoint: { $ref: "#/components/schemas/WebhookEndpoint" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422":
+          description: The URL was refused.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    delete:
+      tags: [Registration Site]
+      summary: Delete a webhook endpoint
+      x-mint:
+        href: /api-reference/registration-site/delete-a-webhook-endpoint
+      description: Removes the endpoint and its delivery log. Deliveries still queued for it are dropped.
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+        - $ref: "#/components/parameters/WebhookEndpointId"
+      responses:
+        "204": { description: Deleted. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /events/{event_id}/webhook_endpoints/{id}/test:
+    post:
+      tags: [Registration Site]
+      summary: Send a test delivery
+      x-mint:
+        href: /api-reference/registration-site/send-a-test-delivery
+      description: Queues a `webhook.test` delivery, signed like any other, so you can check your receiver.
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+        - $ref: "#/components/parameters/WebhookEndpointId"
+      responses:
+        "202":
+          description: Queued.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  delivery: { $ref: "#/components/schemas/WebhookDelivery" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /events/{event_id}/webhook_endpoints/{id}/rotate_secret:
+    post:
+      tags: [Registration Site]
+      summary: Rotate a webhook signing secret
+      x-mint:
+        href: /api-reference/registration-site/rotate-a-webhook-signing-secret
+      description: >-
+        Replaces the signing secret at once: deliveries from here on are signed
+        with the new one. The new `secret` is in this response and is never
+        shown again.
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+        - $ref: "#/components/parameters/WebhookEndpointId"
+      responses:
+        "200":
+          description: Rotated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  webhook_endpoint: { $ref: "#/components/schemas/WebhookEndpointWithSecret" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /events/{event_id}/webhook_endpoints/{webhook_endpoint_id}/deliveries:
+    get:
+      tags: [Registration Site]
+      summary: List webhook deliveries
+      x-mint:
+        href: /api-reference/registration-site/list-webhook-deliveries
+      description: The endpoint's last 100 deliveries, newest first. Deliveries are kept for 30 days.
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+        - name: webhook_endpoint_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, enum: [pending, delivered, failed] }
+      responses:
+        "200":
+          description: Deliveries.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deliveries:
+                    type: array
+                    items: { $ref: "#/components/schemas/WebhookDelivery" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /registration:
+    get:
+      tags: [Registration]
+      summary: Show the registration
+      x-mint:
+        href: /api-reference/registration/show-the-registration
+      description: >-
+        Where the participant's registration stands: its status, which sections
+        are filled in, what happens next. Every write returns this too, so you
+        rarely need to call it on its own.
+      security: [{ registrationToken: [] }]
+      responses:
+        "200":
+          description: The registration.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  registration: { $ref: "#/components/schemas/RegistrationOverview" }
+        "401": { $ref: "#/components/responses/RegistrationUnauthorized" }
+
+  /registration/schema:
+    get:
+      tags: [Registration]
+      summary: Show the event's form
+      x-mint:
+        href: /api-reference/registration/show-the-events-form
+      description: >-
+        What this event asks for: which sections apply to this participant,
+        the options every select offers, the event's details and branding, and
+        the code of conduct statement. Build your form from this instead of
+        hard-coding it.
+      security: [{ registrationToken: [] }]
+      responses:
+        "200":
+          description: The form.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  schema: { $ref: "#/components/schemas/RegistrationSchema" }
+        "401": { $ref: "#/components/responses/RegistrationUnauthorized" }
+
+  /registration/submit:
+    post:
+      tags: [Registration]
+      summary: Submit the registration
+      x-mint:
+        href: /api-reference/registration/submit-the-registration
+      description: >-
+        The participant accepts the code of conduct, and the registration is
+        submitted. Call it when `registration.can_submit` is true.
+
+
+        For a minor this is what emails their guardian, and it locks their
+        answers. For an adult whose documents are all signed it usually
+        completes the registration. Nothing is recorded when the call is
+        refused.
+      security: [{ registrationToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code_of_conduct_accepted, signature]
+              properties:
+                code_of_conduct_accepted:
+                  type: boolean
+                  description: Has to be `true`. Show the participant `schema.code_of_conduct.statement` first.
+                signature:
+                  type: string
+                  description: The participant's name, typed by them.
+                  example: Robin Example
+      responses:
+        "200":
+          description: Submitted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  registration: { $ref: "#/components/schemas/RegistrationOverview" }
+        "401": { $ref: "#/components/responses/RegistrationUnauthorized" }
+        "403": { $ref: "#/components/responses/RegistrationInactive" }
+        "409":
+          description: "`already_submitted`, or `too_old`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegistrationProblem" }
+        "422":
+          description: >-
+            `steps_incomplete` (with `sections`), `documents_unsigned`,
+            `guardian_missing`, `emergency_contact_missing`, `accounts_missing`
+            (with `providers`) or `code_of_conduct_required`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegistrationProblem" }
+
+  /registration/session:
+    delete:
+      tags: [Registration]
+      summary: End the session
+      x-mint:
+        href: /api-reference/registration/end-the-session
+      description: Signs the participant out. The token stops working.
+      security: [{ registrationToken: [] }]
+      responses:
+        "204": { description: Ended. }
+        "401": { $ref: "#/components/responses/RegistrationUnauthorized" }
+
+  /registration/profile:
+    get:
+      tags: [Registration]
+      summary: Show the profile
+      x-mint:
+        href: /api-reference/registration/show-the-profile
+      security: [{ registrationToken: [] }]
+      responses:
+        "200":
+          description: The profile.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  profile: { $ref: "#/components/schemas/RegistrationProfile" }
+        "401": { $ref: "#/components/responses/RegistrationUnauthorized" }
+    put:
+      tags: [Registration]
+      summary: Save the profile
+      x-mint:
+        href: /api-reference/registration/save-the-profile
+      description: >-
+        Send the fields you have; ones you leave out are kept. The legal name
+        and `tshirt_size` are required before the section counts as complete.
+
+
+        The email comes from the participant's Hack Club account and can't be
+        changed here. A field listed in `locked_fields` is one a signature or
+        another registration already rests on: it is ignored, and named in
+        `ignored_fields`.
+
+
+        A date of birth that makes the participant 19 or older on the event's
+        last day is saved and answered with `409 too_old`: they can't go
+        further, and staff have to step in.
+      security: [{ registrationToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [profile]
+              properties:
+                profile: { $ref: "#/components/schemas/RegistrationProfileInput" }
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  profile:
+                    allOf:
+                      - $ref: "#/components/schemas/RegistrationProfile"
+                      - type: object
+                        properties:
+                          ignored_fields:
+                            type: array
+                            items: { type: string }
+                            description: Fields in this request that were locked and left unchanged.
+                  registration: { $ref: "#/components/schemas/RegistrationOverview" }
+        "401": { $ref: "#/components/responses/RegistrationUnauthorized" }
+        "403": { $ref: "#/components/responses/RegistrationInactive" }
+        "409": { $ref: "#/components/responses/RegistrationLocked" }
+        "422": { $ref: "#/components/responses/RegistrationInvalid" }
+
+  /registration/profile/headshot:
+    post:
+      tags: [Registration]
+      summary: Upload a headshot
+      x-mint:
+        href: /api-reference/registration/upload-a-headshot
+      description: A photo of the participant, for their badge. JPEG, PNG or WebP.
+      security: [{ registrationToken: [] }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [headshot]
+              properties:
+                headshot: { type: string, format: binary }
+      responses:
+        "200":
+          description: Saved. `profile.headshot_url` is the photo.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  profile: { $ref: "#/components/schemas/RegistrationProfile" }
+                  registration: { $ref: "#/components/schemas/RegistrationOverview" }
+        "401": { $ref: "#/components/responses/RegistrationUnauthorized" }
+        "403": { $ref: "#/components/responses/RegistrationInactive" }
+        "409": { $ref: "#/components/responses/RegistrationLocked" }
+        "422": { $ref: "#/components/responses/RegistrationInvalid" }
+
+  /registration/travel:
+    get:
+      tags: [Registration]
+      summary: Show travel
+      x-mint:
+        href: /api-reference/registration/show-travel
+      description: "`404 not_applicable` when the event doesn't collect travel."
+      security: [{ registrationToken: [] }]
+      responses:
+        "200":
+          description: Both directions. Each is `null` until it has been saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  travel: { $ref: "#/components/schemas/RegistrationTravel" }
+        "401": { $ref: "#/components/responses/RegistrationUnauthorized" }
+        "404": { $ref: "#/components/responses/RegistrationNotApplicable" }
+    put:
+      tags: [Registration]
+      summary: Save travel
+      x-mint:
+        href: /api-reference/registration/save-travel
+      description: >-
+        Send `inbound` (getting to the event) and `outbound` (getting home)
+        together. Each needs an `arrangement_status`. What else is required
+        depends on the status and the `mode`: the `422` names anything missing.
+
+
+        Times are wall-clock times with no offset (`2026-10-01T14:30`). A
+        flight's times are read in its airport's timezone, or in the
+        `departure_time_zone` / `arrival_time_zone` you send; the others are
+        read in the event's timezone.
+
+
+        `legs` is a plane journey's flights, in order, and is the whole list:
+        a flight you leave out is removed. Send a flight's `id` to keep it.
+        Leave `legs` out altogether to leave the flights as they are.
+
+
+        `is_unaccompanied_minor` declares the airline's unaccompanied minor
+        service. Upload the booking confirmation first: see **Upload
+        unaccompanied minor proof**.
+      security: [{ registrationToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [travel]
+              properties:
+                travel:
+                  type: object
+                  properties:
+                    inbound: { $ref: "#/components/schemas/RegistrationTravelDirectionInput" }
+                    outbound: { $ref: "#/components/schemas/RegistrationTravelDirectionInput" }
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  travel: { $ref: "#/components/schemas/RegistrationTravel" }
+                  registration: { $ref: "#/components/schemas/RegistrationOverview" }
+        "401": { $ref: "#/components/responses/RegistrationUnauthorized" }
+        "403": { $ref: "#/components/responses/RegistrationInactive" }
+        "404": { $ref: "#/components/responses/RegistrationNotApplicable" }
+        "409": { $ref: "#/components/responses/RegistrationLocked" }
+        "422": { $ref: "#/components/responses/RegistrationInvalid" }
+
+  /registration/travel/um_proof:
+    post:
+      tags: [Registration]
+      summary: Upload unaccompanied minor proof
+      x-mint:
+        href: /api-reference/registration/upload-unaccompanied-minor-proof
+      description: >-
+        The airline's confirmation that the unaccompanied minor service is
+        booked. PDF or image. Needed before travel can be saved with
+        `is_unaccompanied_minor` set; staff review it.
+      security: [{ registrationToken: [] }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [um_proof]
+              properties:
+                um_proof: { type: string, format: binary }
+      responses:
+        "201":
+          description: Uploaded.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  registration: { $ref: "#/components/schemas/RegistrationOverview" }
+        "401": { $ref: "#/components/responses/RegistrationUnauthorized" }
+        "403": { $ref: "#/components/responses/RegistrationInactive" }
+        "404": { $ref: "#/components/responses/RegistrationNotApplicable" }
+        "409": { $ref: "#/components/responses/RegistrationLocked" }
+        "422": { $ref: "#/components/responses/RegistrationInvalid" }
+
+  /registration/accommodation:
+    get:
+      tags: [Registration]
+      summary: Show accommodation
+      x-mint:
+        href: /api-reference/registration/show-accommodation
+      description: "`404 not_applicable` when the event doesn't arrange accommodation."
+      security: [{ registrationToken: [] }]
+      responses:
+        "200":
+          description: The answers, or `null` until they have been saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accommodation:
+                    nullable: true
+                    allOf: [{ $ref: "#/components/schemas/RegistrationAccommodation" }]
+        "401": { $ref: "#/components/responses/RegistrationUnauthorized" }
+        "404": { $ref: "#/components/responses/RegistrationNotApplicable" }
+    put:
+      tags: [Registration]
+      summary: Save accommodation
+      x-mint:
+        href: /api-reference/registration/save-accommodation
+      description: Rooming answers. The options for each select are in the schema.
+      security: [{ registrationToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [accommodation]
+              properties:
+                accommodation: { $ref: "#/components/schemas/RegistrationAccommodation" }
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accommodation: { $ref: "#/components/schemas/RegistrationAccommodation" }
+                  registration: { $ref: "#/components/schemas/RegistrationOverview" }
+        "401": { $ref: "#/components/responses/RegistrationUnauthorized" }
+        "403": { $ref: "#/components/responses/RegistrationInactive" }
+        "404": { $ref: "#/components/responses/RegistrationNotApplicable" }
+        "409": { $ref: "#/components/responses/RegistrationLocked" }
+        "422": { $ref: "#/components/responses/RegistrationInvalid" }
+
+  /registration/health:
+    get:
+      tags: [Registration]
+      summary: Show health answers
+      x-mint:
+        href: /api-reference/registration/show-health-answers
+      security: [{ registrationToken: [] }]
+      responses:
+        "200":
+          description: Medical, dietary and accessibility answers. Each is `null` until saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  health: { $ref: "#/components/schemas/RegistrationHealth" }
+        "401": { $ref: "#/components/responses/RegistrationUnauthorized" }
+    put:
+      tags: [Registration]
+      summary: Save health answers
+      x-mint:
+        href: /api-reference/registration/save-health-answers
+      description: >-
+        Send `medical`, `dietary` and `accessibility` together, each with a
+        `section_response`: `details` (they have something to tell you, in the
+        other fields), `nothing_to_add`, or `private` (they would rather tell
+        staff directly; not offered by every event, see the schema).
+
+
+        Changing an answer from `details` to `nothing_to_add` when details are
+        on file is refused unless you also send `clear_details: true` in that
+        part, so a slip can't wipe someone's allergies.
+      security: [{ registrationToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [health]
+              properties:
+                health: { $ref: "#/components/schemas/RegistrationHealth" }
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  health: { $ref: "#/components/schemas/RegistrationHealth" }
+                  registration: { $ref: "#/components/schemas/RegistrationOverview" }
+        "401": { $ref: "#/components/responses/RegistrationUnauthorized" }
+        "403": { $ref: "#/components/responses/RegistrationInactive" }
+        "409": { $ref: "#/components/responses/RegistrationLocked" }
+        "422": { $ref: "#/components/responses/RegistrationInvalid" }
+
+  /registration/guardian:
+    get:
+      tags: [Registration]
+      summary: Show the guardian
+      x-mint:
+        href: /api-reference/registration/show-the-guardian
+      description: >-
+        A minor's parent or guardian. `404 not_applicable` for an adult, who
+        has emergency contacts instead.
+      security: [{ registrationToken: [] }]
+      responses:
+        "200":
+          description: The guardian, or `null` until one has been saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  guardian:
+                    nullable: true
+                    allOf: [{ $ref: "#/components/schemas/RegistrationGuardian" }]
+        "401": { $ref: "#/components/responses/RegistrationUnauthorized" }
+        "404": { $ref: "#/components/responses/RegistrationNotApplicable" }
+    put:
+      tags: [Registration]
+      summary: Save the guardian
+      x-mint:
+        href: /api-reference/registration/save-the-guardian
+      description: >-
+        Who Attend should ask for consent. This only records them: the
+        guardian is emailed when the registration is submitted, and everything
+        they do happens on Attend, not on your site.
+
+
+        The guardian's email can't be the participant's own. Once the guardian
+        has been emailed, their email is fixed and staff have to change it.
+      security: [{ registrationToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [guardian]
+              properties:
+                guardian: { $ref: "#/components/schemas/RegistrationGuardian" }
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  guardian: { $ref: "#/components/schemas/RegistrationGuardian" }
+                  registration: { $ref: "#/components/schemas/RegistrationOverview" }
+        "401": { $ref: "#/components/responses/RegistrationUnauthorized" }
+        "403": { $ref: "#/components/responses/RegistrationInactive" }
+        "404": { $ref: "#/components/responses/RegistrationNotApplicable" }
+        "409": { $ref: "#/components/responses/RegistrationLocked" }
+        "422": { $ref: "#/components/responses/RegistrationInvalid" }
+
+  /registration/emergency_contacts:
+    get:
+      tags: [Registration]
+      summary: List emergency contacts
+      x-mint:
+        href: /api-reference/registration/list-emergency-contacts
+      description: An adult's emergency contacts. `404 not_applicable` for a minor, whose guardian supplies them.
+      security: [{ registrationToken: [] }]
+      responses:
+        "200":
+          description: The contacts, in priority order.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  emergency_contacts:
+                    type: array
+                    items: { $ref: "#/components/schemas/RegistrationEmergencyContact" }
+        "401": { $ref: "#/components/responses/RegistrationUnauthorized" }
+        "404": { $ref: "#/components/responses/RegistrationNotApplicable" }
+    put:
+      tags: [Registration]
+      summary: Replace emergency contacts
+      x-mint:
+        href: /api-reference/registration/replace-emergency-contacts
+      description: >-
+        The whole list, 1 to 5 contacts: one you leave out is removed. Send a
+        contact's `id` to keep and update it; one without an `id` is new.
+      security: [{ registrationToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [emergency_contacts]
+              properties:
+                emergency_contacts:
+                  type: array
+                  minItems: 1
+                  maxItems: 5
+                  items: { $ref: "#/components/schemas/RegistrationEmergencyContact" }
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  emergency_contacts:
+                    type: array
+                    items: { $ref: "#/components/schemas/RegistrationEmergencyContact" }
+                  registration: { $ref: "#/components/schemas/RegistrationOverview" }
+        "401": { $ref: "#/components/responses/RegistrationUnauthorized" }
+        "403": { $ref: "#/components/responses/RegistrationInactive" }
+        "404": { $ref: "#/components/responses/RegistrationNotApplicable" }
+        "409": { $ref: "#/components/responses/RegistrationLocked" }
+        "422": { $ref: "#/components/responses/RegistrationInvalid" }
+
+  /registration/documents:
+    get:
+      tags: [Registration]
+      summary: List documents
+      x-mint:
+        href: /api-reference/registration/list-documents
+      description: >-
+        The waiver and any other documents this participant signs, and where
+        each stands. Signing happens on a page Attend hosts: see **Start a
+        signing session**.
+      security: [{ registrationToken: [] }]
+      responses:
+        "200":
+          description: The documents.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  documents: { $ref: "#/components/schemas/RegistrationDocuments" }
+        "401": { $ref: "#/components/responses/RegistrationUnauthorized" }
+
+  /registration/documents/signing_session:
+    post:
+      tags: [Registration]
+      summary: Start a signing session
+      x-mint:
+        href: /api-reference/registration/start-a-signing-session
+      description: >-
+        Gets the documents ready and returns a link to the signing page Attend
+        hosts, in the event's branding. Send the participant's browser to
+        `url`. When they finish, or choose to go back, they are sent to
+        `return_url`; read **List documents** then to see what was signed.
+
+
+        The link works for 1 hour and stops working once the participant goes
+        back. It is the whole credential for that page: don't log it.
+      security: [{ registrationToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [return_url]
+              properties:
+                return_url:
+                  type: string
+                  format: uri
+                  description: Where to send the participant afterwards. Has to be on one of the event's registration site origins.
+                  example: "https://register.example.com/register/documents"
+      responses:
+        "201":
+          description: The signing link.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url: { type: string, format: uri, example: "https://attend.hackclub.com/sign/attr_EXAMPLE" }
+                  expires_at: { type: string, format: date-time }
+                  documents: { $ref: "#/components/schemas/RegistrationDocuments" }
+        "401": { $ref: "#/components/responses/RegistrationUnauthorized" }
+        "403": { $ref: "#/components/responses/RegistrationInactive" }
+        "409":
+          description: >-
+            `documents_paused` (nothing to sign yet; the registration can be
+            submitted without) or `needs_guardian_details` (a minor's guardian
+            has to be saved first).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegistrationProblem" }
+        "422":
+          description: "`return_url_not_allowed`: the address isn't on one of the event's registration site origins."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegistrationProblem" }
+
+  /registration/documents/optional/{id}:
+    post:
+      tags: [Registration]
+      summary: Add an optional document
+      x-mint:
+        href: /api-reference/registration/add-an-optional-document
+      description: >-
+        Opts the participant in to a document the event offers but doesn't
+        require, such as a waiver for one activity. It then needs signing like
+        the rest. `id` comes from `documents.optional_documents`.
+      security: [{ registrationToken: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Added.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  documents: { $ref: "#/components/schemas/RegistrationDocuments" }
+                  registration: { $ref: "#/components/schemas/RegistrationOverview" }
+        "401": { $ref: "#/components/responses/RegistrationUnauthorized" }
+        "403": { $ref: "#/components/responses/RegistrationInactive" }
+        "404": { $ref: "#/components/responses/RegistrationNotApplicable" }
+    delete:
+      tags: [Registration]
+      summary: Remove an optional document
+      x-mint:
+        href: /api-reference/registration/remove-an-optional-document
+      description: Opts the participant back out.
+      security: [{ registrationToken: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Removed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  documents: { $ref: "#/components/schemas/RegistrationDocuments" }
+                  registration: { $ref: "#/components/schemas/RegistrationOverview" }
+        "401": { $ref: "#/components/responses/RegistrationUnauthorized" }
+        "403": { $ref: "#/components/responses/RegistrationInactive" }
+        "404": { $ref: "#/components/responses/RegistrationNotApplicable" }
+
 components:
   securitySchemes:
+    registrationToken:
+      type: http
+      scheme: bearer
+      description: >-
+        A registration token (`attr_…`) from `POST
+        /events/{event_id}/registration_sessions`. Reaches one participant's
+        registration for one event, for 2 hours.
     bearerAuth:
       type: http
       scheme: bearer
@@ -3417,6 +4499,12 @@ components:
       required: true
       schema: { type: string }
       description: Event id or slug.
+    WebhookEndpointId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+      description: The webhook endpoint's id.
     SeriesId:
       name: id
       in: path
@@ -3498,6 +4586,33 @@ components:
       description: The message id. Must belong to the event in the path.
 
   responses:
+    RegistrationUnauthorized:
+      description: "`unauthorized`: the registration token is missing, expired or ended. Start a new session."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/RegistrationProblem" }
+    RegistrationInactive:
+      description: "`inactive`: staff withdrew or rejected this registration. It can be read, not changed."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/RegistrationProblem" }
+    RegistrationNotApplicable:
+      description: "`not_applicable`: this event, or this participant, has no such section or document."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/RegistrationProblem" }
+    RegistrationLocked:
+      description: >-
+        `locked`: the registration has been submitted and this section can't be
+        edited (`sections[].editable` says which can). Or `too_old`.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/RegistrationProblem" }
+    RegistrationInvalid:
+      description: "`invalid`: something sent isn't acceptable. `errors` names each field."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/RegistrationProblem" }
     Unauthorized:
       description: Missing or invalid credentials.
       content:
@@ -5110,3 +6225,490 @@ components:
           description: Forces the priority to S0.
         summary: { type: string }
         details: { type: string }
+
+    # --- An event's own registration site ---------------------------------
+
+    RegistrationProblem:
+      type: object
+      description: >-
+        How the Registration endpoints report a problem. `code` is stable and
+        is what to branch on; `error` is a sentence you can show.
+      required: [error, code]
+      properties:
+        error: { type: string, example: Please select your gender identity }
+        code:
+          type: string
+          example: invalid
+          description: >-
+            `unauthorized`, `inactive`, `not_applicable`, `locked`, `too_old`,
+            `invalid`, `parameter_missing`, `not_found`, or one of the codes an
+            endpoint lists.
+        errors:
+          type: array
+          description: One entry per field at fault, when the problem is with what was sent.
+          items:
+            type: object
+            properties:
+              field: { type: string, example: gender_base }
+              message: { type: string, example: Please select your gender identity }
+        sections:
+          type: array
+          items: { type: string }
+          description: With `steps_incomplete`, the sections still to fill in.
+        providers:
+          type: array
+          items: { type: string }
+          description: With `accounts_missing`, the accounts still to connect.
+
+    RegistrationSite:
+      type: object
+      properties:
+        registration_site:
+          type: object
+          properties:
+            origins:
+              type: array
+              items: { type: string, format: uri }
+              example: ["https://register.example.com"]
+
+    WebhookEndpoint:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        url: { type: string, format: uri }
+        description: { type: string, nullable: true }
+        enabled: { type: boolean }
+        disabled_reason:
+          type: string
+          nullable: true
+          example: Switched off after 20 deliveries in a row failed
+        event_types:
+          type: array
+          items: { type: string }
+          example: [registration.created, registration.status_changed]
+          description: Every endpoint receives every type.
+        last_success_at: { type: string, format: date-time, nullable: true }
+        consecutive_failures: { type: integer }
+        created_at: { type: string, format: date-time }
+
+    WebhookEndpointWithSecret:
+      allOf:
+        - $ref: "#/components/schemas/WebhookEndpoint"
+        - type: object
+          properties:
+            secret:
+              type: string
+              example: whsec_Zk3EXAMPLE
+              description: The signing secret. Returned on create and on rotation only.
+
+    WebhookDelivery:
+      type: object
+      properties:
+        id: { type: string, format: uuid, description: Also sent as the `Attend-Delivery` header. }
+        event_type: { type: string, example: registration.status_changed }
+        status: { type: string, enum: [pending, delivered, failed] }
+        attempts: { type: integer, description: Up to 8. }
+        response_code: { type: integer, nullable: true }
+        error: { type: string, nullable: true, example: Responded 500 }
+        created_at: { type: string, format: date-time }
+        delivered_at: { type: string, format: date-time, nullable: true }
+        payload: { $ref: "#/components/schemas/RegistrationWebhookPayload" }
+
+    RegistrationWebhookPayload:
+      type: object
+      description: >-
+        The body Attend posts to a webhook endpoint. It carries ids and
+        statuses, and no personal details. A `webhook.test` payload has no
+        `registration`.
+      properties:
+        id: { type: string, format: uuid, description: The same for every retry of one event. Use it to ignore repeats. }
+        type: { type: string, enum: [registration.created, registration.status_changed, webhook.test] }
+        created_at: { type: string, format: date-time }
+        event:
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            slug: { type: string }
+        registration:
+          type: object
+          properties:
+            id: { type: string, format: uuid, description: The `registration.id` the session and Registration endpoints return. }
+            participant_id: { type: string, format: uuid }
+            status: { $ref: "#/components/schemas/RegistrationStatusName" }
+            previous_status:
+              nullable: true
+              allOf: [{ $ref: "#/components/schemas/RegistrationStatusName" }]
+            cause:
+              type: string
+              example: guardian_completed
+              description: Why it changed, e.g. `started`, `submitted`, `document_signed`, `guardian_completed`, `withdrawn`.
+            waiting_on:
+              type: string
+              nullable: true
+              enum: [participant, guardian, null]
+
+    RegistrationStatusName:
+      type: string
+      enum: [invited, in_progress, awaiting_guardian, complete, withdrawn, rejected]
+      description: >-
+        `invited`: not opened yet. `in_progress`: the participant still has
+        something to do. `awaiting_guardian`: a minor has submitted and their
+        guardian hasn't finished. `complete`: nothing left; they're coming.
+        `withdrawn` / `rejected`: ended by staff.
+
+    RegistrationOverview:
+      type: object
+      description: Where one participant's registration stands.
+      properties:
+        id: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/RegistrationStatusName" }
+        submitted: { type: boolean, description: The participant has accepted the code of conduct. }
+        submitted_at: { type: string, format: date-time, nullable: true }
+        waiting_on:
+          type: string
+          nullable: true
+          enum: [participant, guardian, null]
+          description: Who has to act next.
+        requires_guardian: { type: boolean, description: "Under 18 on the event's first day." }
+        too_old: { type: boolean, description: "19 or older on the event's last day. They can't register; staff have to step in." }
+        locked: { type: boolean, description: Submitted, and no longer editable except for a section marked `editable`. }
+        can_submit: { type: boolean, description: "`POST /registration/submit` would be accepted." }
+        next_action:
+          type: string
+          enum: [complete_sections, sign_documents, submit, wait_for_guardian, wait, done, contact_staff, none]
+          description: >-
+            What to show the participant next. `complete_sections`: a section
+            in `sections` is incomplete. `sign_documents`: start a signing
+            session. `submit`: show the code of conduct. `wait_for_guardian`:
+            their guardian has been emailed. `wait`: Attend or staff are
+            finishing something. `done`: complete. `contact_staff`: too old for
+            the event. `none`: withdrawn or rejected.
+        event: { $ref: "#/components/schemas/RegistrationEventSummary" }
+        participant:
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            email: { type: string, format: email }
+            display_name: { type: string, nullable: true }
+        sections:
+          type: array
+          description: The sections this registration has, in the order Attend's own form asks them.
+          items:
+            type: object
+            properties:
+              key:
+                type: string
+                enum: [profile, travel, accommodation, health, guardian, emergency_contacts, accounts, documents]
+              complete: { type: boolean }
+              editable: { type: boolean }
+        requirements:
+          type: array
+          description: Everything the registration needs before it is complete, including what a guardian or staff do.
+          items:
+            type: object
+            properties:
+              key: { type: string, example: waiver }
+              done: { type: boolean }
+              waiting_on: { type: string, example: guardian }
+        blocking_requirement: { type: string, nullable: true, description: The first requirement not yet done. }
+        guardian:
+          type: object
+          nullable: true
+          description: "`null` for an adult."
+          properties:
+            added: { type: boolean }
+            invited: { type: boolean, description: Attend has emailed them. }
+            invited_at: { type: string, format: date-time, nullable: true }
+            completed: { type: boolean }
+        unaccompanied_minor:
+          type: object
+          properties:
+            declared: { type: boolean }
+            status: { type: string, nullable: true, description: Staff's review of the proof. }
+            proof_uploaded: { type: boolean }
+
+    RegistrationEventSummary:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        starts_at: { type: string, format: date-time, nullable: true }
+        ends_at: { type: string, format: date-time, nullable: true }
+        timezone: { type: string, example: America/New_York }
+
+    RegistrationSchema:
+      type: object
+      properties:
+        event:
+          allOf:
+            - $ref: "#/components/schemas/RegistrationEventSummary"
+            - type: object
+              properties:
+                support_email: { type: string, format: email }
+                venue_name: { type: string, nullable: true }
+                location_city: { type: string, nullable: true }
+                location_country: { type: string, nullable: true }
+                notes:
+                  type: object
+                  description: Text the organizers wrote to show beside parts of the form.
+                  properties:
+                    registration: { type: string, nullable: true }
+                    address: { type: string, nullable: true }
+                    tshirt: { type: string, nullable: true }
+                branding:
+                  type: object
+                  nullable: true
+                  description: >-
+                    The series' registration branding, to match the pages
+                    Attend still hosts. `null` when none is set up.
+                  properties:
+                    colors: { type: object, additionalProperties: { type: string } }
+                    tokens: { type: object, additionalProperties: true }
+        sections:
+          type: array
+          items: { type: string }
+          example: [profile, travel, accommodation, health, emergency_contacts, documents]
+        age:
+          type: object
+          properties:
+            maximum_age_at_event_end: { type: integer, example: 18 }
+            guardian_required_under: { type: integer, example: 18 }
+        options:
+          type: object
+          description: The values each select accepts.
+          properties:
+            tshirt_size: { type: array, items: { type: string } }
+            engagement_preference: { type: array, items: { type: string } }
+            travel_arrangement_status: { type: array, items: { type: string }, example: [not_arranged, provisional, confirmed] }
+            travel_mode: { type: array, items: { type: string }, example: [plane, train, car, bus, other] }
+            visa_status: { type: array, items: { type: string } }
+            gender_base: { type: array, items: { type: string }, example: [female, male, non_binary] }
+            preferred_roommate_genders: { type: array, items: { type: string } }
+            diet_type: { type: array, items: { type: string } }
+            health_section_response: { type: array, items: { type: string }, example: [details, nothing_to_add, private] }
+            guardian_relationship: { type: array, items: { type: string } }
+        code_of_conduct:
+          type: object
+          properties:
+            statement: { type: string }
+            code_of_conduct_url: { type: string, format: uri }
+            safeguarding_policy_url: { type: string, format: uri }
+        linked_accounts:
+          type: object
+          properties:
+            required:
+              type: array
+              items: { type: string }
+              description: >-
+                Accounts (such as `github`) the event needs connected before
+                submitting. Connecting one happens on Attend, not through this
+                API.
+
+    RegistrationProfileInput:
+      type: object
+      properties:
+        legal_first_name: { type: string }
+        legal_last_name: { type: string }
+        preferred_name: { type: string, nullable: true }
+        date_of_birth: { type: string, format: date, example: "2009-04-02" }
+        phone: { type: string, description: "E.164 format, e.g. +12025550100" }
+        pronouns: { type: string, nullable: true }
+        address_line_1: { type: string, nullable: true }
+        address_line_2: { type: string, nullable: true }
+        city: { type: string, nullable: true }
+        state: { type: string, nullable: true }
+        postal_code: { type: string, nullable: true }
+        country_of_residence:
+          type: string
+          description: ISO 3166-1 alpha-2 code (e.g. `US`) or the country's English name. Stored and returned as the name.
+        tshirt_size: { type: string, example: M }
+        engagement_preference: { type: string, nullable: true }
+        engagement_notes: { type: string, nullable: true }
+
+    RegistrationProfile:
+      allOf:
+        - $ref: "#/components/schemas/RegistrationProfileInput"
+        - type: object
+          properties:
+            email: { type: string, format: email, description: From the participant's Hack Club account. Read-only. }
+            headshot_url: { type: string, format: uri, nullable: true }
+            locked_fields:
+              type: array
+              items: { type: string }
+              description: Fields only staff can change now.
+
+    RegistrationTravel:
+      type: object
+      properties:
+        inbound:
+          nullable: true
+          allOf: [{ $ref: "#/components/schemas/RegistrationTravelDirection" }]
+        outbound:
+          nullable: true
+          allOf: [{ $ref: "#/components/schemas/RegistrationTravelDirection" }]
+
+    RegistrationTravelDirectionInput:
+      type: object
+      required: [arrangement_status]
+      properties:
+        arrangement_status: { type: string, enum: [not_arranged, provisional, confirmed] }
+        mode: { type: string, enum: [plane, train, car, bus, other], description: Required once the status is `provisional` or `confirmed`. }
+        is_unaccompanied_minor: { type: boolean }
+        notes: { type: string, nullable: true }
+        visa_status: { type: string, nullable: true }
+        train_departure_station: { type: string, nullable: true }
+        train_arrival_station: { type: string, nullable: true }
+        bus_departure_location: { type: string, nullable: true }
+        bus_arrival_location: { type: string, nullable: true }
+        origin_address: { type: string, nullable: true }
+        other_details: { type: string, nullable: true }
+        departure_time: { type: string, example: "2026-10-04T16:00", description: Wall-clock time in the event's timezone. }
+        arrival_time: { type: string, example: "2026-10-01T09:30" }
+        expected_arrival_time: { type: string, example: "2026-10-01T10:00" }
+        legs:
+          type: array
+          description: A plane journey's flights, in order. The whole list.
+          items: { $ref: "#/components/schemas/RegistrationTravelLeg" }
+
+    RegistrationTravelDirection:
+      allOf:
+        - $ref: "#/components/schemas/RegistrationTravelDirectionInput"
+        - type: object
+          properties:
+            departure_time: { type: string, format: date-time, nullable: true, description: Returned with the event's UTC offset. }
+            arrival_time: { type: string, format: date-time, nullable: true }
+            expected_arrival_time: { type: string, format: date-time, nullable: true }
+
+    RegistrationTravelLeg:
+      type: object
+      properties:
+        id: { type: string, format: uuid, description: Send it back to keep an existing flight. }
+        flight_code: { type: string, example: UA123 }
+        departure_airport: { type: string, example: SFO, description: IATA code. }
+        arrival_airport: { type: string, example: BOS }
+        departure_time: { type: string, example: "2026-10-01T08:15", description: Wall-clock time at the departure airport. }
+        departure_time_zone: { type: string, nullable: true, example: America/Los_Angeles, description: Only needed when the airport's own zone is wrong or unknown. }
+        arrival_time: { type: string, example: "2026-10-01T16:40" }
+        arrival_time_zone: { type: string, nullable: true }
+        confirmation_code: { type: string, nullable: true }
+
+    RegistrationAccommodation:
+      type: object
+      required: [gender_base]
+      properties:
+        gender_base: { type: string, enum: [female, male, non_binary] }
+        is_transgender: { type: boolean }
+        gender_identity_other: { type: string, nullable: true }
+        preferred_roommate_genders:
+          type: array
+          items: { type: string, enum: [female, male, non_binary, trans_female, trans_male, any] }
+          description: Required when `gender_base` is `non_binary` or `is_transgender` is true.
+        roommate_preferences: { type: string, nullable: true, description: People they would like to share with. }
+        roommate_exclusions: { type: string, nullable: true, description: People they would rather not share with. }
+
+    RegistrationHealthSection:
+      type: object
+      nullable: true
+      required: [section_response]
+      description: >-
+        One part of the health answers. Beside `section_response` it takes the
+        detail fields for its part, all optional; **Show health answers**
+        returns every one of them, so read the names from there.
+      properties:
+        section_response: { type: string, enum: [details, nothing_to_add, private] }
+        clear_details:
+          type: boolean
+          description: Write-only. With `nothing_to_add`, wipes details already on file.
+      additionalProperties: true
+
+    RegistrationHealth:
+      type: object
+      required: [medical, dietary, accessibility]
+      properties:
+        medical:
+          allOf: [{ $ref: "#/components/schemas/RegistrationHealthSection" }]
+          example:
+            section_response: details
+            allergies: Peanuts
+            allergy_severity: severe
+            has_anaphylaxis_risk: true
+            medical_conditions: Asthma
+            medications: Salbutamol inhaler
+            requires_refrigeration: false
+            emergency_action_plan: Carries an EpiPen
+            additional_notes: null
+        dietary:
+          allOf: [{ $ref: "#/components/schemas/RegistrationHealthSection" }]
+          example:
+            section_response: details
+            diet_type: vegetarian
+            intolerances: Lactose
+            life_threatening_allergies: null
+            cross_contamination_risk: false
+            notes: null
+        accessibility:
+          allOf: [{ $ref: "#/components/schemas/RegistrationHealthSection" }]
+          example:
+            section_response: nothing_to_add
+
+    RegistrationGuardian:
+      type: object
+      required: [last_name, relationship]
+      properties:
+        first_name: { type: string }
+        last_name: { type: string }
+        email: { type: string, format: email }
+        phone: { type: string, description: "E.164 format, e.g. +12025550100" }
+        relationship: { type: string, example: Parent, description: One of the schema's `guardian_relationship` options. }
+
+    RegistrationEmergencyContact:
+      type: object
+      required: [name, phone]
+      properties:
+        id: { type: string, format: uuid, description: Send it back to keep and update an existing contact. }
+        name: { type: string }
+        phone: { type: string, description: "E.164 format, e.g. +12025550100" }
+        email: { type: string, format: email, nullable: true }
+        relationship: { type: string, nullable: true }
+        priority: { type: integer, description: 1 is called first. Defaults to the contact's place in the list. }
+
+    RegistrationDocuments:
+      type: object
+      properties:
+        paused:
+          type: boolean
+          description: Attend isn't sending documents for this event yet. There is nothing to sign and the registration can be submitted without.
+        needs_guardian_details:
+          type: boolean
+          description: A minor's guardian has to be saved before their documents can be prepared.
+        all_signed: { type: boolean, description: The participant has signed everything that is theirs to sign. }
+        documents:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              name: { type: string, example: Event Waiver }
+              kind: { type: string, enum: [waiver, custom_document] }
+              description: { type: string, nullable: true }
+              physical: { type: boolean, description: Signed on paper and uploaded as a photo or scan, on the signing page. }
+              state:
+                type: string
+                enum: [preparing, ready, upload_required, signed, failed, paused, needs_guardian_details]
+                description: >-
+                  `preparing` becomes `ready` within a few seconds.
+                  `upload_required` is a paper document waiting for its photo.
+              participant_signed: { type: boolean }
+              participant_signed_at: { type: string, format: date-time, nullable: true }
+              fully_signed: { type: boolean, description: Everyone has signed, a minor's guardian included. }
+        optional_documents:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+              description: { type: string, nullable: true }
+              added: { type: boolean }
+              signed_by: { type: string, description: Who signs it. }

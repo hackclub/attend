@@ -1,0 +1,83 @@
+---
+title: "Errors and testing"
+description: "The error format, the codes to handle, limits, and a launch checklist."
+---
+
+## The error format
+
+Every Registration endpoint reports a problem the same way:
+
+```json
+{
+  "error": "Please select your gender identity",
+  "code": "invalid",
+  "errors": [ { "field": "gender_base", "message": "Please select your gender identity" } ]
+}
+```
+
+Branch on `code`. Show `error`, or each entry in `errors` beside its field;
+both are written for participants to read.
+
+| Status | `code` | What to do |
+| --- | --- | --- |
+| 401 | `unauthorized` | The token is missing, expired or ended. Sign the participant in again |
+| 403 | `inactive` | Staff withdrew or rejected the registration. Show it read-only |
+| 403 | `banned` | The session has ended. Show the `error` text and nothing more |
+| 404 | `not_applicable` | This event or participant has no such section. Read `sections` again |
+| 409 | `locked` | Submitted, and this section can't be edited. Read `sections[].editable` |
+| 409 | `too_old` | 19 or older on the event's last day. Point them to the organizers |
+| 409 | `already_submitted` | Submit was called twice. Carry on from the overview |
+| 422 | `invalid` | Show `errors` beside the fields |
+| 422 | `steps_incomplete` | Send them to the listed `sections` |
+| 422 | `documents_unsigned` | Start a signing session |
+| 422 | `guardian_missing`, `emergency_contact_missing` | Send them to that section |
+| 422 | `accounts_missing` | They need to connect the listed `providers` on Attend |
+| 422 | `code_of_conduct_required` | The box wasn't ticked, or the signature was empty |
+| 429 | none | Too many requests. The body is plain text, not JSON. Wait a minute, then try again |
+
+The setup endpoints (sessions, origins, webhooks) use the same shape for
+session refusals and the rest of the API's `{ "error": "…" }` elsewhere.
+
+## Limits
+
+- **Registration endpoints:** 120 requests a minute for each token. Save a
+  section when the participant leaves it, not on every keystroke.
+- **Session exchange:** 300 a minute from one server address.
+- **Uploads:** a headshot is a JPEG, PNG or WebP up to 10 MB. Unaccompanied
+  minor proof is a photo or PDF up to 25 MB.
+
+## Things that surprise people
+
+- **The section list changes.** Saving a date of birth can swap
+  `emergency_contacts` for `guardian`. Always render from the latest overview.
+- **A minor's answers lock on submit.** Let them review everything first.
+- **Statuses go backwards.** A complete registration reopens if organizers
+  add a document.
+- **Attend still sends email.** Participants and guardians get Attend's
+  emails, and some link to `attend.hackclub.com`. Tell participants to expect
+  that.
+- **Anything you build can also be done on Attend.** A participant who opens
+  Attend's own form sees the same registration, with the answers your site
+  saved.
+
+## Before you launch
+
+- [ ] The event API key and webhook secret are server-side secrets, not in
+      your repository or your client bundle.
+- [ ] Your production and preview origins are listed for the event.
+- [ ] Sign-in asks for the `email` scope, and checks `state`.
+- [ ] You handle `401 unauthorized` everywhere by signing in again.
+- [ ] You render sections from `registration.sections`, not a fixed list.
+- [ ] You've registered as an adult and as a minor, start to finish, including
+      the guardian's side.
+- [ ] You've tested `too_old`, a withdrawn registration, and a locked one.
+- [ ] Your webhook receiver verifies signatures, ignores repeated ids, and
+      answers within 10 seconds.
+- [ ] Health answers never reach your logs, error tracker or analytics.
+
+## Try it without touching a real event
+
+Ask the Attend team for a test event, or create one in your series through
+the API, and point your site's staging build at it. `http://localhost:3000`
+can be listed as an origin while you develop. Webhooks need a public `https`
+address, so use a tunnel for those.

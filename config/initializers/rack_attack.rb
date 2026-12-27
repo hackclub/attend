@@ -69,6 +69,28 @@ class Rack::Attack
     end
   end
 
+  # An event's own registration site. The exchange is server to server, so
+  # every participant of an event arrives from that event's one address, and
+  # the limit has to hold a registration rush. Each call also costs a request
+  # to Hack Club Auth.
+  throttle("api/registration_sessions", limit: 300, period: 1.minute) do |req|
+    req.ip if req.post? && req.path.match?(%r{\A/api/v1/events/[^/]+/registration_sessions\z})
+  end
+
+  # The Registration API is called from participants' browsers, one token
+  # each. Keyed on a digest so the token itself never sits in the cache.
+  throttle("api/registration/token", limit: 120, period: 1.minute) do |req|
+    if req.path.start_with?("/api/v1/registration") && !req.options?
+      token = req.get_header("HTTP_AUTHORIZATION").to_s.delete_prefix("Bearer ").strip
+      Digest::SHA256.hexdigest(token) if token.present?
+    end
+  end
+
+  # The hosted signing page, which takes its token in the path.
+  throttle("signing/ip", limit: 120, period: 1.minute) do |req|
+    req.ip if req.path.start_with?("/sign/")
+  end
+
   blocklist("fail2ban/login") do |req|
     Rack::Attack::Fail2Ban.filter("login-#{req.ip}", maxretry: 10, findtime: 10.minutes, bantime: 1.hour) do
       req.path == "/users/sign_in" && req.post?
