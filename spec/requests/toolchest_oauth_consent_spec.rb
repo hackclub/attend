@@ -150,7 +150,7 @@ RSpec.describe "Toolchest OAuth consent screen", type: :request do
       mail = ActionMailer::Base.deliveries.last
       expect(mail.to).to eq([ user.email ])
       [ mail.html_part, mail.text_part ].each do |part|
-        expect(part.decoded).to include("Poke", "poke.example.com", "View events, staff, and event settings", "/dashboard/profile#connections")
+        expect(part.decoded).to include("Poke", "poke.example.com", "View events, event settings, staff, volunteers, and scan contexts", "/dashboard/profile#connections")
         expect(part.decoded).not_to include("Create and update events")
       end
     end

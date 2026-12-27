@@ -328,20 +328,21 @@ class Message < ApplicationRecord
   # Also false, with the reasons in #errors, for a draft saved before a
   # BroadcastScreener::BLOCKED rule caught it; a scheduled one goes back to
   # draft so it stops being picked up.
-  def send!(sender: sent_by_user, trust_sender: true)
-    return false unless draft? || scheduled?
-    return false if refuse_blocked_content!
+  def send!(sender: sent_by_user, trust_sender: true, only_if_due: false)
+    return false unless sendable?(only_if_due: only_if_due)
 
-    flagged = screen_for_review(sender: sender, trust_sender: trust_sender)
+    digest = content_digest
+    flagged = screening_result(sender: sender, trust_sender: trust_sender) if blocked_content_reasons.empty?
     sent = with_lock do
-      next false unless draft? || scheduled?
+      next false unless sendable?(only_if_due: only_if_due) && content_digest == digest
+      next false if refuse_blocked_content!
 
       if flagged
         hold_for_review!(flagged, sender: sender)
         next false
       end
 
-      update!(status: :sending, sent_at: Time.current)
+      update!(status: :sending, sent_at: Time.current, screened_digest: digest)
       create_deliveries_for(recipients)
       true
     end
@@ -349,20 +350,44 @@ class Message < ApplicationRecord
     sent
   end
 
+  def sendable?(only_if_due:)
+    return draft? || scheduled? unless only_if_due
+
+    scheduled? && scheduled_at.present? && scheduled_at <= Time.current
+  end
+  private :sendable?
+
+  # Screens without modifying the record, so callers can screen proposed content
+  # before entering a transaction and confirm it is still current under the lock.
+  def screening_result(sender:, trust_sender: true)
+    return if screening_cleared? || (trust_sender && sender&.global_admin?)
+
+    result = BroadcastScreener.call(event: screening_event, subject: screening_subject, text: screening_text)
+    result if result&.flagged?
+  end
+
+  # Call with the message row locked when saving an existing record.
+  def save_screened_schedule!(flagged, sender:)
+    if flagged
+      hold_for_review!(flagged, sender: sender)
+      false
+    else
+      update!(status: :scheduled, screened_digest: content_digest)
+      true
+    end
+  end
+
   # Schedules a draft for later, screening it now so a held message is
   # reviewed before its send time rather than at it. Returns false if held.
   def schedule!(sender:)
-    return false if refuse_blocked_content!
-
-    flagged = screen_for_review(sender: sender)
+    digest = content_digest
+    scheduled_time = scheduled_at
+    flagged = screening_result(sender: sender) if blocked_content_reasons.empty?
     with_lock do
-      if flagged
-        hold_for_review!(flagged, sender: sender)
-        next false
-      end
+      next false unless (draft? || scheduled?) && scheduled_at == scheduled_time && content_digest == digest
+      next false if refuse_blocked_content!
 
-      update!(status: :scheduled)
-      true
+      save_screened_schedule!(flagged, sender: sender)
     end
   end
 

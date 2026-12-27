@@ -220,6 +220,26 @@ class ApplicationToolbox < Toolchest::Toolbox
     names.presence || [ "no events" ]
   end
 
+  # One page of an ordered scope, from a tool's limit and offset params, plus the
+  # paging keys to merge into its response. A client passes next_offset back as
+  # offset until it comes back nil. The id breaks ties, so rows that share a
+  # timestamp don't repeat or go missing between pages.
+  def paginate(scope, max:)
+    limit = (params[:limit].presence || declared_default(:limit) || max).to_i.clamp(1, max)
+    offset = [ params[:offset].to_i, 0 ].max
+    total = scope.count
+    records = scope.order(scope.klass.arel_table[:id].asc).limit(limit).offset(offset).to_a
+    next_offset = offset + records.size
+    [ records, { total: total, offset: offset, next_offset: (next_offset if records.any? && next_offset < total) } ]
+  end
+
+  # A param's declared default. Toolchest only advertises it in the schema, so a
+  # call that leaves the param out arrives without it.
+  def declared_default(name)
+    param = @_tool_definition&.params&.find { |definition| definition.name.to_sym == name }
+    param.default if param&.has_default?
+  end
+
   # Who is acting, for app/operations. One per tool call: it remembers what
   # operations audited, and audit_write! stands down when they have.
   #

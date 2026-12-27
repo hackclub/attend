@@ -92,6 +92,16 @@ RSpec.describe "Api::V1::Messages", type: :request do
       expect(json["error"]).to eq("This message has already been sent.")
     end
 
+    it "doesn't call a message held when it changed while being scheduled" do
+      message = draft(scheduled_at: 1.day.from_now)
+      allow_any_instance_of(Message).to receive(:schedule!).and_return(false)
+
+      post send_now_api_v1_event_message_path(event, message), headers: headers
+
+      expect(message.reload).to be_draft
+      expect(json["error"]).to include("changed while it was being scheduled")
+    end
+
     it "schedules a message whose time is still ahead" do
       message = draft(scheduled_at: 1.day.from_now)
 

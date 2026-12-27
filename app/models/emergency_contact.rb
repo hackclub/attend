@@ -33,6 +33,13 @@ class EmergencyContact < ApplicationRecord
   normalizes_phone_number :phone
 
   scope :by_priority, -> { order(priority: :asc) }
+  # The participant's own contacts and the ones their guardians gave.
+  scope :for_registration, ->(participant_event) {
+    left_joins(:guardian_participant_event).where(
+      "emergency_contacts.participant_event_id = :pe_id OR guardian_participant_events.participant_event_id = :pe_id",
+      pe_id: participant_event.id
+    )
+  }
 
   def participant
     participant_event&.participant || guardian_participant_event&.participant

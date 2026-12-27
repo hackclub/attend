@@ -40,7 +40,7 @@ class IncidentsToolbox < ApplicationToolbox
     param :location, :string, "Where it happened", optional: true
     param :occurred_at, :string, "When it happened (ISO8601)", optional: true
     param :participant_event_id, :string, "Related registration, if any (required for medical, unless you can't see the event's participants)", optional: true
-    param :helping_staff_ids, [ :string ], "User IDs of staff who helped (at least one required for medical)", optional: true
+    param :helping_staff_ids, [ :string ], "User IDs of staff who helped, from staff_index (at least one required for medical)", optional: true
     param :visible_to_roles, [ :string ], "Roles that may see this (defaults to safeguarding_lead)", optional: true
     param :reporter_phone, :string, "For S0 and S1: the number HQ can call the reporter back on (defaults to the one on their Hack Club account)", optional: true
     param :emergency_services_called, :boolean, "For S0 and S1: whether emergency services have already been called", optional: true

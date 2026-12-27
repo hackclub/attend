@@ -378,20 +378,14 @@ module Admin
       authorize @participant_event, :view_safeguarding?
       @safeguarding_info = @participant_event.safeguarding_info || @participant_event.build_safeguarding_info
       @guardians = @participant_event.guardians.includes(:guardian_participant_events)
-      @emergency_contacts = EmergencyContact.left_joins(:guardian_participant_event).where(
-        "emergency_contacts.participant_event_id = :pe_id OR guardian_participant_events.participant_event_id = :pe_id",
-        pe_id: @participant_event.id
-      )
+      @emergency_contacts = EmergencyContact.for_registration(@participant_event)
     end
 
     def update_safeguarding
       authorize @participant_event, :update_safeguarding?
       @safeguarding_info = @participant_event.safeguarding_info || @participant_event.build_safeguarding_info
       @guardians = @participant_event.guardians.includes(:guardian_participant_events)
-      @emergency_contacts = EmergencyContact.left_joins(:guardian_participant_event).where(
-        "emergency_contacts.participant_event_id = :pe_id OR guardian_participant_events.participant_event_id = :pe_id",
-        pe_id: @participant_event.id
-      )
+      @emergency_contacts = EmergencyContact.for_registration(@participant_event)
 
       if @safeguarding_info.update(safeguarding_params)
         redirect_to admin_event_participant_path(current_event, @participant_event), notice: "Safeguarding information updated."
@@ -1180,10 +1174,7 @@ module Admin
     def emergency_contacts_for_profile
       return nil unless !can_view_participant_pii? || policy(@participant_event).view_safeguarding?
 
-      EmergencyContact.left_joins(:guardian_participant_event).where(
-        "emergency_contacts.participant_event_id = :pe_id OR guardian_participant_events.participant_event_id = :pe_id",
-        pe_id: @participant_event.id
-      ).by_priority
+      EmergencyContact.for_registration(@participant_event).by_priority
     end
 
     def set_participant_header_data

@@ -41,6 +41,11 @@ module CountryCodes
     name_for(value) || code_to_name[code_for(value)]
   end
 
+  # What to tell an integration that sent a value .normalize couldn't place.
+  def self.unknown_message(value)
+    "#{value.to_s.inspect} isn't a country Attend knows. Send an ISO 3166-1 alpha-2 code (e.g. US) or the country's English name."
+  end
+
   def self.name_to_code
     @name_to_code ||= begin
       tzinfo = TZInfo::Country.all.to_h { |country| [ country.name, country.code ] }

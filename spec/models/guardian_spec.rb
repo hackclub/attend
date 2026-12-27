@@ -1,12 +1,6 @@
 require "rails_helper"
 
 RSpec.describe Guardian do
-  before do
-    ActiveRecord::Encryption.config.primary_key = "a" * 32
-    ActiveRecord::Encryption.config.deterministic_key = "b" * 32
-    ActiveRecord::Encryption.config.key_derivation_salt = "c" * 32
-  end
-
   it "stores encrypted contact details while preserving model accessors" do
     guardian = create(
       :guardian,

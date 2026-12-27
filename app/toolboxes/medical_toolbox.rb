@@ -1,4 +1,7 @@
 class MedicalToolbox < ApplicationToolbox
+  include ToolInput
+  include TypedText
+
   # Sensitive: medical, dietary, and accessibility records. Full clinical detail is
   # visible only to event_admin/safeguarding_lead; ops sees a limited view.
 
@@ -11,43 +14,126 @@ class MedicalToolbox < ApplicationToolbox
     Current.event = @participant_event.event
     authorize! @participant_event, :view_medical?
 
-    medical = @participant_event.medical
-    full = medical && Pundit.policy(current_user, medical).show_full_details?
+    full = full_details?
 
     render json: {
       participant_event_id: @participant_event.id,
       detail_level: full ? "full" : "limited",
-      medical: serialize_medical(medical, full: full),
+      url: registration_url(@participant_event, page: :medical),
+      medical: serialize_medical(@participant_event.medical, full: full),
       dietary: serialize_dietary(@participant_event.dietary),
-      accessibility: serialize_accessibility(@participant_event.accessibility)
+      accessibility: serialize_accessibility(@participant_event.accessibility, full: full)
     }
   end
 
-  tool "Update a participant's medical record.", access: :write, scope: "medical:write" do
+  MEDICAL_FIELDS = %i[allergies allergy_severity has_anaphylaxis_risk medical_conditions medications
+    requires_refrigeration emergency_action_plan additional_notes].freeze
+  DIETARY_FIELDS = %i[diet_type cross_contamination_risk intolerances life_threatening_allergies notes].freeze
+  ACCESSIBILITY_FIELDS = %i[has_adhd has_dyslexia has_autism neurodivergent_notes uses_wheelchair step_free_required
+    needs_captioning needs_large_print needs_sign_language other_needs mobility_needs sensory_needs communication_needs
+    light_sensitivity noise_sensitivity strobe_sensitivity prayer_space_required requires_private_space
+    religious_practices distance_limitations unavailable_times].freeze
+  # All that ops get, as on their read-only medical page in the admin.
+  LIMITED_ACCESSIBILITY_FIELDS = %i[uses_wheelchair step_free_required needs_captioning needs_large_print
+    needs_sign_language other_needs].freeze
+
+  tool "Update a participant's medical record, creating it if there is none. Event admins and safeguarding leads only. " \
+       "Only what you pass changes; an empty string clears a text field.",
+    access: :write, scope: "medical:write" do
     param :participant_event_id, :string, "ParticipantEvent ID"
     param :allergies, :string, "Allergies", optional: true
     param :allergy_severity, :string, "Allergy severity", optional: true
     param :has_anaphylaxis_risk, :boolean, "At risk of anaphylaxis", optional: true
     param :medical_conditions, :string, "Medical conditions", optional: true
     param :medications, :string, "Medications", optional: true
+    param :requires_refrigeration, :boolean, "Has medication that must be kept cold", optional: true
     param :emergency_action_plan, :string, "Emergency action plan", optional: true
     param :additional_notes, :string, "Additional notes", optional: true
   end
   def update
+    attributes = authorize_update!(Medical, MEDICAL_FIELDS)
+
+    medical = @participant_event.medical || @participant_event.build_medical
+    medical.assign_attributes(last_updated_by: current_user, **attributes)
+    save_audited!(medical)
+    render json: { medical: serialize_medical(medical, full: full_details?) }
+  end
+
+  tool "Update a participant's dietary requirements, creating the record if there is none. Event admins and " \
+       "safeguarding leads only. Only what you pass changes; an empty string clears a text field or diet_type.",
+    access: :write, scope: "medical:write" do
+    param :participant_event_id, :string, "ParticipantEvent ID"
+    param :diet_type, :string, "Diet", enum: Dietary.diet_types.keys, optional: true
+    param :cross_contamination_risk, :boolean, "Traces in shared cooking are a risk", optional: true
+    param :intolerances, :string, "Food intolerances", optional: true
+    param :life_threatening_allergies, :string, "Life-threatening food allergies", optional: true
+    param :notes, :string, "Dietary notes", optional: true
+  end
+  def update_dietary
+    attributes = authorize_update!(Dietary, DIETARY_FIELDS)
+    check_choice!(attributes, :diet_type, Dietary.diet_types.keys)
+
+    dietary = @participant_event.dietary || @participant_event.build_dietary
+    dietary.assign_attributes(attributes)
+    save_audited!(dietary)
+    render json: { dietary: serialize_dietary(dietary) }
+  end
+
+  tool "Update a participant's accessibility needs, creating the record if there is none. Event admins and " \
+       "safeguarding leads only. Only what you pass changes; an empty string clears a text field.",
+    access: :write, scope: "medical:write" do
+    param :participant_event_id, :string, "ParticipantEvent ID"
+    param :uses_wheelchair, :boolean, "Needs a wheelchair accessible room or venue", optional: true
+    param :step_free_required, :boolean, "Needs step-free access", optional: true
+    param :mobility_needs, :string, "Mobility needs", optional: true
+    param :distance_limitations, :string, "How far they can walk", optional: true
+    param :needs_captioning, :boolean, "Needs captioning or hearing assistance", optional: true
+    param :needs_sign_language, :boolean, "Needs a sign language interpreter", optional: true
+    param :needs_large_print, :boolean, "Needs large print", optional: true
+    param :communication_needs, :string, "Communication needs", optional: true
+    param :light_sensitivity, :boolean, "Sensitive to light", optional: true
+    param :noise_sensitivity, :boolean, "Sensitive to noise", optional: true
+    param :strobe_sensitivity, :boolean, "Sensitive to strobe lighting", optional: true
+    param :sensory_needs, :string, "Sensory needs", optional: true
+    param :has_adhd, :boolean, "Has ADHD", optional: true
+    param :has_autism, :boolean, "Has autism", optional: true
+    param :has_dyslexia, :boolean, "Has dyslexia", optional: true
+    param :neurodivergent_notes, :string, "What helps with learning and cognitive needs", optional: true
+    param :prayer_space_required, :boolean, "Needs a prayer space", optional: true
+    param :requires_private_space, :boolean, "Needs a private space", optional: true
+    param :religious_practices, :string, "Religious practices to plan around", optional: true
+    param :unavailable_times, :string, "Times they aren't available", optional: true
+    param :other_needs, :string, "Other needs", optional: true
+  end
+  def update_accessibility
+    attributes = authorize_update!(Accessibility, ACCESSIBILITY_FIELDS)
+
+    accessibility = @participant_event.accessibility || @participant_event.build_accessibility
+    accessibility.assign_attributes(attributes)
+    save_audited!(accessibility)
+    render json: { accessibility: serialize_accessibility(accessibility, full: full_details?) }
+  end
+
+  private
+
+  # Loads the registration, checks the user may edit its health records, and
+  # returns the fields they passed.
+  def authorize_update!(model, fields)
     @participant_event = ParticipantEvent.find(params[:participant_event_id])
     Current.event = @participant_event.event
     authorize! @participant_event, :update_medical?
 
-    @medical = @participant_event.medical || @participant_event.build_medical
-    @medical.assign_attributes(params.permit(:allergies, :allergy_severity, :has_anaphylaxis_risk,
-                                             :medical_conditions, :medications,
-                                             :emergency_action_plan, :additional_notes).to_h)
-    @medical.last_updated_by = current_user if @medical.respond_to?(:last_updated_by=)
-    @medical.save!
-    render json: { medical: serialize_medical(@medical, full: Pundit.policy(current_user, @medical).show_full_details?) }
+    passed(*fields).tap do |attributes|
+      require_changes!(attributes)
+      check_booleans!(attributes, model)
+    end
   end
 
-  private
+  # The role decides, so it's the same answer whether or not there is a
+  # medical record yet.
+  def full_details?
+    MedicalPolicy.new(current_user, @participant_event.medical || Medical.new(participant_event: @participant_event)).show_full_details?
+  end
 
   def serialize_medical(m, full:)
     return nil if m.nil?
@@ -56,25 +142,22 @@ class MedicalToolbox < ApplicationToolbox
              has_anaphylaxis_risk: m.has_anaphylaxis_risk, requires_refrigeration: m.requires_refrigeration }
     return base unless full
 
-    base.merge(medical_conditions: m.medical_conditions, medications: m.medications,
-               emergency_action_plan: m.emergency_action_plan, additional_notes: m.additional_notes,
-               last_updated_by: m.last_updated_by&.display_name_or_fallback)
+    without_typed_text(Medical, base.merge(medical_conditions: m.medical_conditions, medications: m.medications,
+      emergency_action_plan: m.emergency_action_plan, additional_notes: m.additional_notes,
+      last_updated_by: m.last_updated_by&.display_name_or_fallback))
   end
 
   def serialize_dietary(d)
     return nil if d.nil?
 
-    { diet_type: d.diet_type, life_threatening_allergies: d.life_threatening_allergies,
-      intolerances: d.intolerances, cross_contamination_risk: d.cross_contamination_risk, notes: d.notes }
+    without_typed_text(Dietary, { diet_type: d.diet_type, life_threatening_allergies: d.life_threatening_allergies,
+      intolerances: d.intolerances, cross_contamination_risk: d.cross_contamination_risk, notes: d.notes })
   end
 
-  def serialize_accessibility(a)
+  def serialize_accessibility(a, full:)
     return nil if a.nil?
 
-    { mobility_needs: a.mobility_needs, uses_wheelchair: a.uses_wheelchair, step_free_required: a.step_free_required,
-      sensory_needs: a.sensory_needs, communication_needs: a.communication_needs,
-      needs_captioning: a.needs_captioning, needs_sign_language: a.needs_sign_language,
-      religious_practices: a.religious_practices, prayer_space_required: a.prayer_space_required,
-      other_needs: a.other_needs }
+    fields = full ? ACCESSIBILITY_FIELDS : LIMITED_ACCESSIBILITY_FIELDS
+    without_typed_text(Accessibility, fields.index_with { |field| a.public_send(field) })
   end
 end
