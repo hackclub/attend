@@ -119,6 +119,114 @@ RSpec.describe "Requiring identity verification", type: :request do
     end
   end
 
+  describe "the guardian's part" do
+    include ActiveJob::TestHelper
+
+    let(:participant) { create(:participant, user: user, email: user.email, date_of_birth: 15.years.ago) }
+    let(:gpe) { create(:guardian_participant_event, participant_event: registration) }
+
+    def portal
+      get guardian_portal_path(token: gpe.live_invite_token!)
+      response
+    end
+
+    %w[needs_submission pending rejected].each do |result|
+      it "keeps the portal shut while Hack Club Auth says #{result}" do
+        stub_check(result)
+
+        expect(portal).to have_http_status(:forbidden)
+        expect(response.body).to include("Your part isn't open yet")
+
+        patch guardian_portal_update_step_path(token: gpe.live_invite_token!, step: "details"), params: { guardian: { city: "Boston" } }
+        expect(response).to have_http_status(:forbidden)
+        expect(gpe.reload).to be_pending
+      end
+    end
+
+    it "opens the portal once they're verified" do
+      stub_check("verified_eligible")
+
+      expect(portal).to have_http_status(:ok)
+    end
+
+    it "opens the portal when the event doesn't require it, or they had already submitted" do
+      event.update!(identity_verification_required: false)
+      expect(portal).to have_http_status(:ok)
+
+      event.update!(identity_verification_required: true)
+      registration.update!(code_of_conduct_accepted_at: Time.current)
+      expect(portal).to have_http_status(:ok)
+      expect(a_request(:get, /auth.hackclub.com/)).not_to have_been_made
+    end
+
+    it "sends no invitation or fresh link, and leaves the guardian uninvited" do
+      stub_check("needs_submission")
+      gpe.update!(invite_token_sent_at: nil)
+
+      expect {
+        GuardianMailer.invitation(guardian_participant_event: gpe).deliver_now
+        GuardianMailer.fresh_link(guardian_participant_event: gpe).deliver_now
+      }.not_to change(ActionMailer::Base.deliveries, :count)
+      expect(gpe.reload.invite_token_sent_at).to be_nil
+    end
+
+    it "won't send an invitation from the dashboard before they've submitted" do
+      gpe
+      sign_in user
+
+      expect { post dashboard_resend_guardian_invite_path(registration) }
+        .not_to have_enqueued_mail(GuardianMailer, :invitation)
+      expect(flash[:alert]).to include("once you submit")
+    end
+
+    it "won't let staff resend the invite or copy a portal link" do
+      stub_check("needs_submission")
+      gpe
+      sign_in create(:user, global_role: "global_admin")
+      get select_admin_event_path(slug: event.slug)
+
+      expect {
+        post resend_guardian_invite_admin_event_participant_path(event, registration, guardian_participant_event_id: gpe.id)
+      }.not_to have_enqueued_mail(GuardianMailer, :invitation)
+      expect(flash[:alert]).to include("has to verify their identity")
+
+      post guardian_portal_link_admin_event_participant_path(event, registration, guardian_participant_event_id: gpe.id)
+      expect(flash[:alert]).to include("has to verify their identity")
+      expect(gpe.reload.invite_token).to be_nil
+    end
+
+    it "doesn't have DocuSeal email the guardian about a document they both sign" do
+      document = create(:custom_document, event: event, signer_type: "participant_and_guardian")
+      consent = registration.consents.create!(consent_type: :custom_document, custom_document: document, guardian_participant_event: gpe)
+      client = instance_double(Docuseal::Client, get_template: { "submitters" => [ { "name" => "Attendee" }, { "name" => "Guardian" } ], "fields" => [] })
+      allow(Docuseal::Client).to receive(:for).and_return(client)
+      emails = []
+      allow(client).to receive(:create_submission) do |submitters:, **|
+        emails << submitters.last[:send_email]
+        submitters.map { |s| { "role" => s[:role], "slug" => "slug", "submission_id" => 1 } }
+      end
+
+      stub_check("needs_submission")
+      DocusealJobs::CreateCustomDocumentJob.perform_now(consent.id)
+      consent.reload.update!(docuseal_envelope_id: nil, status: :pending)
+      stub_check("verified_eligible")
+      DocusealJobs::CreateCustomDocumentJob.perform_now(consent.id)
+
+      expect(emails).to eq([ false, true ])
+    end
+
+    it "gives the participant nothing to submit on the review screen, and says why" do
+      stub_check("needs_submission")
+      gpe
+      sign_in user
+
+      get onboarding_step_path(step: "review", event_id: event.id)
+
+      expect(response.body).to include("We won't invite your parent or guardian until", "Check again")
+      expect(response.body).not_to include("Submit Registration")
+    end
+  end
+
   describe "the Registration API" do
     let(:headers) { { "Authorization" => "Bearer #{RegistrationToken.generate_for(registration, user: user).token}" } }
 

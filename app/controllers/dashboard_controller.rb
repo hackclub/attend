@@ -388,6 +388,12 @@ class DashboardController < ApplicationController
       return
     end
 
+    # Submitting is what invites them, once everything it checks is in place.
+    if @participant_event.code_of_conduct_accepted_at.blank?
+      redirect_to dashboard_event_path(@participant_event), alert: "We'll email your guardian once you submit your registration."
+      return
+    end
+
     if gpe.invite_token_sent_at.present? && gpe.invite_token_sent_at > 2.minutes.ago
       redirect_to dashboard_event_path(@participant_event), alert: "An invitation was just sent — give it a couple of minutes to arrive."
       return

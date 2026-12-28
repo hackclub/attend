@@ -1,6 +1,7 @@
 <%# Shown on the welcome and review screens while the event requires identity
     verification and the participant hasn't got it. Renders nothing otherwise.
-    locals: status: (RegistrationForm::Steps#identity_verification_status), class: nil %>
+    locals: status: (RegistrationForm::Steps#identity_verification_status), class: nil,
+    reviewing: true on the review screen, where everything else is filled in %>
 <% if status && status != "verified" %>
   <section class="portal-note <%= status == "pending" ? "portal-note-info" : "portal-note-warn" %> <%= local_assigns[:class] %>" aria-labelledby="identity-verification-heading">
     <svg class="portal-note-icon" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" aria-hidden="true">
@@ -12,7 +13,10 @@
       </h2>
       <p><%= HackClubAuth::Verification.message_for(status) %></p>
       <% if status == "needs_submission" %>
-        <p>A review can take a while, so it's best to start now. You can fill in the rest of your registration in the meantime.</p>
+        <p>A review can take a while, so it's best to start now. <%= local_assigns[:reviewing] ? "Your answers are saved, so you can come back and submit once you're verified." : "You can fill in the rest of your registration in the meantime." %></p>
+      <% end %>
+      <% if local_assigns[:reviewing] && @participant_event.requires_guardian? %>
+        <p>We won't invite your parent or guardian until you're verified and have submitted your registration.</p>
       <% end %>
       <% if status.in?(%w[needs_submission ineligible]) %>
         <p><%= link_to status == "ineligible" ? "Open Hack Club Auth" : "Verify with Hack Club Auth", HackClubAuth::Verification::VERIFY_URL,

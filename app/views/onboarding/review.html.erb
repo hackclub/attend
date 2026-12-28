@@ -350,8 +350,20 @@
     <% end %>
   </div>
 
-  <%= render "onboarding/identity_verification", status: @identity_verification_status, class: "mt-8" %>
+  <%= render "onboarding/identity_verification", status: @identity_verification_status, class: "mt-8", reviewing: true %>
 
+  <%# Nothing to sign or submit until they're verified. When Hack Club Auth
+      couldn't be asked the form stays, as submitting asks again. %>
+  <% if @identity_verification_status.in?(%w[needs_submission pending ineligible]) %>
+    <div class="mt-8 pt-6 portal-inset flex flex-col sm:flex-row gap-3">
+      <% if @step_index && @step_index > 0 %>
+        <%= link_to "Back", onboarding_step_path(step: @steps[@step_index - 1], event_id: current_event.id),
+            class: "portal-btn portal-btn-secondary w-full sm:w-auto sm:min-w-28" %>
+      <% end %>
+      <%= link_to "Check again", onboarding_step_path(step: "review", event_id: current_event.id),
+          class: "portal-btn portal-btn-primary flex-1" %>
+    </div>
+  <% else %>
   <%= form_with url: complete_onboarding_path(event_id: current_event.id), method: :post, local: true, data: { turbo: false } do |f| %>
     <div class="mt-8 pt-6 portal-inset">
       <!-- Code of Conduct Section -->
@@ -507,5 +519,6 @@
         <%= f.submit "Submit Registration", class: "portal-btn portal-btn-primary flex-1" %>
       </div>
     </div>
+  <% end %>
   <% end %>
 </div>

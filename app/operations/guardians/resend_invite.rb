@@ -2,12 +2,15 @@ module Guardians
   # Emails a guardian their portal invite again.
   #
   # ParticipantEventPolicy#manage_guardians? on every surface. Refused while
-  # the event has guardian invites locked, and for an address that is bouncing.
+  # the event has guardian invites locked, while the participant still has to
+  # verify their identity, and for an address that is bouncing.
   #
   # The link already out there dies now, and the email carries a new one: a
   # resend is often because the old link went astray.
   class ResendInvite < ApplicationOperation
     include LinkLookup
+
+    IDENTITY_UNVERIFIED = "The participant has to verify their identity with Hack Club Auth before their guardian can be invited.".freeze
 
     audit_actions :resend_guardian_invite
 
@@ -24,6 +27,10 @@ module Guardians
       event = @participant_event.event
       if event.guardian_invites_locked?
         return failure(:invites_locked, "Guardian invites are currently locked for #{event.name}.")
+      end
+
+      if @participant_event.guardian_waiting_for_identity_verification?
+        return failure(:identity_unverified, IDENTITY_UNVERIFIED)
       end
 
       return unless guardian.email_undeliverable?
