@@ -152,12 +152,13 @@ class Rack::Attack
     req.reader_id unless req.reader_scan?
   end
 
-  # Looking a pairing's short code up, on the web or from the app: a code is
-  # 8 characters and lasts 15 minutes, and this keeps anyone from guessing.
-  # A reader's own polls share the API path's prefix and are not lookups.
+  # Looking a pairing's short code up or refusing it, on the web or from the
+  # app: a code is 8 characters and lasts 15 minutes, and this keeps anyone
+  # from guessing. A reader's own polls share the API path's prefix and are
+  # not lookups.
   throttle("reader_pairings/code", limit: 20, period: 1.minute) do |req|
     web = req.path == "/readers/pair" || req.path.start_with?("/readers/pair/")
-    api = req.get? && req.path.start_with?("/api/v1/reader_pairings/")
+    api = req.path.start_with?("/api/v1/reader_pairings/") && (req.get? || req.path.end_with?("/deny"))
 
     req.ip if web || api
   end

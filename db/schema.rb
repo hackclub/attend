@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_28_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_28_130000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -1426,6 +1426,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_120000) do
     t.index ["event_id"], name: "index_scan_contexts_on_event_id"
   end
 
+  create_table "scan_removals", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "event_id", null: false
+    t.uuid "scan_id", null: false
+    t.datetime "created_at", null: false
+    t.index ["event_id", "created_at"], name: "index_scan_removals_on_event_id_and_created_at"
+  end
+
   create_table "scans", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.string "client_scan_id"
     t.datetime "client_scanned_at"
@@ -2242,6 +2249,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_120000) do
   add_foreign_key "rooms", "rooming_contexts"
   add_foreign_key "safeguarding_infos", "participant_events"
   add_foreign_key "scan_contexts", "events"
+  add_foreign_key "scan_removals", "events", on_delete: :cascade
   add_foreign_key "scans", "participant_events"
   add_foreign_key "scans", "readers", on_delete: :nullify
   add_foreign_key "scans", "scan_contexts"

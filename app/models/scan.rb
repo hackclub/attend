@@ -13,6 +13,15 @@ class Scan < ApplicationRecord
   has_one :participant, through: :participant_event
   has_one :event, through: :participant_event
 
+  # How a check-in reader set up with a staff token (not paired in Attend)
+  # marks its scans: the firmware sets client_scan_id to "pm3:<slug>:<uuid>",
+  # <slug> being the reader's name in lower case with dashes. Nothing else
+  # about such a scan says a reader made it. A paired reader's scans carry the
+  # reader itself (and the same kind of id).
+  READER_SCAN_ID_PREFIX = "pm3".freeze
+  READER_SLUG_FORMAT = /\A[a-z0-9]+(?:-[a-z0-9]+)*\z/
+  READER_SLUG_MAX_LENGTH = 32
+
   validates :scanned_at, presence: true
   validates :client_scan_id, uniqueness: true, allow_nil: true
 
@@ -25,10 +34,49 @@ class Scan < ApplicationRecord
   # Scans that place a participant somewhere (every kind but tracking only).
   # A subquery, not a join, so eager loading can't drop the rows it filters.
   scope :placing, -> { where(scan_context_id: ScanContext.unscoped.placing.select(:id)) }
+  # Scans a check-in reader made: a paired one, or one set up with a token.
+  scope :made_by_reader, -> {
+    where("scans.reader_id IS NOT NULL OR scans.client_scan_id LIKE ?", "#{READER_SCAN_ID_PREFIX}:_%:_%")
+  }
+  # Scans made by the token reader with this slug. A paired reader's scans
+  # are found by reader_id, whatever name it scanned under.
+  scope :made_by_token_reader, ->(slug) {
+    where(reader_id: nil).where("scans.client_scan_id LIKE ?", "#{READER_SCAN_ID_PREFIX}:#{Scan.sanitize_sql_like(slug.to_s)}:_%")
+  }
 
   after_create_commit :broadcast_scan
+  after_destroy :record_removal
+
+  def self.reader_slug?(value)
+    value.is_a?(String) && value.length <= READER_SLUG_MAX_LENGTH && value.match?(READER_SLUG_FORMAT)
+  end
+
+  # The earliest scan of each person at each scan point among `scans`, keyed
+  # by [ participant_event_id, scan_context_id ]. "Earliest" as ScanRecorder
+  # means it: by when the scan happened, not by when it reached Attend. One
+  # query for a whole page.
+  def self.earliest_by_person_and_context(scans)
+    pairs = scans.map { |scan| [ scan.participant_event_id, scan.scan_context_id ] }.uniq
+    return {} if pairs.empty?
+
+    unscoped
+      .where(participant_event_id: pairs.map(&:first).uniq, scan_context_id: pairs.map(&:last).uniq)
+      .select("DISTINCT ON (scans.participant_event_id, scans.scan_context_id) scans.id, scans.participant_event_id, scans.scan_context_id, scans.scanned_at")
+      .order(:participant_event_id, :scan_context_id, :scanned_at, :created_at, :id)
+      .index_by { |scan| [ scan.participant_event_id, scan.scan_context_id ] }
+  end
 
   private
+
+  # Leaves the scan's id behind for clients following the event's scans, who
+  # would otherwise go on showing it (see ScanRemoval). An insert with no
+  # callbacks: this runs once per scan when a whole event is deleted.
+  def record_removal
+    event_id = participant_event&.event_id
+    return unless event_id
+
+    ScanRemoval.insert({ event_id: event_id, scan_id: id, created_at: Time.current })
+  end
 
   def travel_calendar_event_ids
     participant_event_ids = [ participant_event_id, saved_change_to_participant_event_id&.first ].compact

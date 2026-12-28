@@ -216,6 +216,109 @@ RSpec.describe "Api::V1::Participants", type: :request do
     end
   end
 
+  describe "groups" do
+    let(:participant_event) { create(:participant_event, event: event) }
+    let(:blue) { create(:group, event: event, name: "Blue", color: "338eda", position: 2) }
+    let(:amber) { create(:group, event: event, name: "Amber", color: "#ff8c37", position: 1) }
+
+    def groups_on_index(**params)
+      get "/api/v1/events/#{event.id}/participants", params: params, headers: auth_headers
+      expect(response).to have_http_status(:ok), response.body
+      response.parsed_body["participants"].find { |p| p["participant_event_id"] == participant_event.id }&.fetch("groups")
+    end
+
+    before do
+      event.update!(groups_enabled: true)
+      create(:group_membership, group: blue, participant_event: participant_event)
+      create(:group_membership, group: amber, participant_event: participant_event)
+    end
+
+    it "lists each person's groups in the event's order, as a scan's response does" do
+      expected = [
+        { "id" => amber.id, "name" => "Amber", "color" => "#ff8c37" },
+        { "id" => blue.id, "name" => "Blue", "color" => "#338eda" }
+      ]
+
+      expect(groups_on_index).to eq(expected)
+
+      get "/api/v1/events/#{event.id}/participants/#{participant_event.id}", headers: auth_headers
+      expect(response.parsed_body.dig("participant", "groups")).to eq(expected)
+
+      get "/api/v1/events/#{event.id}/participants/search", params: { q: participant_event.participant.email }, headers: auth_headers
+      expect(response.parsed_body["results"].sole["groups"]).to eq(expected)
+
+      post "/api/v1/events/#{event.id}/scans", params: { participant_id: participant_event.id }, headers: auth_headers, as: :json
+      expect(response.parsed_body.dig("participant", "groups")).to eq(expected)
+    end
+
+    it "is an empty list for someone in no group, and at an event that doesn't use groups" do
+      loner = create(:participant_event, event: event)
+      get "/api/v1/events/#{event.id}/participants/#{loner.id}", headers: auth_headers
+      expect(response.parsed_body.dig("participant", "groups")).to eq([])
+
+      event.update!(groups_enabled: false)
+      expect(groups_on_index).to eq([])
+    end
+
+    it "loads the whole roster's groups in one query" do
+      count_group_queries = lambda do
+        count = 0
+        subscription = ActiveSupport::Notifications.subscribe("sql.active_record") do |*, payload|
+          count += 1 if payload[:sql].match?(/FROM "group(s|_memberships)"/)
+        end
+        groups_on_index
+        count
+      ensure
+        ActiveSupport::Notifications.unsubscribe(subscription)
+      end
+
+      few = count_group_queries.call
+      3.times { create(:group_membership, group: blue, participant_event: create(:participant_event, event: event)) }
+
+      expect(count_group_queries.call).to eq(few)
+    end
+
+    describe "in a roster sync" do
+      let(:since) { 1.minute.ago.iso8601(6) }
+
+      before { ParticipantEvent.update_all(updated_at: 1.hour.ago) }
+
+      it "hears that someone joined a group" do
+        green = create(:group, event: event, name: "Green", position: 3)
+        expect(groups_on_index(updated_since: since)).to be_nil
+
+        create(:group_membership, group: green, participant_event: participant_event)
+
+        expect(groups_on_index(updated_since: since).map { |g| g["name"] }).to eq(%w[Amber Blue Green])
+      end
+
+      it "hears that someone left a group" do
+        participant_event.group_memberships.find_by!(group: blue).destroy!
+
+        expect(groups_on_index(updated_since: since).map { |g| g["name"] }).to eq(%w[Amber])
+      end
+
+      it "hears that a group was renamed, recoloured, reordered or deleted" do
+        blue.update!(name: "Navy", color: "#000080")
+        expect(groups_on_index(updated_since: since)).to include("id" => blue.id, "name" => "Navy", "color" => "#000080")
+
+        ParticipantEvent.update_all(updated_at: 1.hour.ago)
+        blue.update!(position: 0)
+        expect(groups_on_index(updated_since: since).map { |g| g["name"] }).to eq(%w[Navy Amber])
+
+        ParticipantEvent.update_all(updated_at: 1.hour.ago)
+        blue.destroy!
+        expect(groups_on_index(updated_since: since).map { |g| g["name"] }).to eq(%w[Amber])
+      end
+
+      it "leaves people alone when a group changes in a way they never see" do
+        blue.update!(description: "The blue team")
+
+        expect(groups_on_index(updated_since: since)).to be_nil
+      end
+    end
+  end
+
   describe "invite_url on single-record and search responses" do
     let(:person) { create(:participant, email: "single@example.com", legal_first_name: "Sloane") }
     let!(:participant_event) { create(:participant_event, participant: person, event: event) }
