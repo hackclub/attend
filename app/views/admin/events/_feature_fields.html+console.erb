@@ -57,6 +57,13 @@
     <% end %>
     <% if current_user.global_admin? %>
       <div class="cs-option border-2 border-dashed border-orange-400 rounded-lg p-3">
+        <%= f.check_box :identity_verification_required, { checked: f.object.identity_verification_required? } %>
+        <div>
+          <%= f.label :identity_verification_required, "Require identity verification (global admins only)", class: "cs-option-label" %>
+          <p class="cs-option-description">Participants must verify their identity with Hack Club Auth before they can submit their registration, and before their guardian can be invited or start their part. Registrations already submitted aren't affected.</p>
+        </div>
+      </div>
+      <div class="cs-option border-2 border-dashed border-orange-400 rounded-lg p-3">
         <%= f.check_box :emails_paused, { checked: ActiveModel::Type::Boolean.new.cast(f.object.emails_paused) || false } %>
         <div>
           <%= f.label :emails_paused, "Pause all email (global admins only)", class: "cs-option-label" %>

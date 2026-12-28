@@ -424,6 +424,14 @@ class ParticipantEvent < ApplicationRecord
     participant.minor_on?(event.local_start_date || Date.current)
   end
 
+  # Whether a guardian has to wait for the participant to verify their identity
+  # (Event#identity_verification_required?). Until then they aren't emailed and
+  # can't open their portal. Can ask Hack Club Auth, but only about someone who
+  # hasn't submitted and isn't already known to be verified.
+  def guardian_waiting_for_identity_verification?
+    [ nil, "verified" ].exclude?(RegistrationForm::Steps.new(self).identity_verification_status)
+  end
+
   # A waiver was reset, so guardians who'd finished the portal have something
   # to sign again. Defaults to every guardian; pass a subset to reopen only
   # the ones the reset waiver belongs to.

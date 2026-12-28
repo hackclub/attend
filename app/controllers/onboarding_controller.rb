@@ -50,6 +50,7 @@ class OnboardingController < ApplicationController
   # The "what to expect" screen, shown once before the first step.
   def welcome
     @steps = steps
+    load_identity_verification
   end
 
   def start
@@ -546,7 +547,12 @@ class OnboardingController < ApplicationController
       load_documents_step_data
     when "review"
       load_all_step_data
+      load_identity_verification
     end
+  end
+
+  def load_identity_verification
+    @identity_verification_status = RegistrationForm::Steps.new(@participant_event).identity_verification_status
   end
 
   def load_all_step_data

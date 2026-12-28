@@ -791,6 +791,11 @@ module Admin
         return
       end
 
+      if @participant_event.guardian_waiting_for_identity_verification?
+        redirect_to admin_event_participant_path(current_event, @participant_event), alert: Guardians::ResendInvite::IDENTITY_UNVERIFIED
+        return
+      end
+
       gpe.invite_url
       @record = gpe
 

@@ -32,6 +32,7 @@ both are written for participants to read.
 | 422 | `documents_unsigned` | Start a signing session |
 | 422 | `guardian_missing`, `emergency_contact_missing` | Send them to that section |
 | 422 | `accounts_missing` | They need to connect the listed `providers` on Attend |
+| 422 | `identity_unverified` | They need to verify their identity at `verification_url`. `verification_status` says where they stand |
 | 422 | `code_of_conduct_required` | The box wasn't ticked, or the signature was empty |
 | 429 | none | Too many requests. The body is plain text, not JSON. Wait a minute, then try again |
 
@@ -70,6 +71,8 @@ session refusals and the rest of the API's `{ "error": "…" }` elsewhere.
 - [ ] You render sections from `registration.sections`, not a fixed list.
 - [ ] You've registered as an adult and as a minor, start to finish, including
       the guardian's side.
+- [ ] You show `identity_verification` early, and handle a review that's still
+      pending.
 - [ ] You've tested `too_old`, a withdrawn registration, and a locked one.
 - [ ] Your webhook receiver verifies signatures, ignores repeated ids, and
       answers within 10 seconds.

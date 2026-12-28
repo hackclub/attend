@@ -122,7 +122,7 @@ module Api
 
         def render_result_errors(result)
           render_problem(result.message, code: (result.code || :invalid).to_s, errors: result.errors,
-            **result.data.slice(:sections, :providers))
+            **result.data.slice(:sections, :providers, :verification_status, :verification_url))
         end
 
         # After a section saves: keep the wizard's own bookmark level with

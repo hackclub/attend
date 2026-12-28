@@ -9,6 +9,7 @@ class GuardianPortalController < ApplicationController
   before_action :load_guardian_context
   before_action :redirect_if_withdrawn, except: [ :withdrawn ]
   before_action :redirect_if_expired, except: [ :expired, :withdrawn ]
+  before_action :hold_until_identity_verified, except: [ :expired, :withdrawn ]
   before_action :redirect_if_completed, only: [ :show, :step, :update, :update_step ]
   before_action :redirect_unless_completed, only: [ :confirmed ]
   before_action :mark_accepted_if_needed, only: [ :update, :update_step, :complete ]
@@ -425,6 +426,17 @@ class GuardianPortalController < ApplicationController
     return unless @guardian_participant_event.invite_expired?
 
     redirect_to guardian_portal_expired_path(token: @token)
+  end
+
+  # The guardian's part comes after the participant has verified their identity.
+  # A link can still get here first: staff can copy one, and the portal center
+  # opens a portal for any guardian on file. Someone who finished before the
+  # event required this keeps what they did.
+  def hold_until_identity_verified
+    return if @guardian_participant_event.completed?
+    return unless @participant_event.guardian_waiting_for_identity_verification?
+
+    render :identity_pending, formats: :html, status: :forbidden
   end
 
   def redirect_if_completed

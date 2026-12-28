@@ -44,6 +44,7 @@ received:
 | --- | --- |
 | `complete_sections` | The first section that isn't `complete` |
 | `sign_documents` | A button that starts a [signing session](/whitelabel/documents) |
+| `verify_identity` | A link to `identity_verification.url`. See [Identity verification](#identity-verification) |
 | `submit` | The code of conduct and a submit button |
 | `wait_for_guardian` | "We've emailed your parent or guardian" |
 | `wait` | "We're finishing things up" |
@@ -191,6 +192,36 @@ What happens next depends on who they are:
 
 A refused submit records nothing. `steps_incomplete` comes with the `sections`
 still to fill in.
+
+## Identity verification
+
+Events require participants to verify their identity with Hack Club Auth before
+they submit, unless the Attend team has turned it off for the event. The
+overview says where they stand:
+
+```json
+"identity_verification": {
+  "status": "needs_submission",
+  "url": "https://auth.hackclub.com/verifications/new"
+}
+```
+
+It's `null` when the event doesn't require it, or once they've submitted.
+
+| `status` | Show |
+| --- | --- |
+| `needs_submission` | A link to `url` |
+| `pending` | "Hack Club is reviewing your verification" |
+| `ineligible` | Verification was rejected. Link to `url` for what to do next |
+| `unavailable` | Hack Club Auth couldn't be reached. Try again in a moment |
+| `verified` | Nothing |
+
+A review can take a while, so show this early instead of waiting for the end
+of the form. They can fill in every section in the meantime. Attend checks with
+Hack Club Auth itself, so they don't need to sign in to your site again
+afterwards: fetch the overview again. A new status can take 30 seconds to show.
+Submit answers `identity_unverified` until they're verified. Their parent or
+guardian isn't invited, and can't open the guardian portal, before then.
 
 ## Linked accounts
 

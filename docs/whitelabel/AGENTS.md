@@ -195,6 +195,7 @@ Returned by `GET /registration` and as `registration` in every write response.
   "next_action": "complete_sections",
   "event": { "id": "uuid", "slug": "sunbeam-summer", "name": "Sunbeam Summer", "starts_at": "...", "ends_at": "...", "timezone": "America/New_York" },
   "participant": { "id": "uuid", "email": "robin@example.com", "display_name": "Rob Example" },
+  "identity_verification": { "status": "needs_submission", "url": "https://auth.hackclub.com/verifications/new" },
   "sections": [
     { "key": "profile", "complete": true, "editable": true },
     { "key": "travel", "complete": false, "editable": true },
@@ -216,6 +217,11 @@ Returned by `GET /registration` and as `registration` in every write response.
   `emergency_contacts`, `accounts`, `documents`. An event may omit `travel`,
   `accommodation` and `accounts`. A minor has `guardian`; an adult has
   `emergency_contacts`. Never both.
+- `identity_verification`: `null` when the event doesn't require it or the
+  registration is submitted. Otherwise `status` is `needs_submission`,
+  `pending`, `ineligible`, `unavailable` or `verified`. Show it as soon as the
+  form opens: a review can take a while. Attend looks the status up itself, so
+  refetch the overview; don't sign the user in again.
 - `guardian` (minors): `{ "added", "invited", "invited_at", "completed" }`.
 
 Drive the UI from `next_action`:
@@ -224,6 +230,7 @@ Drive the UI from `next_action`:
 | --- | --- |
 | `complete_sections` | First section with `complete: false` (other than `documents`) |
 | `sign_documents` | Button that starts a signing session (section 8) |
+| `verify_identity` | Link to `identity_verification.url`; if its `status` is `pending`, say it's being reviewed |
 | `submit` | Code of conduct and submit (section 9) |
 | `wait_for_guardian` | "We've emailed your parent or guardian" |
 | `wait` | "We're finishing things up" |
@@ -368,6 +375,7 @@ Every Registration API error has this shape:
 | 422 | `guardian_missing` | Go to the guardian section |
 | 422 | `emergency_contact_missing` | Go to emergency contacts |
 | 422 | `accounts_missing` | Send the user to Attend to connect `providers` |
+| 422 | `identity_unverified` | Link to `verification_url`; `verification_status` is as in the overview |
 | 422 | `code_of_conduct_required` | Require the checkbox and typed name |
 | 422 | `return_url_not_allowed` | Bug: the site's origin is not listed on the event |
 | 429 | (plain text body) | Wait 60 seconds, then retry |

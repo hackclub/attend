@@ -7,7 +7,7 @@ module RegistrationForm
   #   :done           nothing more for them to do here
   #   :sign_waiver    their waiver was prepared just now and needs signing
   # and a failure's code says what stopped it:
-  #   :steps_incomplete, :accounts_missing, :code_of_conduct_required,
+  #   :steps_incomplete, :accounts_missing, :identity_unverified, :code_of_conduct_required,
   #   :guardian_missing, :emergency_contact_missing, :documents_unsigned
   class Submission
     attr_reader :participant_event
@@ -30,6 +30,12 @@ module RegistrationForm
       if (missing = @steps.missing_required_accounts).any?
         names = missing.map { |provider| AccountLinking.provider_name(provider) }.to_sentence
         return Result.failure("Please connect your #{names} account before submitting.", code: :accounts_missing, providers: missing)
+      end
+
+      identity = @steps.identity_verification_status(fresh: true)
+      if identity && identity != "verified"
+        return Result.failure(HackClubAuth::Verification.message_for(identity), code: :identity_unverified,
+          verification_status: identity, verification_url: HackClubAuth::Verification::VERIFY_URL)
       end
 
       unless accepted && signature.present?
