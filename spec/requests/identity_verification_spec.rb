@@ -54,7 +54,7 @@ RSpec.describe "Requiring identity verification", type: :request do
     end
 
     it "refuses to submit when Hack Club Auth can't be reached" do
-      stub_request(:get, /auth.hackclub.com/).to_timeout
+      stub_request(:get, %r{\Ahttps://auth\.hackclub\.com[:/]}).to_timeout
 
       submit
 
@@ -79,7 +79,7 @@ RSpec.describe "Requiring identity verification", type: :request do
       submit
 
       expect(registration.reload.code_of_conduct_accepted_at).to be_present
-      expect(a_request(:get, /auth.hackclub.com/)).not_to have_been_made
+      expect(a_request(:get, %r{\Ahttps://auth\.hackclub\.com[:/]})).not_to have_been_made
     end
 
     it "doesn't ask when the event doesn't require it" do
@@ -88,7 +88,7 @@ RSpec.describe "Requiring identity verification", type: :request do
       submit
 
       expect(registration.reload.code_of_conduct_accepted_at).to be_present
-      expect(a_request(:get, /auth.hackclub.com/)).not_to have_been_made
+      expect(a_request(:get, %r{\Ahttps://auth\.hackclub\.com[:/]})).not_to have_been_made
     end
 
     it "says so on the welcome and review screens, with where to verify" do
@@ -156,7 +156,7 @@ RSpec.describe "Requiring identity verification", type: :request do
       event.update!(identity_verification_required: true)
       registration.update!(code_of_conduct_accepted_at: Time.current)
       expect(portal).to have_http_status(:ok)
-      expect(a_request(:get, /auth.hackclub.com/)).not_to have_been_made
+      expect(a_request(:get, %r{\Ahttps://auth\.hackclub\.com[:/]})).not_to have_been_made
     end
 
     it "sends no invitation or fresh link, and leaves the guardian uninvited" do
