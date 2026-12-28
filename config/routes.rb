@@ -57,21 +57,28 @@ Rails.application.routes.draw do
   # in it hands over to the welcome step in the admin (see the admin routes).
   get "event-invites/:token", to: "event_creation_invites#show", as: :event_creation_invite
 
-  # Admin-only API reference. /docs is reverse-proxied onto the Mintlify-hosted
+  # Where the QR code on a check-in reader's screen lands: a staff member
+  # approves the pairing it is asking for (see ReaderPairing). Kept short,
+  # because the reader draws the URL as a QR code on a small screen.
+  get "readers/pair", to: "reader_pairings#show", as: :pair_reader
+  post "readers/pair", to: "reader_pairings#approve"
+  post "readers/pair/deny", to: "reader_pairings#deny", as: :deny_reader_pairing
+
+  # The public API reference. /docs is reverse-proxied onto the Mintlify-hosted
   # docs (see Mintlify::Proxy), so the whole prefix belongs to the proxy —
   # `format: false` keeps Rails from splitting /docs/_next/chunk.js into a path
-  # plus a :js format. The OpenAPI document therefore sits at the root, still
-  # served through the controller so it stays behind the same admin gate.
+  # plus a :js format. The OpenAPI document therefore sits at the root.
   get "docs", to: "docs#show"
   get "docs/*path", to: "docs#show", format: false
   get "openapi.json", to: "docs#openapi", as: :openapi
 
   # Mintlify's domain-ownership check, which it fetches on the apex rather than
-  # under the base path. Unauthenticated on purpose (see DocsController).
-  get ".well-known/vercel/*path", to: "docs#vercel_verification", format: false
+  # under the base path, so it goes through the same proxy.
+  get ".well-known/vercel/*path", to: "docs#show", format: false
 
   # Opt-in public participant profiles (attend.hackclub.com/p/:slug)
   get "p/:slug/markers", to: "public_profiles#markers", as: :public_profile_markers, constraints: { slug: /[A-Za-z0-9-]+/ }, defaults: { format: :json }
+  get "p/:slug/photo", to: "public_profiles#photo", as: :public_profile_photo, constraints: { slug: /[A-Za-z0-9-]+/ }
   get "p/:slug", to: "public_profiles#show", as: :public_profile, constraints: { slug: /[A-Za-z0-9-]+/ }
 
   # Public verification of a training badge its holder chose to share
@@ -94,6 +101,9 @@ Rails.application.routes.draw do
   get "slack/connect/:token", to: "slack_oauth#connect", as: :slack_connect
   get "slack/success", to: "slack_oauth#success", as: :slack_success
   get "slack/error", to: "slack_oauth#error", as: :slack_error
+  # Explains whether this Attend account opens Slack Work Objects (see
+  # SlackLinksController); links nothing itself.
+  get "slack/link", to: "slack_links#show", as: :slack_link
 
   delete "stop_impersonation", to: "impersonations#destroy", as: :stop_impersonation
 
@@ -113,6 +123,7 @@ Rails.application.routes.draw do
         patch :merge
       end
 
+      get "attachments/:id", to: "tickets#attachment", as: :attachment
       resources :messages, only: :create, module: :tickets
       resources :notes, only: %i[create destroy], module: :tickets
     end
@@ -138,12 +149,14 @@ Rails.application.routes.draw do
 
   get "dashboard", to: "dashboard#index"
   get "dashboard/profile", to: "dashboard#profile", as: :dashboard_profile
+  get "dashboard/public_profile/photo", to: "dashboard#public_profile_photo", as: :dashboard_public_profile_photo
   patch "dashboard/public_profile", to: "dashboard#update_public_profile", as: :dashboard_public_profile
   patch "dashboard/staff_profile", to: "dashboard#update_staff_profile", as: :dashboard_staff_profile
   patch "dashboard/badge_redirect", to: "dashboard#update_badge_redirect", as: :dashboard_badge_redirect
   delete "dashboard/staff_profile/avatar", to: "dashboard#destroy_staff_avatar", as: :dashboard_staff_profile_avatar
   delete "dashboard/mcp_connections/:id", to: "dashboard#revoke_mcp_connection", as: :dashboard_mcp_connection
   patch "dashboard/mcp_connections/:id", to: "dashboard#update_mcp_connection", as: :update_dashboard_mcp_connection
+  delete "dashboard/sessions", to: "dashboard/sessions#destroy", as: :dashboard_sessions
   post "theme", to: "themes#update", as: :update_theme
   get "dashboard/events/:id", to: "dashboard#show", as: :dashboard_event
   get "dashboard/events/:id/google_wallet", to: "dashboard#google_wallet", as: :dashboard_google_wallet
@@ -154,6 +167,7 @@ Rails.application.routes.draw do
   post "dashboard/events/:id/documents/:custom_document_id/add", to: "dashboard#add_optional_document", as: :dashboard_add_optional_document
   delete "dashboard/events/:id/documents/:custom_document_id/add", to: "dashboard#withdraw_optional_document", as: :dashboard_withdraw_optional_document
   post "dashboard/events/:id/documents/:custom_document_id/upload", to: "dashboard#upload_physical_document", as: :dashboard_upload_physical_document
+  get "dashboard/events/:id/documents/:custom_document_id/uploads/:upload_id", to: "dashboard#physical_upload", as: :dashboard_physical_upload
   delete "dashboard/events/:id/documents/:custom_document_id/uploads/:upload_id", to: "dashboard#remove_physical_upload", as: :dashboard_remove_physical_upload
   post "dashboard/events/:id/resend_guardian_invite", to: "dashboard#resend_guardian_invite", as: :dashboard_resend_guardian_invite
   get "dashboard/events/:id/travel/edit", to: "dashboard#edit_travel", as: :dashboard_event_travel_edit
@@ -174,7 +188,10 @@ Rails.application.routes.draw do
   end
 
   # What everyone who works an event tells us about themselves (StaffProfile).
-  resource :staff_profile, only: [ :edit, :update ], path: "staff-profile", path_names: { edit: "" }
+  resource :staff_profile, only: [ :edit, :update ], path: "staff-profile", path_names: { edit: "" } do
+    patch "places/:kind/:id", action: :confirm_place, as: :place, constraints: { kind: /staff|series|volunteer/ }
+    delete "places/:kind/:id", action: :decline_place, constraints: { kind: /staff|series|volunteer/ }
+  end
 
   # Staff training: courses that award badges, which event roles can be
   # required to hold (see TrainingBadge). Open to anyone signed in, so
@@ -238,6 +255,18 @@ Rails.application.routes.draw do
     post "/complete", to: "onboarding#complete", as: :complete_onboarding
   end
 
+  # The hosted signing page for an event that runs its own registration
+  # site. The token in the path is the whole credential, like a guardian's.
+  scope "/sign/:token" do
+    get "/", to: "registration_signing#show", as: :registration_signing
+    get "/status", to: "registration_signing#status", as: :registration_signing_status
+    post "/documents/:consent_id/signed", to: "registration_signing#document_signed", as: :registration_signing_document_signed
+    post "/documents/:consent_id/upload", to: "registration_signing#upload", as: :registration_signing_upload
+    get "/documents/:consent_id/uploads/:upload_id", to: "registration_signing#physical_upload", as: :registration_signing_physical_upload
+    delete "/documents/:consent_id/uploads/:upload_id", to: "registration_signing#remove_upload", as: :registration_signing_remove_upload
+    post "/return", to: "registration_signing#finish", as: :registration_signing_finish
+  end
+
   scope "/guardian" do
     get "/invite/:token", to: "guardian_portal#show", as: :guardian_invite
     get "/portal/:token", to: "guardian_portal#show", as: :guardian_portal
@@ -255,7 +284,9 @@ Rails.application.routes.draw do
     get "/invite/:token/consents/:consent_id/status", to: "guardian_portal#signing_status", as: :guardian_portal_signing_status
     post "/invite/:token/documents/:custom_document_id/verify", to: "guardian_portal#verify_physical_document", as: :guardian_portal_verify_physical_document
     post "/invite/:token/documents/:custom_document_id/upload", to: "guardian_portal#upload_physical_document", as: :guardian_portal_upload_physical_document
+    get "/invite/:token/documents/:custom_document_id/uploads/:upload_id", to: "guardian_portal#physical_upload", as: :guardian_portal_physical_upload
     delete "/invite/:token/documents/:custom_document_id/uploads/:upload_id", to: "guardian_portal#remove_physical_upload", as: :guardian_portal_remove_physical_upload
+    post "/invite/:token/fresh_link", to: "guardian_fresh_links#create", as: :guardian_portal_fresh_link
     get "/invite/:token/expired", to: "guardian_portal#expired", as: :guardian_portal_expired
     get "/invite/:token/withdrawn", to: "guardian_portal#withdrawn", as: :guardian_portal_withdrawn
 
@@ -332,6 +363,7 @@ Rails.application.routes.draw do
           get :safeguarding
           patch :safeguarding, action: :update_safeguarding
           get :consents
+          get "consents/:consent_id/uploads/:upload_id", action: :consent_upload, as: :consent_upload
           get "consents/:consent_id/documents/:index", action: :consent_document, as: :consent_document, constraints: { index: /\d+/ }
           delete :reset_waiver
           delete :reset_freedom_waiver
@@ -365,9 +397,6 @@ Rails.application.routes.draw do
         resources :emergency_contacts, only: [ :new, :create, :edit, :update, :destroy ]
       end
       resources :incidents do
-        member do
-          post :escalate
-        end
         resources :comments, only: [ :create ], controller: "incident_comments"
       end
       resources :exports, only: [ :index, :create ]
@@ -425,8 +454,17 @@ Rails.application.routes.draw do
         end
       end
       resources :scan_contexts, except: [ :show ]
+      # Check-in readers paired to the event. Pairing one starts on the
+      # reader's own screen and is approved at /readers/pair.
+      resources :readers, only: [ :index, :edit, :update, :destroy ] do
+        member do
+          post :move
+          post :take_over
+        end
+      end
       resource :travel, only: [ :show ], controller: "travel_calendar" do
         post :dismiss_pickup
+        post :restore_pickup
       end
       resource :airport_mode, only: [ :show ], controller: "airport_mode"
       # Stays: during the event, the night before, the night after. Each is
@@ -442,6 +480,7 @@ Rails.application.routes.draw do
           post :reject, action: :reject_letter
           post :downgrade_rejection
           post :resend, action: :resend_letter
+          post :invalidate, action: :invalidate_letter
           get :letter
         end
       end
@@ -527,6 +566,7 @@ Rails.application.routes.draw do
     end
 
     resources :users, only: [ :index, :show, :new, :create, :edit, :update ] do
+      post :sign_out_everywhere, on: :member
       resource :impersonation, only: [ :create ]
       resources :passports, only: [ :create, :destroy ] do
         post :confirm, on: :member
@@ -640,7 +680,7 @@ Rails.application.routes.draw do
       post :sync_org_support_slack_channel
     end
 
-    # HQ incident inbox: public-form reports, organizer escalations and every
+    # HQ incident inbox: public-form reports, S0/S1 incident log filings and every
     # event's incident log in one place. Helpers are named after the model
     # (admin_incident_report_*) so they can't be confused with the
     # event-scoped admin_event_incident_* helpers above.
@@ -651,6 +691,8 @@ Rails.application.routes.draw do
     patch "incidents/settings", to: "incident_settings#update"
 
     get "incidents/:id", to: "incident_reports#show", as: :incident_report
+    get "incidents/:id/attachments/:attachment_id", to: "incident_reports#attachment", as: :incident_report_attachment
+    post "incidents/:id/fire_department", to: "incident_reports#escalate_to_fire_department", as: :escalate_incident_report_to_fire_department
     post "incidents/:incident_id/comments", to: "incident_report_comments#create", as: :incident_report_comments
 
     # Airtable redirects only to a registered URI, so the OAuth callback can't
@@ -669,6 +711,11 @@ Rails.application.routes.draw do
     post ":slug/integrations/airtable/connection", to: "airtable_connections#create", as: :event_airtable_connection, constraints: { slug: /[a-z0-9-]+/ }
     delete ":slug/integrations/airtable/connection", to: "airtable_connections#destroy", constraints: { slug: /[a-z0-9-]+/ }
     post ":slug/integrations/vote_event", to: "dashboard#create_vote_event", as: :event_create_vote_event, constraints: { slug: /[a-z0-9-]+/ }
+    patch ":slug/api/registration_site", to: "event_webhooks#update_site", as: :event_registration_site, constraints: { slug: /[a-z0-9-]+/ }
+    post ":slug/api/webhooks", to: "event_webhooks#create", as: :event_webhooks, constraints: { slug: /[a-z0-9-]+/ }
+    post ":slug/api/webhooks/:id/test", to: "event_webhooks#test", as: :test_event_webhook, constraints: { slug: /[a-z0-9-]+/ }
+    post ":slug/api/webhooks/:id/enable", to: "event_webhooks#enable", as: :enable_event_webhook, constraints: { slug: /[a-z0-9-]+/ }
+    delete ":slug/api/webhooks/:id", to: "event_webhooks#destroy", as: :event_webhook, constraints: { slug: /[a-z0-9-]+/ }
     post ":slug/integrations/api_tokens", to: "event_api_tokens#create", as: :event_api_tokens, constraints: { slug: /[a-z0-9-]+/ }
     post ":slug/integrations/api_tokens/:id/rotate", to: "event_api_tokens#rotate", as: :rotate_event_api_token, constraints: { slug: /[a-z0-9-]+/ }
     delete ":slug/integrations/api_tokens/:id", to: "event_api_tokens#destroy", as: :event_api_token, constraints: { slug: /[a-z0-9-]+/ }
@@ -726,6 +773,7 @@ Rails.application.routes.draw do
       post "postmark_webhooks", to: "postmark_webhooks#create"
       post "helpscout_webhooks", to: "helpscout_webhooks#create"
       post "slack/events", to: "slack_events#create"
+      post "slack/interactions", to: "slack_interactions#create"
 
       # Unauthenticated leaked-token kill switch: POST the token's own secret to
       # revoke it and notify its owner. See TokenRevocationsController.
@@ -757,7 +805,50 @@ Rails.application.routes.draw do
       # Global-admin only: who someone is and which events they run, by Slack ID.
       get "users/lookup", to: "users#lookup"
 
+      # Global-admin only: who a support ticket is from and about.
+      post "support/people/search", to: "support/people#search"
+
       resources :push_tokens, only: [ :create, :destroy ], param: :token
+
+      # Check-in readers. A reader pairs itself with the first two (no
+      # credential: it has none yet), a staff member looks its short code up
+      # with the third, and a paired reader reports in with the heartbeat.
+      # Staff manage an event's readers under events/:id/readers.
+      resources :reader_pairings, only: [ :create, :show ], param: :user_code do
+        collection do
+          post :poll
+        end
+      end
+      post "reader/heartbeat", to: "reader_heartbeats#create"
+
+      # The Registration API: a participant's own registration, for an event
+      # that runs its own registration site. The token names the registration,
+      # so no path carries an id. See docs/whitelabel.
+      scope path: "registration", module: "onboarding", as: "registration" do
+        # A browser's CORS preflight carries no token.
+        match "(*path)", to: "cors#preflight", via: :options
+
+        get "/", to: "registrations#show"
+        get "schema", to: "registrations#schema"
+        post "submit", to: "registrations#submit"
+        delete "session", to: "registrations#destroy"
+
+        resource :profile, only: [ :show, :update ] do
+          post :headshot
+        end
+        resource :travel, only: [ :show, :update ] do
+          post :um_proof
+        end
+        resource :accommodation, only: [ :show, :update ]
+        resource :health, only: [ :show, :update ], controller: "health"
+        resource :guardian, only: [ :show, :update ]
+        resource :emergency_contacts, only: [ :show, :update ]
+
+        get "documents", to: "documents#index"
+        post "documents/signing_session", to: "documents#signing_session"
+        post "documents/optional/:id", to: "documents#add_optional"
+        delete "documents/optional/:id", to: "documents#remove_optional"
+      end
 
       # Global-admin only: adds emails to the app-wide ban list.
       resources :bans, only: [ :create ]
@@ -787,6 +878,19 @@ Rails.application.routes.draw do
         # never an email address — those don't belong in a URL.
         resources :staff, only: [ :index, :create, :update, :destroy ], controller: "event_staff"
 
+        # For an event that runs its own registration site: trading a
+        # participant's Hack Club Auth sign-in for a registration token, the
+        # site's origins, and where to send status changes.
+        resources :registration_sessions, only: [ :create ]
+        resource :registration_site, only: [ :show, :update ], controller: "registration_site"
+        resources :webhook_endpoints, only: [ :index, :create, :update, :destroy ] do
+          member do
+            post :test
+            post :rotate_secret
+          end
+          resources :deliveries, only: [ :index ], controller: "webhook_deliveries"
+        end
+
         # People working the event without a role: on the roster for their
         # training, with no access to the event itself.
         resources :volunteers, only: [ :index, :create, :destroy ], controller: "event_volunteers"
@@ -806,6 +910,9 @@ Rails.application.routes.draw do
         # Public keys and cancelled registrations, for checking signed
         # check-in codes on a device (see CheckinCode).
         resource :checkin_codes, only: [ :show ]
+        # Check-in readers paired to the event. Creating one approves a
+        # pairing by the short code on the reader's screen.
+        resources :readers, only: [ :index, :create, :update, :destroy ]
         # Stays (during, before, after the event) and their rosters. A shop that
         # sells a pre/post-event night adds buyers to the roster here.
         resources :stays, only: [ :index ], controller: "rooming_stays" do

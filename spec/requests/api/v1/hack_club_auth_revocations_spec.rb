@@ -1,6 +1,8 @@
 require "rails_helper"
 
 RSpec.describe "Hack Club Auth session revoker", type: :request do
+  include Devise::Test::IntegrationHelpers
+
   let(:secret) { "test-revoker-secret" }
   let(:path) { "/api/v1/webhooks/hack_club_auth" }
   let(:headers) { { "Authorization" => "Bearer #{secret}", "Content-Type" => "application/json" } }
@@ -24,6 +26,22 @@ RSpec.describe "Hack Club Auth session revoker", type: :request do
     expect(user.oidc_claims).to eq("slack_id" => "U0EXAMPLE1")
     expect(user).not_to be_self_serve_event_creator
     expect(user).not_to be_admin
+  end
+
+  it "signs the person out everywhere, whether or not they had any groups" do
+    [ user, create(:user, email: "no-groups@example.com") ].each do |person|
+      token = MobileToken.generate_for(person).token
+      sign_in person
+      get training_path
+      expect(request.env["warden"].user(:user)).to eq(person)
+
+      post path, params: { email: person.email }.to_json, headers: headers
+
+      expect(response).to have_http_status(:no_content)
+      expect(MobileToken.find_by_token(token)).to be_nil
+      get training_path
+      expect(request.env["warden"].user(:user)).to be_nil
+    end
   end
 
   it "answers 2xx for an address nobody here has, so HCA doesn't keep retrying" do

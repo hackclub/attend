@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-const { WatchFrontier } = await import(new URL("../../app/javascript/utils/watch_frontier.js", import.meta.url))
+const { WatchFrontier } = await import(new URL("../../app/javascript/helpers/watch_frontier.js", import.meta.url))
 
 // Plays from `from` for `seconds` at `rate`, ticking every 250ms like the
 // controller does. Returns the clock afterwards.

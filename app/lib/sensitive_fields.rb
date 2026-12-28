@@ -56,6 +56,9 @@ module SensitiveFields
 
     *build("Travel", :pii, :address, %w[origin_address]),
 
+    # Links to signed files, which have phone numbers and dates of birth in them.
+    *build("Consent", :pii, :document, %w[document_url documents]),
+
     *build("User", :pii, :phone, %w[phone_number]),
 
     *build("StaffProfile", :pii, :name, %w[full_name]),
@@ -100,7 +103,7 @@ module SensitiveFields
   # become initials, everything else here is replaced outright.
   RESPONSE_KEYS = {
     initials: %w[
-      legal_name full_name preferred_name display_name participant_name
+      legal_name legal_first_name legal_last_name full_name preferred_name display_name participant_name
       guardian_name author sent_by reported_by last_updated_by assigned_to
       closed_by created_by from staff_names roommate_name occupant_name
       emergency_contact_name next_of_kin
@@ -114,11 +117,43 @@ module SensitiveFields
       date_of_birth dob
       address street_address address_line1 address_line2 mailing_address
       postal_code postcode zip zipcode city state
+      origin_address bus_departure_location bus_arrival_location other_details confirmation_code
+      carrier departure_city arrival_city train_departure_station train_arrival_station
+      roommate_preferences roommate_exclusions authorized_pickup_adults
+      high_support_notes other_instructions engagement_notes
       passport_number national_id ip_address
+      public_profile_url recipient_identifier location_address
     ]
   }.transform_values(&:freeze).freeze
 
+  # Columns holding text someone typed that can name a person or say where they
+  # live, on the records the MCP tools change. The tools keep it from anonymized
+  # connections and out of their audit rows (see TypedText). By column rather
+  # than in RESPONSE_KEYS because `notes` is also a room's or an event's.
+  TYPED_TEXT = {
+    "Medical" => %w[emergency_action_plan additional_notes],
+    "Dietary" => %w[notes],
+    "Accessibility" => %w[mobility_needs sensory_needs communication_needs religious_practices other_needs
+      neurodivergent_notes distance_limitations unavailable_times],
+    "SafeguardingInfo" => %w[authorized_pickup_adults other_instructions high_support_notes],
+    "Accommodation" => %w[gender_identity_other roommate_preferences roommate_exclusions assigned_room
+      accessibility_needs notes],
+    "Travel" => %w[carrier departure_city arrival_city train_departure_station train_arrival_station
+      bus_departure_location bus_arrival_location origin_address other_details notes]
+  }.transform_values(&:freeze).freeze
+
+  # Columns that are a working link, kept out of audit rows. The models skip them
+  # in PaperTrail as well.
+  LINK_TOKENS = {
+    "Invitation" => %w[token],
+    "VisaLetterInvitation" => %w[token]
+  }.transform_values(&:freeze).freeze
+
   class << self
+    def typed_text_names(model)
+      TYPED_TEXT.fetch(model_name_for(model), NO_NAMES)
+    end
+
     def field(model, name)
       BY_MODEL.dig(model_name_for(model), name.to_s)
     end
@@ -193,7 +228,7 @@ module SensitiveFields
     def redacted_audit_names(record)
       encrypted = Array(record.class.try(:encrypted_attributes)).map(&:to_s)
       pii = BY_MODEL.fetch(record.class.name, {}).values.select(&:pii?).map(&:name)
-      (encrypted | pii).to_set
+      (encrypted | pii | LINK_TOKENS.fetch(record.class.name, NO_NAMES)).to_set
     end
 
     def deep_redact(value, hidden)

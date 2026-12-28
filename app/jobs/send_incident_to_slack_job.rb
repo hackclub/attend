@@ -8,7 +8,7 @@ class SendIncidentToSlackJob < ApplicationJob
     sent_by = User.find(sent_by_user_id)
 
     blocks = build_slack_blocks(incident, sent_by)
-    text = "Conduct Report: #{incident.summary.presence || 'No summary'}"
+    text = "#{heading(incident)}: #{InlineMarkup.escape(incident.summary.presence || 'No summary')}"
 
     result = SlackService.new.send_to_channel(
       channel_id: CONDUCT_CHANNEL_ID,
@@ -21,13 +21,19 @@ class SendIncidentToSlackJob < ApplicationJob
 
   private
 
+  # HQ staff can send any incident to the fire department, not only conduct
+  # ones, so a medical one says so.
+  def heading(incident)
+    incident.medical? ? "Medical Incident" : "Conduct Report"
+  end
+
   def build_slack_blocks(incident, sent_by)
     participant_lines = incident.incident_participants.includes(participant_event: :participant).map do |ip|
       participant = ip.participant_event.participant
       participant_event = ip.participant_event
       slack_id = participant_event.slack_user_id.presence || participant.slack_user_id
-      name = participant.preferred_name.presence || participant.legal_first_name
-      email = participant.email
+      name = InlineMarkup.escape(participant.preferred_name.presence || participant.legal_first_name)
+      email = InlineMarkup.escape(participant.email)
 
       if slack_id.present?
         "<@#{slack_id}> ✉️ <mailto:#{email}|#{email}>"
@@ -45,7 +51,7 @@ class SendIncidentToSlackJob < ApplicationJob
         type: "header",
         text: {
           type: "plain_text",
-          text: "🚨 Conduct Report",
+          text: "🚨 #{heading(incident)}",
           emoji: true
         }
       },
@@ -54,7 +60,7 @@ class SendIncidentToSlackJob < ApplicationJob
         fields: [
           {
             type: "mrkdwn",
-            text: "*Event:*\n#{incident.event.name}"
+            text: "*Event:*\n#{InlineMarkup.escape(incident.event.name)}"
           },
           {
             type: "mrkdwn",
@@ -79,7 +85,7 @@ class SendIncidentToSlackJob < ApplicationJob
           },
           {
             type: "mrkdwn",
-            text: "*Location:*\n#{incident.location.presence || 'Not specified'}"
+            text: "*Location:*\n#{InlineMarkup.escape_within(incident.location.presence || 'Not specified', 1_900)}"
           }
         ]
       },
@@ -94,21 +100,21 @@ class SendIncidentToSlackJob < ApplicationJob
         type: "section",
         text: {
           type: "mrkdwn",
-          text: "*Summary:*\n#{incident.summary.presence || 'No summary provided'}"
+          text: "*Summary:*\n#{InlineMarkup.escape_within(incident.summary.presence || 'No summary provided', 2_900)}"
         }
       },
       {
         type: "section",
         text: {
           type: "mrkdwn",
-          text: "*Details:*\n#{truncate_text(incident.details.presence || 'No details provided', 2900)}"
+          text: "*Details:*\n#{InlineMarkup.escape_within(incident.details.presence || 'No details provided', 2_900)}"
         }
       },
       {
         type: "section",
         text: {
           type: "mrkdwn",
-          text: "*Actions Taken:*\n#{truncate_text(incident.actions_taken.presence || 'No actions recorded yet', 2900)}"
+          text: "*Actions Taken:*\n#{InlineMarkup.escape_within(incident.actions_taken.presence || 'No actions recorded yet', 2_900)}"
         }
       },
       {
@@ -139,13 +145,7 @@ class SendIncidentToSlackJob < ApplicationJob
     if slack_id.present?
       "<@#{slack_id}>"
     else
-      user.display_name_or_fallback
+      InlineMarkup.escape(user.display_name_or_fallback)
     end
-  end
-
-  def truncate_text(text, max_length)
-    return text if text.length <= max_length
-
-    "#{text[0, max_length - 3]}..."
   end
 end

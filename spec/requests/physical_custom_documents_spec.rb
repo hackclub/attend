@@ -336,10 +336,40 @@ RSpec.describe "Physical custom documents", type: :request do
       expect(response.body).to include("Check it below, then confirm")
 
       post guardian_portal_verify_physical_document_path(token: token, custom_document_id: doc.id),
-        params: { confirm_accurate: "1" }
+        params: { confirm_accurate: "1", reviewed_upload_ids: reviewed_upload_ids }
 
       expect(consent.reload).to be_signed
       expect(consent.guardian_signed_at).to be_present
+    end
+
+    # What the review page in the last response would send back.
+    def reviewed_upload_ids
+      Nokogiri::HTML(response.body).css("input[name='reviewed_upload_ids[]']").map { |input| input["value"] }
+    end
+
+    it "asks for a fresh review when the files changed after the guardian opened the page" do
+      doc = create(:custom_document, :physical, :dual_signer, event: event)
+      consent = create(:consent, participant_event: participant_event, consent_type: :custom_document,
+        custom_document: doc, status: :sent, participant_signed_at: Time.current, pending_on: "guardian")
+      consent.physical_uploads.attach(io: StringIO.new(jpeg_bytes), filename: "reviewed.jpg", content_type: "image/jpeg")
+      review_path = guardian_portal_custom_document_path(token: token, custom_document_id: doc.id)
+      verify_path = guardian_portal_verify_physical_document_path(token: token, custom_document_id: doc.id)
+
+      get review_path
+      ids = reviewed_upload_ids
+      consent.physical_uploads.attachments.first.purge
+      consent.reload.physical_uploads.attach(io: StringIO.new(jpeg_bytes), filename: "swapped.jpg", content_type: "image/jpeg")
+
+      post verify_path, params: { confirm_accurate: "1", reviewed_upload_ids: ids }
+
+      expect(response).to redirect_to(review_path)
+      expect(flash[:alert]).to include("review it again")
+      expect(consent.reload).not_to be_signed
+
+      follow_redirect!
+      post verify_path, params: { confirm_accurate: "1", reviewed_upload_ids: reviewed_upload_ids }
+
+      expect(consent.reload).to be_signed
     end
 
     it "refuses to confirm without the checkbox" do
@@ -409,6 +439,8 @@ RSpec.describe "Physical custom documents", type: :request do
 
       get guardian_portal_custom_document_path(token: token, custom_document_id: doc.id)
       expect(response.body).to include("Remove")
+      # Turbo is off on portal pages, but shows this button's confirmation.
+      expect(Nokogiri::HTML(response.body).at_css("[data-turbo-confirm]").ancestors("form").first["data-turbo"]).to eq("true")
 
       delete guardian_portal_remove_physical_upload_path(token: token, custom_document_id: doc.id, upload_id: upload.id)
 
@@ -418,17 +450,23 @@ RSpec.describe "Physical custom documents", type: :request do
       expect(consent.status).to eq("pending")
     end
 
-    it "serves HEIC uploads through a JPEG variant on the review page" do
+    it "shows a HEIC upload on the review page as a JPEG" do
       doc = create(:custom_document, :physical, :dual_signer, event: event)
       consent = create(:consent, participant_event: participant_event, consent_type: :custom_document,
         custom_document: doc, status: :sent, participant_signed_at: Time.current, pending_on: "guardian")
-      # Direct attach skips the controller's byte sniffing, so a stand-in body is fine.
-      consent.physical_uploads.attach(io: StringIO.new("fake-heic-bytes"), filename: "signed.heic", content_type: "image/heic")
+      # Not every libvips build reads HEIC, so another photo stands in. Direct
+      # attach skips the controller's byte sniffing.
+      consent.physical_uploads.attach(io: file_fixture("headshot.png").open, filename: "signed.heic", content_type: "image/heic", identify: false)
+      upload_path = guardian_portal_physical_upload_path(token: token, custom_document_id: doc.id, upload_id: consent.physical_uploads.first.id)
 
       get guardian_portal_custom_document_path(token: token, custom_document_id: doc.id)
+      expect(response.body).to include(upload_path)
+      expect(response.body).not_to include("signed.heic")
 
+      get upload_path
       expect(response).to have_http_status(:ok)
-      expect(response.body).to include("/rails/active_storage/representations/")
+      expect(response.media_type).to eq("image/jpeg")
+      expect(response.body.b).to start_with("\xFF\xD8\xFF".b)
     end
 
     it "completes the participant when guardian confirmation is the last blocker" do
@@ -443,7 +481,7 @@ RSpec.describe "Physical custom documents", type: :request do
       consent.physical_uploads.attach(io: StringIO.new("fake-jpeg-bytes"), filename: "signed.jpg", content_type: "image/jpeg")
 
       post guardian_portal_verify_physical_document_path(token: token, custom_document_id: doc.id),
-        params: { confirm_accurate: "1" }
+        params: { confirm_accurate: "1", reviewed_upload_ids: consent.physical_uploads.attachments.map(&:id) }
 
       expect(participant_event.reload).to be_complete
     end

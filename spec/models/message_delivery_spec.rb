@@ -59,4 +59,39 @@ RSpec.describe MessageDelivery do
       expect(described_class.new(catch_up: true)).to be_catch_up
     end
   end
+
+  describe "#recipient_identifier_for" do
+    let(:guardian) { create(:guardian, email: "made-up-guardian@example.com") }
+
+    it "withholds every guardian channel without PII access" do
+      %w[email sms slack].each do |channel|
+        delivery = described_class.new(guardian: guardian, channel: channel, recipient_email: guardian.email,
+          recipient_phone: "+12025550100", recipient_slack_id: "U123")
+
+        expect(delivery).to be_contact_restricted
+        expect(delivery.recipient_identifier_for(show_pii: false)).to be_nil
+        expect(delivery.recipient_identifier_for(show_pii: true)).to be_present
+      end
+    end
+
+    it "withholds an attendee's phone number but not their email" do
+      participant_event = build(:participant_event)
+      sms = described_class.new(participant_event: participant_event, channel: "sms", recipient_phone: "+12025550100")
+      email = described_class.new(participant_event: participant_event, channel: "email", recipient_email: "p@example.com")
+
+      expect(sms.recipient_identifier_for(show_pii: false)).to be_nil
+      expect(email.recipient_identifier_for(show_pii: false)).to eq("p@example.com")
+    end
+  end
+
+  describe "#error_message_for" do
+    it "scrubs a restricted recipient's details out of the error" do
+      guardian = create(:guardian, email: "made-up-guardian@example.com")
+      delivery = described_class.new(guardian: guardian, channel: "email", recipient_email: guardian.email,
+        error_message: "Address made-up-guardian@example.com is inactive")
+
+      expect(delivery.error_message_for(show_pii: false)).to eq("Address [hidden] is inactive")
+      expect(delivery.error_message_for(show_pii: true)).to eq("Address made-up-guardian@example.com is inactive")
+    end
+  end
 end

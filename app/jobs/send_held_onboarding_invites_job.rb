@@ -23,7 +23,9 @@ class SendHeldOnboardingInvitesJob < ApplicationJob
     Rails.logger.info("[SendHeldOnboardingInvitesJob] Sending #{held.size} held invitations for event #{event.id}")
     return if held.empty?
 
-    participants = Participant.where("LOWER(email) IN (?)", held.map(&:email)).index_by { |p| p.email.downcase }
+    participants = event.participants.where("LOWER(participants.email) IN (?)", held.map(&:email)).index_by { |p| p.email.downcase }
+    # Any record with the address will do: a bounce is about the inbox.
+    undeliverable = Participant.where("LOWER(email) IN (?)", held.map(&:email)).select(&:email_undeliverable?).to_set { |p| p.email.downcase }
 
     sent = 0
     held.each do |invitation|
@@ -31,7 +33,7 @@ class SendHeldOnboardingInvitesJob < ApplicationJob
 
       # Postmark suppresses hard-bounced addresses; sending just raises
       # InactiveRecipientError. Needs the email corrected in admin first.
-      if participant&.email_undeliverable?
+      if undeliverable.include?(invitation.email)
         Rails.logger.warn("[SendHeldOnboardingInvitesJob] Skipping invitation #{invitation.id}: email is undeliverable")
         next
       end

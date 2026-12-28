@@ -1,0 +1,12 @@
+<%# Someone added the signed-in person to an event or series and they haven't
+    confirmed it, so its organizers only see their email (AwaitsAcceptance). %>
+<div class="cs-alert cs-alert-warning mb-5" role="alert" data-testid="places-to-confirm-banner">
+  <%= cs_status_icon(:warning) %>
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 w-full">
+    <div>
+      <p class="cs-alert-title">Confirm where you're working</p>
+      <p>You were added by email. Until you confirm, the other organizers can't see your name, phone number or training.</p>
+    </div>
+    <%= link_to "Review", edit_staff_profile_path, class: "cs-btn self-start sm:self-auto whitespace-nowrap" %>
+  </div>
+</div>

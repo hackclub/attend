@@ -17,11 +17,11 @@
       <div class="flex flex-wrap gap-2 mb-2">
         <% message.media.each do |attachment| %>
           <% if attachment.content_type&.start_with?("image/") %>
-            <%= link_to rails_blob_path(attachment, disposition: "inline"), target: "_blank", class: "block" do %>
-              <%= image_tag rails_blob_path(attachment), class: "max-w-full rounded max-h-48 object-contain" %>
+            <%= link_to support_ticket_attachment_path(message.ticket_id, attachment), target: "_blank", class: "block" do %>
+              <%= image_tag support_ticket_attachment_path(message.ticket_id, attachment), class: "max-w-full rounded max-h-48 object-contain" %>
             <% end %>
           <% else %>
-            <%= link_to rails_blob_path(attachment, disposition: "attachment"), class: "text-sm underline #{message.inbound? ? 'text-blue-600' : 'text-blue-200'}" do %>
+            <%= link_to support_ticket_attachment_path(message.ticket_id, attachment), class: "text-sm underline #{message.inbound? ? 'text-blue-600' : 'text-blue-200'}" do %>
               📎 <%= attachment.filename %>
             <% end %>
           <% end %>

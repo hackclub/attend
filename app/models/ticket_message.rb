@@ -27,10 +27,21 @@ class TicketMessage < ApplicationRecord
   validates :channel, presence: true
   validates :body, presence: true
 
+  # Leaves out automated texts that aren't for support staff to read. They are
+  # no longer added to tickets, but older threads can still hold some.
+  scope :for_support, -> {
+    where.not("ticket_messages.automated AND COALESCE(ticket_messages.raw_payload->>'source', '') IN (?)",
+              AutomatedSmsLog::KEPT_FROM_SUPPORT_SOURCES)
+  }
+
   # Short label for where an automated message came from (e.g. "Broadcast
-  # message", "Incident reports"), stored when the message is recorded.
+  # message"), stored when the message is recorded.
   def automated_source
     raw_payload&.dig("source")
+  end
+
+  def kept_from_support?
+    automated? && AutomatedSmsLog::KEPT_FROM_SUPPORT_SOURCES.include?(automated_source)
   end
 
   after_create_commit :broadcast_message
@@ -51,15 +62,12 @@ class TicketMessage < ApplicationRecord
       locals: { message: self }
     )
 
-    broadcast_replace_to(
-      :tickets_index,
-      target: "ticket_#{ticket.id}",
-      partial: "support/tickets/ticket_row",
-      locals: { ticket: ticket.reload }
-    )
+    SupportInboxChannel.announce(ticket.reload, "updated")
   end
 
   def broadcast_status_update
+    return if kept_from_support?
+
     broadcast_replace_to(
       ticket,
       :messages,
@@ -76,10 +84,10 @@ class TicketMessage < ApplicationRecord
   end
 
   def notify_assigned_user
-    return unless ticket.assigned_to.present?
+    return unless (assignee = ticket.notifiable_assignee)
 
     broadcast_append_to(
-      "user_#{ticket.assigned_to.id}_notifications",
+      "user_#{assignee.id}_notifications",
       target: "user_notifications",
       partial: "support/tickets/notification",
       locals: { ticket: ticket }

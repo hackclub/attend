@@ -31,6 +31,19 @@ RSpec.describe "Registration corrections", type: :request do
     expect(participant.versions.last.whodunnit).to eq(owner.id.to_s)
   end
 
+  it "keeps the email from the participant's Hack Club account" do
+    email = participant.email
+
+    patch dashboard_event_correction_path(participant_event, section: "contact"), params: {
+      participant: { preferred_name: "After", email: "someone.else@example.com" }
+    }
+
+    expect(participant.reload).to have_attributes(preferred_name: "After", email: email)
+
+    get edit_dashboard_event_correction_path(participant_event, section: "contact")
+    expect(Nokogiri::HTML(response.body).at_css("[name='participant[email]']")).to have_attribute("disabled")
+  end
+
   it "creates an identity request without changing signed identity" do
     staff = create(:user)
     create(:event_role_assignment, event: event, user: staff, role: :event_admin)

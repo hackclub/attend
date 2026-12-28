@@ -26,8 +26,12 @@ module Mcp
     EMAIL_PATTERN = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i
     # Seven or more digits with optional separators, not glued to a word (so
     # flight codes like AA1234 and ids survive). Deliberately loose: a false
-    # positive costs a redacted number in free text, a miss leaks one.
-    PHONE_PATTERN = /(?<![\w.])\+?\d[\d\s().-]{5,}\d(?![\w.])/
+    # positive costs a redacted number in free text, a miss leaks one. A full
+    # stop next to it only counts as part of the number when a digit follows on.
+    PHONE_PATTERN = /(?<!\w)(?<!\d\.)\+?\d[\d\s().-]{5,}\d(?!\w|\.\d)/
+    # Our record ids. Random hex can hold a run of digits that passes for a phone
+    # number, and an agent needs the id whole to look the record up again.
+    ID_PATTERN = /\b\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\b/
     INITIALS_PATTERN = /\A(?:\p{Lu}\.)+\z/
 
     class << self
@@ -73,7 +77,7 @@ module Mcp
       end
 
       def scrub(text)
-        text.gsub(EMAIL_PATTERN, REDACTED).gsub(PHONE_PATTERN, REDACTED)
+        text.gsub(EMAIL_PATTERN, REDACTED).gsub(/(#{ID_PATTERN})|#{PHONE_PATTERN}/o) { $1 || REDACTED }
       end
 
       def name_key?(key) = key.present? && NAME_KEYS.include?(key.to_s)

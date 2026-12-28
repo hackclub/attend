@@ -61,6 +61,20 @@ RSpec.describe SingleDeliveryJob do
     end
   end
 
+  describe "while email is paused for the event" do
+    it "fails email deliveries without sending them" do
+      event.update!(emails_paused: true)
+      allow(MessageMailer).to receive(:broadcast)
+      delivery = delivery!
+
+      described_class.perform_now(delivery_id: delivery.id)
+
+      expect(MessageMailer).not_to have_received(:broadcast)
+      expect(delivery.reload).to be_failed
+      expect(delivery.error_message).to eq("Email is paused for this event")
+    end
+  end
+
   describe "settling the message" do
     it "completes the message when every delivery is done, even with some failures" do
       good = delivery!

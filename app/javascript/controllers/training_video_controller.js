@@ -1,5 +1,5 @@
 import { Controller } from "@hotwired/stimulus"
-import { WatchFrontier, MAX_RATE, END_TOLERANCE } from "utils/watch_frontier"
+import { WatchFrontier, MAX_RATE, END_TOLERANCE } from "helpers/watch_frontier"
 
 // Plays a training lesson's video without letting the learner skip ahead.
 // Seeking back is fine; seeking past the furthest point genuinely watched
@@ -141,12 +141,13 @@ export default class extends Controller {
 
   setupFile() {
     const video = this.playerTarget
-    const sync = () => { if (video.duration && isFinite(video.duration)) this.duration = video.duration }
-    video.addEventListener("loadedmetadata", () => {
-      sync()
+    const resume = () => {
+      if (video.duration && isFinite(video.duration)) this.duration = video.duration
       if (this.furthest > 0) video.currentTime = this.furthest
-    })
-    sync()
+    }
+    video.addEventListener("loadedmetadata", resume)
+    // The controller loads after the page, so the metadata may already be in.
+    if (video.readyState >= HTMLMediaElement.HAVE_METADATA) resume()
 
     this.state = () => ({ position: video.currentTime, playing: !video.paused && !video.seeking && !video.ended, rate: video.playbackRate })
     this.seekTo = (seconds) => { video.currentTime = seconds }

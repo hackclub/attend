@@ -11,8 +11,8 @@
     <div class="cs-header-text">
       <h1 class="cs-h1">Incidents</h1>
       <p class="cs-description">
-        Reports to HQ come from the public form at <code class="font-mono">/incident</code> and from organizers escalating an event incident.
-        Event incident logs are what organizers record for their own team.
+        Reports to HQ come from the public form at <code class="font-mono">/incident</code> and from every S0 or S1 entry in an event incident log.
+        Event incident logs are what organizers record for their own team. Only HQ staff can escalate a report to the fire department channel.
       </p>
       <%= render "shared/incident_level_legend" %>
     </div>
@@ -84,9 +84,12 @@
                     </td>
                     <td class="whitespace-nowrap">
                       <% if report.incident %>
-                        <%= link_to "Escalated from event log", admin_event_incident_path(report.incident.event, report.incident), class: "cs-link" %>
+                        <%= link_to "Event incident log", admin_event_incident_path(report.incident.event, report.incident), class: "cs-link" %>
                       <% else %>
                         <span class="cs-muted">Public form</span>
+                      <% end %>
+                      <% if report.fire_department_escalated? %>
+                        <span class="block cs-small cs-muted">Sent to fire department</span>
                       <% end %>
                     </td>
                     <td class="whitespace-nowrap text-right">
@@ -151,7 +154,7 @@
                   <td><%= incident_status(incident.status) %></td>
                   <td class="whitespace-nowrap"><%= incident.reported_by.display_name_or_fallback %></td>
                   <td class="whitespace-nowrap">
-                    <% if incident.escalated? %>
+                    <% if incident.filed_with_hq? %>
                       <%= link_to admin_incident_report_path(incident.hq_report), class: "cs-link" do %><%= incident_status(incident.hq_report.status) %><% end %>
                     <% else %>
                       <span class="cs-muted">—</span>

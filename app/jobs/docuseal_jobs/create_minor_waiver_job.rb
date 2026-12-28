@@ -28,6 +28,8 @@ module DocusealJobs
 
       # Fetch template to get correct role and field names (varies by template)
       template = client.get_template(template_id)
+      return fail_foreign_template!(consent, template_id) if foreign_template?(template, consent)
+
       Rails.logger.info("DocuSeal template response keys: #{template.keys}")
       Rails.logger.info("DocuSeal template fields raw: #{template['fields'].inspect}")
       submitter_roles = template["submitters"]&.map { |s| s["name"] } || []

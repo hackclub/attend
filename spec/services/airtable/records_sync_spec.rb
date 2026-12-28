@@ -149,7 +149,8 @@ RSpec.describe Airtable::RecordsSync do
   it "syncs real participants end to end through SyncService" do
     event.update_columns(airtable_sync_table_id: "tblOurs")
     event.create_airtable_connection!(access_token: "fictional-access", refresh_token: "fictional-refresh",
-      access_token_expires_at: 1.hour.from_now, refresh_token_expires_at: 60.days.from_now)
+      access_token_expires_at: 1.hour.from_now, refresh_token_expires_at: 60.days.from_now,
+      connected_by: create(:user, global_role: "global_admin"))
     kept = create(:participant_event, event: event)
     departed_id = SecureRandom.uuid
     allow_any_instance_of(described_class).to receive(:sleep)

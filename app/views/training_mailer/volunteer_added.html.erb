@@ -9,6 +9,13 @@
   <strong><%= @event.name %></strong>.
 </p>
 
+<% if @confirm_url %>
+  <p>
+    Please confirm you're volunteering, or say you're not: <%= link_to @confirm_url, @confirm_url %>.
+    Until you do, the organizers can only see your email address.
+  </p>
+<% end %>
+
 <% if @badges.any? %>
   <p>
     Everyone working at a Hack Club event needs to complete our safeguarding training first.

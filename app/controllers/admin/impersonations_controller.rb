@@ -12,12 +12,16 @@ module Admin
 
       # Store values before sign_in, as Devise resets session to prevent fixation attacks
       impersonator_id = current_user.id
+      impersonator_session_version = current_user.session_version
+      impersonator_signed_in_at = SessionLifetime.signed_in_at(request.env["warden"], current_user).to_i
       started_at = Time.current.to_i
 
       sign_in(:user, @user)
 
       # Restore impersonation data after session reset
       session[:impersonator_user_id] = impersonator_id
+      session[:impersonator_session_version] = impersonator_session_version
+      session[:impersonator_signed_in_at] = impersonator_signed_in_at
       session[:impersonation_started_at] = started_at
 
       Rails.logger.info("[Security] Impersonation started: admin=#{impersonator_id} target=#{@user.id} ip=#{request.remote_ip}")

@@ -7,6 +7,8 @@ module Api
     class CheckinCodesController < BaseController
       before_action :set_event
       before_action :require_event_access
+      # A check-in reader checks tickets offline too, for its own event.
+      allows_reader only: :show
 
       def show
         render json: {
@@ -23,6 +25,8 @@ module Api
       end
 
       def require_event_access
+        return require_reader_event!(@event) if current_reader
+
         require_event_access!(@event)
       end
     end

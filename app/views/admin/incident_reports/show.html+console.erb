@@ -13,11 +13,51 @@
     </div>
   </div>
 
-  <% if @incident_report.escalated? && @incident_report.incident %>
+  <% if @incident_report.from_incident_log? && @incident_report.incident %>
     <div class="cs-alert">
       <%= cs_status_icon(:info) %>
-      <p>Escalated by an organizer from the <%= link_to "#{@incident_report.incident.event.name} incident log", admin_event_incident_path(@incident_report.incident.event, @incident_report.incident), class: "cs-link" %>. The event team sees this report's status, not its comments.</p>
+      <p>Filed from the <%= link_to "#{@incident_report.incident.event.name} incident log", admin_event_incident_path(@incident_report.incident.event, @incident_report.incident), class: "cs-link" %>. The event team sees this report's status, not its comments.</p>
     </div>
+  <% end %>
+
+  <% if policy(@incident_report).escalate_to_fire_department? %>
+    <% if @incident_report.fire_department_escalated? %>
+      <div class="cs-alert">
+        <%= cs_status_icon(:info) %>
+        <p>
+          Escalated to the fire department
+          <% if @incident_report.fire_department_escalated_at %>
+            <%= cs_absolute_time_tag(@incident_report.fire_department_escalated_at) %>
+            <% if @incident_report.fire_department_escalated_by %>by <%= @incident_report.fire_department_escalated_by.display_name_or_fallback %><% end %>
+          <% end %>.
+        </p>
+      </div>
+    <% else %>
+      <details class="cs-expandable cs-expandable-container">
+        <summary>
+          <span class="flex flex-col gap-0.5 min-w-0">
+            <span>Escalate to the fire department</span>
+            <span class="cs-description font-normal">Posts this report to the Firehouse Slack channel. Only HQ staff can do this.</span>
+          </span>
+          <span class="cs-btn ml-auto shrink-0" aria-hidden="true">Escalate…</span>
+        </summary>
+        <div class="cs-expandable-content">
+          <%= form_with url: admin_escalate_incident_report_to_fire_department_path(@incident_report), method: :post, local: true, class: "cs-stack",
+                data: { turbo_confirm: "Post this report to the fire department channel?" } do %>
+            <p class="cs-small cs-muted">
+              <% if @incident_report.incident %>
+                The channel gets the event incident log entry: its summary, details, actions taken and the people involved. Replies in the thread show up in the event team's log.
+              <% else %>
+                The channel gets the event, level, type, status and summary, with a link back here. The reporter's details and the full report stay on Attend.
+              <% end %>
+            </p>
+            <div class="flex justify-end">
+              <button type="submit" class="cs-btn cs-btn-primary">Escalate to fire department</button>
+            </div>
+          <% end %>
+        </div>
+      </details>
+    <% end %>
   <% end %>
 
   <% if @incident_report.emergency? && @incident_report.acknowledger_names.any? %>
@@ -63,7 +103,7 @@
               <ul class="space-y-1">
                 <% @incident_report.attachments.each do |attachment| %>
                   <li>
-                    <%= link_to rails_blob_path(attachment, disposition: "attachment"), class: "cs-link" do %>
+                    <%= link_to admin_incident_report_attachment_path(@incident_report, attachment), class: "cs-link" do %>
                       <%= attachment.filename %>
                     <% end %>
                     <span class="cs-small cs-muted">(<%= number_to_human_size(attachment.byte_size) %>)</span>
@@ -138,7 +178,7 @@
       <% else %>
         <ol class="cs-steps">
           <% timeline_items.each do |entry| %>
-            <% if entry[:type] == :comment && entry[:item].source == "phone" %>
+            <% if entry[:type] == :comment && entry[:item].source.in?(%w[phone fire_department]) %>
               <% comment = entry[:item] %>
               <li>
                 <%= incident_step_icon(:info) %>
@@ -167,7 +207,7 @@
                     <ul class="mt-2 space-y-1 text-sm">
                       <% comment.attachments.each do |attachment| %>
                         <li>
-                          <%= link_to rails_blob_path(attachment, disposition: "attachment"), class: "cs-link" do %>
+                          <%= link_to admin_incident_report_attachment_path(@incident_report, attachment), class: "cs-link" do %>
                             <%= attachment.filename %>
                           <% end %>
                           <span class="cs-small cs-muted">(<%= number_to_human_size(attachment.byte_size) %>)</span>

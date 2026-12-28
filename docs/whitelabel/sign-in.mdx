@@ -1,0 +1,106 @@
+---
+title: "Sign participants in"
+description: "Trade a Hack Club Auth sign-in for a registration token."
+---
+
+Attend doesn't take your site's word for who someone is. Your site signs the
+participant in with Hack Club Auth, and Attend asks Hack Club Auth who the
+resulting access token belongs to.
+
+## 1. Sign in with Hack Club Auth
+
+Run a standard OAuth 2.0 authorization code flow against your own Hack Club
+Auth client.
+
+```
+GET https://auth.hackclub.com/oauth/authorize
+  ?client_id=YOUR_CLIENT_ID
+  &redirect_uri=https://register.example.com/auth/callback
+  &response_type=code
+  &scope=openid%20profile%20email
+  &state=RANDOM_VALUE
+```
+
+On your callback, check `state`, then exchange the code on your server:
+
+```bash
+curl -X POST https://auth.hackclub.com/oauth/token \
+  -d grant_type=authorization_code \
+  -d code="$CODE" \
+  -d redirect_uri=https://register.example.com/auth/callback \
+  -d client_id="$HCA_CLIENT_ID" \
+  -d client_secret="$HCA_CLIENT_SECRET"
+```
+
+The response has an `access_token`. The `email` scope is required: without it
+Attend answers `hack_club_email_missing`.
+
+## 2. Start a registration session
+
+From your server, send that access token with your event API key:
+
+```bash
+curl -X POST https://attend.hackclub.com/api/v1/events/$EVENT_SLUG/registration_sessions \
+  -H "Authorization: Bearer $ATTEND_EVENT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"hack_club_access_token":"'"$ACCESS_TOKEN"'","register":true}'
+```
+
+```json
+{
+  "token": "attr_3q2-7wEXAMPLE",
+  "expires_at": "2026-10-01T16:00:00Z",
+  "registration": { "id": "…", "status": "in_progress", "next_action": "complete_sections" }
+}
+```
+
+Give `token` to the participant's browser. Keep `registration.id`: webhooks
+identify registrations by it.
+
+### Who gets in
+
+- Someone the event **invited or imported** gets the registration the event
+  already made for them.
+- Someone with **no invitation** is refused with `404 not_invited`, unless you
+  send `register: true`. Send it when your site is open to anyone who signs
+  in; leave it out when registration is invitation-only.
+- Calling again for the same person returns the same registration. Call it on
+  every sign-in.
+
+### When it says no
+
+| Status | `code` | What to tell the participant |
+| --- | --- | --- |
+| 401 | `hack_club_token_invalid` | Sign in again. |
+| 403 | `banned` | They can't register. Don't say more than the `error` text. |
+| 403 | `held` | Registration isn't open yet. |
+| 403 | `inactive` | Their registration was withdrawn. They should contact the organizers. |
+| 404 | `not_invited` | They don't have an invitation. |
+| 409 | `account_mismatch` | Their email is tied to a different Hack Club account. They should contact the organizers. |
+| 422 | `hack_club_email_missing` | A bug on your side: ask for the `email` scope. |
+| 503 | `hack_club_auth_unavailable` | Try again in a moment. |
+
+## 3. Use the token
+
+Send it as a bearer token on every Registration call:
+
+```js
+const response = await fetch("https://attend.hackclub.com/api/v1/registration", {
+  headers: { Authorization: `Bearer ${token}` },
+});
+```
+
+The token lasts 2 hours. When a call answers `401 unauthorized`, send the
+participant through sign-in again; nothing they saved is lost. To sign them
+out, call `DELETE /registration/session`.
+
+Store the token in memory or in an `HttpOnly` cookie your server reads. If you
+keep it server-side, call the Registration endpoints from your server instead:
+the API works the same without a browser.
+
+## Adding people ahead of time
+
+To put someone on the roster before they sign in, use
+`POST /events/{event_id}/participants`. Send `send_invitation: false` so Attend
+doesn't email them a link to its own form, and send your own announcement with
+a link to your site.

@@ -58,6 +58,15 @@ module Docuseal
       "attend_event_#{event.id}_#{template_type}"
     end
 
+    # Whether Attend cloned this template (a DocuSeal API response) for some
+    # other event. Every event shares one DocuSeal key, so a template id typed
+    # in for this one can open another's. A template Attend didn't clone
+    # carries no such mark and could be anybody's.
+    def self.made_for_another_event?(template, event)
+      event_id = template["external_id"].to_s[/\Aattend_event_(\h{8}-\h{4}-\h{4}-\h{4}-\h{12})_/, 1]
+      event_id.present? && event_id != event.id
+    end
+
     def initialize(event)
       @event = event
     end

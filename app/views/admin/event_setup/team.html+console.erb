@@ -25,7 +25,7 @@
                     <% if assignment.inherited_from_series? %>
                       <span title="Series <%= assignment.series_role %>s act as event admins on every event in the series. Manage them from the series members page."><%= cs_status(:info, "Inherited from series") %></span>
                     <% else %>
-                      <%= button_to "Remove", admin_event_setup_team_member_path(@event, assignment), method: :delete, class: "cs-btn cs-btn-link", form: { data: { turbo_confirm: "Remove #{assignment.user.email} from #{@event.name}?" } } %>
+                      <%= button_to "Remove", admin_event_setup_team_member_path(@event, assignment), method: :delete, class: "cs-btn cs-btn-link", form: { data: { turbo_confirm: "Remove #{assignment.user.email} from #{@event.name}? If they were an event admin, API keys they issued for it stop working." } } %>
                     <% end %>
                   </td>
                 </tr>

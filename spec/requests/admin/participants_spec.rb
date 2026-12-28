@@ -177,6 +177,65 @@ RSpec.describe "Admin::Participants", type: :request do
     end
   end
 
+  describe "POST invite_to_slack_channel" do
+    let(:slack_service) { instance_double(SlackService, invite_to_channel: { success: true }) }
+    let(:participant_event) do
+      create(:participant_event, event: event, status: :complete, participant: create(:participant, slack_user_id: "U1"))
+    end
+
+    before do
+      event.update!(slack_channel_id: "C123")
+      allow(SlackService).to receive(:new).and_return(slack_service)
+      sign_in global_admin
+    end
+
+    it "adds someone whose registration is complete" do
+      post invite_to_slack_channel_admin_event_participant_path(event, participant_event)
+
+      expect(slack_service).to have_received(:invite_to_channel).with(channel_id: "C123", user_id: "U1")
+    end
+
+    context "when the person has been banned since" do
+      before do
+        participant_event
+        create(:ban, email: participant_event.participant.email)
+      end
+
+      it "asks for a deliberate second step" do
+        post invite_to_slack_channel_admin_event_participant_path(event, participant_event)
+        expect(slack_service).not_to have_received(:invite_to_channel)
+        expect(flash[:alert]).to include("is banned from events")
+
+        get admin_event_participant_path(event, participant_event)
+        expect(response.body).to include("Invite to channel anyway")
+
+        post invite_to_slack_channel_admin_event_participant_path(event, participant_event), params: { include_banned: "1" }
+        expect(slack_service).to have_received(:invite_to_channel).once
+      end
+
+      it "doesn't leave it to limited staff" do
+        limited = create(:user)
+        create(:event_role_assignment, user: limited, event: event, role: :limited)
+        sign_in limited
+
+        post invite_to_slack_channel_admin_event_participant_path(event, participant_event), params: { include_banned: "1" }
+
+        expect(slack_service).not_to have_received(:invite_to_channel)
+        expect(flash[:alert]).to include("Ask an event admin")
+        expect(flash[:alert]).not_to include("banned")
+      end
+    end
+
+    it "refuses someone whose registration was rejected" do
+      participant_event.update_column(:status, "rejected")
+
+      post invite_to_slack_channel_admin_event_participant_path(event, participant_event)
+
+      expect(slack_service).not_to have_received(:invite_to_channel)
+      expect(flash[:alert]).to include("must complete onboarding")
+    end
+  end
+
   describe "POST sync_slack_channel" do
     include ActiveJob::TestHelper
 
@@ -190,6 +249,40 @@ RSpec.describe "Admin::Participants", type: :request do
       }.to have_enqueued_job(SyncSlackChannelJob).with(event.id, send_emails: true)
 
       expect(response).to redirect_to(admin_event_participants_path(event.slug))
+    end
+
+    %i[limited safeguarding_lead].each do |role|
+      it "isn't open to #{role} staff" do
+        event.update!(slack_channel_id: "C123")
+        staff = create(:user)
+        create(:event_role_assignment, user: staff, event: event, role: role)
+        sign_in staff
+
+        get admin_event_participants_path(event.slug)
+        expect(response).to have_http_status(:ok)
+        expect(response.body).not_to include("Sync Slack")
+
+        get sync_slack_channel_preview_admin_event_participants_path(event.slug)
+        expect(response).to have_http_status(:redirect)
+
+        expect {
+          post sync_slack_channel_admin_event_participants_path(event.slug)
+        }.not_to have_enqueued_job(SyncSlackChannelJob)
+      end
+    end
+
+    it "is open to ops" do
+      event.update!(slack_channel_id: "C123")
+      ops = create(:user)
+      create(:event_role_assignment, user: ops, event: event, role: :ops)
+      sign_in ops
+
+      get admin_event_participants_path(event.slug)
+      expect(response.body).to include("Sync Slack")
+
+      expect {
+        post sync_slack_channel_admin_event_participants_path(event.slug)
+      }.to have_enqueued_job(SyncSlackChannelJob).with(event.id, send_emails: false)
     end
 
     it "rejects events without a configured Slack channel" do

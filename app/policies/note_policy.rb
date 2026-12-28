@@ -17,7 +17,7 @@ class NotePolicy < ApplicationPolicy
   def self.roles_for(user, event)
     return [] unless user && event
 
-    roles = user.event_role_assignments.where(event: event).pluck(:role)
+    roles = user.event_roles_for(event)
     roles |= [ "event_admin" ] if user.series_member_for_event?(event)
     roles
   end
@@ -32,6 +32,8 @@ class NotePolicy < ApplicationPolicy
 
   def create?
     return false if record.is_a?(Note) && record.restricted? && !Note.restricted_visible_to?(user, Current.event)
+    # Global read-only reads every event's notes but writes none of them.
+    return false if read_only_everywhere?
 
     has_any_role?
   end
@@ -103,6 +105,11 @@ class NotePolicy < ApplicationPolicy
     return true if user.global_admin?
 
     roles_for_event.any?
+  end
+
+  def read_only_everywhere?
+    event = Current.event
+    user.global_read_only? && !(event && user.can_change_event?(event))
   end
 
   def roles_for_event

@@ -37,6 +37,16 @@ RSpec.describe "Admin::BroadcastReviews", type: :request do
         expect(response.body).to include("Waiting for review", "Advertises a sponsor&#39;s sale.", "Withdraw")
       end
 
+      it "shows the reviewer which address it would be emailed from" do
+        event.update!(support_email: "lantern@hackclub.com")
+        sign_in organizer
+        post send_now_admin_event_message_path(event_slug: event.slug, id: message)
+
+        sign_in admin
+        get admin_broadcast_review_path(message.latest_broadcast_review)
+        expect(response.body).to include("Emailed as", "lantern@hackclub.com")
+      end
+
       it "lets the organizer withdraw a held message back to a draft to amend it" do
         sign_in organizer
         post send_now_admin_event_message_path(event_slug: event.slug, id: message)

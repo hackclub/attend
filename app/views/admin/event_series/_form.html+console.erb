@@ -4,6 +4,7 @@
   <%= render "admin/event_series/form_registration_branding", f: f %>
   <%= render "admin/event_series/form_registration_notes", f: f %>
   <%= render "admin/event_series/form_account_linking", f: f %>
+  <%= render "admin/event_series/form_email", f: f if current_user.global_admin? %>
 
   <%= cs_form_errors f %>
 

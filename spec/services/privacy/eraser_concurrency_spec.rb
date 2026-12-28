@@ -6,6 +6,10 @@ require "rails_helper"
 RSpec.describe Privacy::Eraser, "under concurrent writes" do
   self.use_transactional_tests = false
 
+  # Declared ahead of the let!s so it runs first: everything those and the
+  # example write is audited, and the version rows are committed like the rest.
+  before { @last_version_id = PaperTrail::Version.maximum(:id).to_i }
+
   let!(:past_event) { create(:event, starts_at: 3.weeks.ago, ends_at: 2.weeks.ago, registration_open_at: 2.months.ago, registration_close_at: 1.month.ago) }
   let!(:user) { create(:user, email: "concurrent-attendee@example.com", hack_club_account_id: "ident!concurrent") }
   let!(:participant) { create(:participant, email: "concurrent-attendee@example.com", user:) }
@@ -26,6 +30,10 @@ RSpec.describe Privacy::Eraser, "under concurrent writes" do
     Participant.where(id: participant.id).destroy_all
     User.where(id: user.id).destroy_all
     past_event.destroy
+    # Destroying a record leaves its versions (and adds one), so nothing above
+    # removes them: without this each run left three rows per example behind,
+    # for later specs' audit log pages and table-wide counts to trip over.
+    PaperTrail::Version.where("id > ?", @last_version_id).delete_all
   end
 
   def create_loose_record(kind)

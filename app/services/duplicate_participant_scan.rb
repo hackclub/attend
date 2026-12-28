@@ -26,6 +26,8 @@ class DuplicateParticipantScan
   # It says nothing about whether the rows are one person.
   PUBLIC_PROFILE_FLAG = "duplicate owns the public profile".freeze
 
+  UNACCEPTED_INVITATION_FLAG = "invitation not accepted yet".freeze
+
   def initialize(emails: nil)
     @emails = emails&.map { |email| email.to_s.downcase.strip }&.reject(&:empty?)
   end
@@ -89,6 +91,13 @@ class DuplicateParticipantScan
     # someone's /p/ page and free up their slug.
     if (rows - [ primary ]).any?(&:public_profile_enabled?) && !primary.public_profile_enabled?
       flags << PUBLIC_PROFILE_FLAG
+    end
+
+    # Not a duplicate to clean up: an event's invitation stays on a record of
+    # its own until the person opens onboarding (Participant#take_over_registration!).
+    # Merging it sooner would show that event everything on the other record.
+    if rows.any? { |row| row.user_id.nil? && row.participant_events.any?(&:invited?) }
+      flags << UNACCEPTED_INVITATION_FLAG
     end
 
     flags

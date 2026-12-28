@@ -6,7 +6,7 @@ const controllerUrl = new URL("../../app/javascript/controllers/headshot_upload_
 const controllerSource = await readFile(controllerUrl, "utf8")
 const runnableSource = controllerSource
   .replace('import { Controller } from "@hotwired/stimulus"', "class Controller {}")
-  .replace('import { directUpload } from "utils/direct_upload"', "const directUpload = (...args) => globalThis.directUpload(...args)")
+  .replace('import { directUpload } from "helpers/direct_upload"', "const directUpload = (...args) => globalThis.directUpload(...args)")
 const { default: HeadshotUploadController } = await import(`data:text/javascript;base64,${Buffer.from(runnableSource).toString("base64")}`)
 
 class FakeFormData {
@@ -82,7 +82,7 @@ function pick(input, name = "new.png") {
   input.value = `C:\\fakepath\\${name}`
 }
 
-// What utils/direct_upload resolves to: a signed blob id, or null when the
+// What helpers/direct_upload resolves to: a signed blob id, or null when the
 // browser couldn't put the file in storage itself.
 function directUploadResolving(signedId) {
   const calls = []

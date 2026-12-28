@@ -33,7 +33,9 @@ module VisaLettersHelper
     when "pending" then [ :pending, "Pending Approval" ]
     when "approved" then [ :in_progress, "Approved" ]
     when "letter_sent" then [ :success, "Letter Sent" ]
-    when "rejected" then application.hard_rejected? ? [ :error, "Rejected" ] : [ :warning, "Rejected" ]
+    when "rejected"
+      label = application.letter_invalidated? ? "Letter Invalidated" : "Rejected"
+      application.hard_rejected? ? [ :error, label ] : [ :warning, label ]
     end
   end
 
@@ -43,7 +45,7 @@ module VisaLettersHelper
     when "pending" then [ "pending", "Pending Approval" ]
     when "approved" then [ "waiting", "Approved" ]
     when "letter_sent" then [ "done", "Letter Sent" ]
-    when "rejected" then [ "neutral", "Rejected" ]
+    when "rejected" then [ "neutral", application.letter_invalidated? ? "Letter Withdrawn" : "Rejected" ]
     end
   end
 

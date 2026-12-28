@@ -162,6 +162,7 @@ RSpec.describe "registration support MCP tools" do
           participant_event_id: participant_event.id, waiver_type: "waiver")
         expect(json[:emailed]).to eq("guardian")
       }.to have_enqueued_mail(GuardianMailer, :waiver_reset)
+        .and have_enqueued_job(DocusealJobs::ArchiveSubmissionJob).with("123", consent.docuseal_host)
 
       expect(consent.reload).to have_attributes(status: "pending", docuseal_envelope_id: nil, sent_at: nil)
       # What audit_write! logs against: the reset consent, with its changes intact.
@@ -186,13 +187,11 @@ RSpec.describe "registration support MCP tools" do
     end
 
     it "ignores a date of birth from a role that can't see it" do
-      ops = create(:user)
-      allow(ops).to receive(:can_view_participant_pii?).and_return(false)
-      allow(ops).to receive(:global_admin?).and_return(true)
+      limited = create(:event_role_assignment, event: participant_event.event, role: "limited").user
       original = participant.date_of_birth
 
       run_tool(ParticipantsToolbox, :update,
-        participant_id: participant.id, date_of_birth: "2011-02-15", actor: ops)
+        participant_id: participant.id, date_of_birth: "2011-02-15", actor: limited)
 
       expect(participant.reload.date_of_birth).to eq(original)
     end

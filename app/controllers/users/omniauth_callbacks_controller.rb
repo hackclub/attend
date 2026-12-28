@@ -17,6 +17,9 @@ class Users::OmniauthCallbacksController < Devise::OmniauthCallbacksController
     if @user.persisted?
       # Hack Club Auth lifts the training-only limit of an emailed code.
       session.delete(TrainingSignIn::SESSION_KEY)
+      # Not on a refresh: sign_in leaves an existing session as it is, and
+      # that one wouldn't match a new version.
+      @user.ensure_session_version! unless current_user == @user
       sign_in @user, event: :authentication
       if @user.previous_email_at_sign_in.present?
         flash[:email_changed] = {
@@ -34,6 +37,9 @@ class Users::OmniauthCallbacksController < Devise::OmniauthCallbacksController
       session["devise.hack_club_data"] = request.env["omniauth.auth"].except(:extra)
       redirect_to root_path, alert: "Could not authenticate you from Hack Club."
     end
+  rescue User::HackClubAccountMismatch
+    redirect_to root_path, alert: "Your email address is on an Attend account that belongs to a different Hack Club account, " \
+      "so we couldn't sign you in. Please email attend@hackclub.com and we'll sort it out."
   end
 
   def failure

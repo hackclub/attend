@@ -1,0 +1,12 @@
+<%# One person on the staff page. Until they confirm they're working the event,
+    only the email they were added by (see AwaitsAcceptance). %>
+<% if current_event.worker_hidden_from?(user, current_user) %>
+  <div><%= user.email %></div>
+<% else %>
+  <div><%= current_user.global_admin? ? link_to(user.display_name_or_fallback, admin_person_path(user), class: "cs-link") : user.display_name_or_fallback %></div>
+  <div class="cs-small cs-secondary"><%= user.email %></div>
+  <%= render "admin/event_staff/training_details", user: user, background_checks: background_checks %>
+<% end %>
+<% if current_event.unconfirmed_worker_ids.include?(user.id) %>
+  <div class="cs-small"><%= cs_status(:pending, "Waiting for them to confirm") %></div>
+<% end %>

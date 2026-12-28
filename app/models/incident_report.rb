@@ -8,8 +8,11 @@ class IncidentReport < ApplicationRecord
 
   belongs_to :event, optional: true
   belongs_to :user, optional: true
-  # Set when an organizer escalated an event incident log entry to HQ.
+  # Set when the report was filed from an S0/S1 event incident log entry
+  # (IncidentHqFiling).
   belongs_to :incident, optional: true
+  # The HQ staffer who posted this report to the fire department channel.
+  belongs_to :fire_department_escalated_by, class_name: "User", optional: true
 
   # An event is "recent" (and so eligible for emergency priority + calls) if it
   # is upcoming, running, or ended within the last month. Custom events (not on
@@ -45,7 +48,7 @@ class IncidentReport < ApplicationRecord
 
   enum :status, { open: "open", in_review: "in_review", resolved: "resolved" }
 
-  scope :escalated, -> { where.not(incident_id: nil) }
+  scope :from_incident_log, -> { where.not(incident_id: nil) }
 
   normalizes_phone_number :reporter_phone
 
@@ -68,18 +71,45 @@ class IncidentReport < ApplicationRecord
     event&.name || custom_event_name
   end
 
-  def escalated?
+  def from_incident_log?
     incident_id.present?
   end
 
+  # Whether the fire department channel has this report. Before escalation
+  # became an HQ-only action, organizer escalations of conduct incidents
+  # posted the incident log entry there directly, so those count too.
+  def fire_department_escalated?
+    fire_department_escalated_at.present? || incident&.slack_message_ts.present?
+  end
+
+  # The number is whatever the reporter typed, so it may be someone else's.
+  # Past this many reports in a day naming one number, or from one account,
+  # the confirmation text is skipped. The report itself is always taken.
+  CONFIRMATION_TEXTS_PER_PHONE = 3
+  CONFIRMATION_TEXTS_PER_ACCOUNT = 5
+  CONFIRMATION_TEXT_WINDOW = 1.day
+
+  # Past this many S0 reports in an hour from one account, further ones don't
+  # ring HQ's phones. Never counted by phone number: it isn't verified, so
+  # someone could use up another person's calls.
+  EMERGENCY_CALLS_PER_ACCOUNT = 5
+  EMERGENCY_CALL_WINDOW = 1.hour
+
   # Everything that should happen once a new report is on file: the HQ email,
   # the Slack post, the reporter's confirmation text and, for emergencies,
-  # the phone calls. Shared by the public form and organizer escalation.
+  # the phone calls. Shared by the public form and S0/S1 incident logs.
   def dispatch_notifications!
     IncidentReportMailer.new_report(self).deliver_later
     SendIncidentReportToSlackJob.perform_later(id)
-    SendIncidentReportConfirmationSmsJob.perform_later(id)
-    InitiateEmergencyIncidentCallsJob.perform_later(id) if emergency?
+    SendIncidentReportConfirmationSmsJob.perform_later(id) if confirmation_text_due?
+    return unless emergency?
+
+    if emergency_calls_used_up?
+      comments.create!(body: "HQ's phones weren't rung for this report: the same account filed " \
+                             "#{EMERGENCY_CALLS_PER_ACCOUNT} or more other S0 reports in the hour before it.")
+    else
+      InitiateEmergencyIncidentCallsJob.perform_later(id)
+    end
   end
 
   def emergency_allowed?
@@ -119,6 +149,13 @@ class IncidentReport < ApplicationRecord
     acknowledger_names
   end
 
+  # The other reports HQ's phones were rung about in the same round of calls.
+  def reports_rung_together
+    return IncidentReport.none if emergency_calls_placed_at.nil?
+
+    IncidentReport.where(emergency_calls_placed_at: emergency_calls_placed_at).where.not(id: id).order(:created_at)
+  end
+
   def acknowledger_names
     acknowledgements.map { |a| a["name"].presence || a["phone"] }
   end
@@ -136,6 +173,21 @@ class IncidentReport < ApplicationRecord
   end
 
   private
+
+  def confirmation_text_due?
+    recent = IncidentReport.where.not(id: id).where(created_at: CONFIRMATION_TEXT_WINDOW.ago..)
+    return false if recent.where(reporter_phone: reporter_phone).count >= CONFIRMATION_TEXTS_PER_PHONE
+
+    user_id.nil? || recent.where(user_id: user_id).count < CONFIRMATION_TEXTS_PER_ACCOUNT
+  end
+
+  def emergency_calls_used_up?
+    return false if user_id.nil?
+
+    IncidentReport.where.not(id: id)
+      .where(user_id: user_id, priority: IncidentLevel::EMERGENCY, created_at: EMERGENCY_CALL_WINDOW.ago..)
+      .count >= EMERGENCY_CALLS_PER_ACCOUNT
+  end
 
   def force_emergency_priority_if_services_called
     self.priority = IncidentLevel::EMERGENCY if emergency_services_called? && emergency_allowed?

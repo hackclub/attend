@@ -1,5 +1,5 @@
 # Every automated text we send, by SMS or WhatsApp, so support agents can see
-# it in chat history. WhatsApp rows also carry the SMS to resend if WhatsApp
+# it in chat history (except KEPT_FROM_SUPPORT_SOURCES). WhatsApp rows also carry the SMS to resend if WhatsApp
 # fails, and remember numbers that turned out not to be on WhatsApp.
 class AutomatedSmsLog < ApplicationRecord
   include NormalizesPhoneNumbers
@@ -11,6 +11,15 @@ class AutomatedSmsLog < ApplicationRecord
 
   # How long a number that wasn't on WhatsApp stays on SMS before we try again.
   WHATSAPP_RETRY_AFTER = 180.days
+
+  INCIDENT_REPORTS_SOURCE = "Incident reports"
+  STAFF_NOTIFICATIONS_SOURCE = "Staff notifications"
+
+  # Texts that never belong in a support ticket. Reports to HQ are
+  # confidential, and even the label would tell event staff that this person
+  # filed one. Staff alerts quote somebody else's ticket. They are still logged,
+  # for the SMS fallback and delivery failures.
+  KEPT_FROM_SUPPORT_SOURCES = [ INCIDENT_REPORTS_SOURCE, STAFF_NOTIFICATIONS_SOURCE ].freeze
 
   belongs_to :message_delivery, optional: true
 
@@ -27,6 +36,11 @@ class AutomatedSmsLog < ApplicationRecord
   validates :sent_at, presence: true
 
   scope :for_phone, ->(phone) { where(phone_number: phone) }
+  scope :for_support, -> { where(source: nil).or(where.not(source: KEPT_FROM_SUPPORT_SOURCES)) }
+
+  def kept_from_support?
+    KEPT_FROM_SUPPORT_SOURCES.include?(source)
+  end
 
   def self.whatsapp_unavailable?(phone)
     whatsapp.for_phone(phone)

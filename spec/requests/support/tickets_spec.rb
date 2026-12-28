@@ -44,7 +44,26 @@ RSpec.describe "Support::Tickets", type: :request do
       end
     end
 
-    it "shows event staff the pending queue and their own event's tickets only" do
+    it "shows a known sender's unlinked ticket to staff of the sender's events, not the shared queue" do
+      make_ticket(phone: "+14155550155").update!(sender_event_ids: [ live_event.id, past_event.id ])
+      make_ticket(phone: "+14155550166").update!(sender_event_ids: [ other_event.id ])
+
+      sign_in event_ops
+      get support_tickets_path
+      expect(response.body).to include("+14155550155")
+      expect(response.body).not_to include("+14155550166")
+
+      sign_in past_event_admin
+      get support_tickets_path
+      expect(response.body).to include("+14155550155")
+      expect(response.body).not_to include("+14155550166")
+
+      sign_in global_admin
+      get support_tickets_path
+      expect(response.body).to include("+14155550155", "+14155550166")
+    end
+
+    it "shows event staff the queue of senders we can't place and their own event's tickets only" do
       sign_in event_ops
       get support_tickets_path
 
@@ -62,6 +81,17 @@ RSpec.describe "Support::Tickets", type: :request do
       expect(response).to have_http_status(:ok)
       expect(response.body).not_to include(pending_ticket.phone_number)
       expect(response.body).to include(past_ticket.phone_number)
+    end
+
+    it "takes live updates from the inbox channel, which checks each viewer" do
+      sign_in event_ops
+      get support_tickets_path
+      source = Nokogiri::HTML(response.body).at_css("turbo-cable-stream-source[channel=SupportInboxChannel]")
+      expect(source["data-rows"]).to eq("true")
+
+      get support_tickets_path, params: { status: "open" }
+      source = Nokogiri::HTML(response.body).at_css("turbo-cable-stream-source[channel=SupportInboxChannel]")
+      expect(source["data-rows"]).to eq("false")
     end
 
     it "denies safeguarding leads" do
@@ -83,6 +113,17 @@ RSpec.describe "Support::Tickets", type: :request do
       expect(response).to have_http_status(:ok)
     end
 
+    it "opens a known sender's unlinked ticket only for staff of the sender's events" do
+      pending_ticket.update!(sender_event_ids: [ other_event.id ])
+      sign_in event_ops
+      get support_ticket_path(pending_ticket)
+      expect(response).to have_http_status(:redirect)
+
+      pending_ticket.update!(sender_event_ids: [ other_event.id, live_event.id ])
+      get support_ticket_path(pending_ticket)
+      expect(response).to have_http_status(:ok)
+    end
+
     it "denies event staff tickets linked to other events" do
       sign_in event_ops
       get support_ticket_path(other_ticket)
@@ -95,6 +136,95 @@ RSpec.describe "Support::Tickets", type: :request do
       get support_ticket_path(pending_ticket)
 
       expect(response).to have_http_status(:redirect)
+    end
+  end
+
+  describe "contacts registered at events the viewer doesn't staff" do
+    let(:sibling_here) { person(Participant, "Mika", "Local") }
+    let(:sibling_elsewhere) { person(Participant, "Noor", "Faraway") }
+    let(:guardian) { person(Guardian, "Pat", "Parentson", phone: pending_ticket.phone_number) }
+
+    def person(model, first, last, phone: nil)
+      model.create!(legal_first_name: first, legal_last_name: last, email: "#{first.downcase}@example.com", phone: phone)
+    end
+
+    def register(participant, event)
+      registration = create(:participant_event, participant: participant, event: event)
+      GuardianParticipantEvent.create!(guardian: guardian, participant_event: registration, relationship: "parent")
+    end
+
+    before do
+      live_event.update!(name: "Example Live Hackathon")
+      other_event.update!(name: "Example Other Hackathon")
+      register(sibling_elsewhere, other_event)
+      pending_ticket.update!(subject: guardian)
+    end
+
+    it "hides them on an unlinked ticket, in the inbox and from the name filter" do
+      sign_in event_ops
+
+      get support_ticket_path(pending_ticket)
+      expect(response).to have_http_status(:ok)
+      expect(response.body).not_to include("Parentson")
+      expect(response.body).not_to include("Faraway")
+      expect(response.body).not_to include("Example Other Hackathon")
+
+      get support_tickets_path
+      expect(response.body).to include(pending_ticket.phone_number)
+      expect(response.body).not_to include("Parentson")
+
+      get support_tickets_path, params: { q: "Parentson" }
+      expect(response.body).not_to include(pending_ticket.phone_number)
+    end
+
+    it "shows the participants at the viewer's own events, with only those registrations" do
+      register(sibling_here, live_event)
+      register(sibling_here, past_event)
+      past_event.update!(name: "Example Past Hackathon")
+
+      sign_in event_ops
+      get support_ticket_path(pending_ticket)
+
+      expect(response.body).to include("Parentson", "Local", "Example Live Hackathon")
+      expect(response.body).not_to include("Faraway")
+      expect(response.body).not_to include("Example Past Hackathon")
+
+      get support_tickets_path
+      expect(response.body).to include("Parentson")
+    end
+
+    it "shows a global admin everyone" do
+      sign_in global_admin
+      get support_ticket_path(pending_ticket)
+
+      expect(response.body).to include("Parentson", "Faraway", "Example Other Hackathon")
+
+      get support_tickets_path, params: { q: "Parentson" }
+      expect(response.body).to include(pending_ticket.phone_number)
+    end
+  end
+
+  describe "GET show with older automated texts in the thread" do
+    it "leaves out texts about reports to HQ and staff alerts, and shows the rest" do
+      add = ->(ticket, body, source) do
+        TicketMessage.create!(ticket: ticket, direction: "outbound", channel: "sms", automated: true, body: body,
+                              raw_payload: { "source" => source }.compact)
+      end
+      add.call(live_ticket, "Doors open at nine", "Broadcast message")
+      add.call(live_ticket, "Text with no label", nil)
+      add.call(live_ticket, "Your report was received", "Incident reports")
+      add.call(live_ticket, "New reply on your ticket", "Staff notifications")
+      earlier = make_ticket(event: live_event, phone: live_ticket.phone_number)
+      add.call(earlier, "An update on your report", "Incident reports")
+
+      sign_in event_ops
+      get support_ticket_path(live_ticket)
+
+      expect(response.body).to include("Doors open at nine", "Text with no label")
+      expect(response.body).not_to include("Your report was received")
+      expect(response.body).not_to include("Incident reports")
+      expect(response.body).not_to include("New reply on your ticket")
+      expect(response.body).not_to include("An update on your report")
     end
   end
 
@@ -271,6 +401,45 @@ RSpec.describe "Support::Tickets", type: :request do
     end
   end
 
+  describe "what's recorded in the audit log" do
+    let(:staff) do
+      create(:user).tap do |user|
+        [ live_event, other_event ].each { |event| EventRoleAssignment.create!(user: user, event: event, role: "ops") }
+      end
+    end
+
+    before do
+      sign_in staff
+      # Picks live_event as the event being worked on.
+      get admin_event_dashboard_path(live_event.slug)
+    end
+
+    it "files work on a ticket under the ticket's event" do
+      patch close_support_ticket_path(other_ticket)
+      post support_ticket_notes_path(other_ticket), params: { note: { body: "Called back", note_type: "ops" } }
+
+      logs = AuditLog.where(actor: staff, record_type: %w[Ticket Note])
+      expect(logs.pluck(:record_type)).to contain_exactly("Ticket", "Note")
+      expect(logs.map(&:event)).to all(eq(other_event))
+    end
+
+    it "files work on an unlinked ticket under no event" do
+      patch close_support_ticket_path(pending_ticket)
+
+      expect(AuditLog.find_by!(actor: staff, record_type: "Ticket").event).to be_nil
+    end
+
+    it "files a reply under the ticket's event" do
+      allow(Support::SendTicketMessage).to receive(:call) do |ticket:, body:, user:|
+        TicketMessage.create!(ticket: ticket, direction: "outbound", channel: "sms", body: body, user: user)
+      end
+
+      post support_ticket_messages_path(other_ticket), params: { ticket_message: { body: "See you at the desk" } }
+
+      expect(AuditLog.find_by!(actor: staff, record_type: "TicketMessage").event).to eq(other_event)
+    end
+  end
+
   describe "PATCH close" do
     it "lets active event staff close a pending ticket" do
       sign_in event_ops
@@ -322,6 +491,80 @@ RSpec.describe "Support::Tickets", type: :request do
 
       expect(flash[:alert]).to be_present
       expect(pending_ticket.reload.subject_id).to be_nil
+    end
+
+    def participant_at(event, phone:, email:)
+      Participant.create!(legal_first_name: "Sam", legal_last_name: "Example", email: email, phone: phone).tap do |participant|
+        create(:participant_event, participant: participant, event: event)
+      end
+    end
+
+    it "links a participant or guardian with the ticket's number at the user's event" do
+      participant = participant_at(live_event, phone: pending_ticket.phone_number, email: "sam@example.com")
+      guardian = Guardian.create!(legal_first_name: "Pat", legal_last_name: "Example", email: "pat@example.com", phone: live_ticket.phone_number)
+      GuardianParticipantEvent.create!(guardian: guardian, participant_event: participant.participant_events.sole, relationship: "parent")
+
+      sign_in event_ops
+      patch set_subject_support_ticket_path(pending_ticket), params: { subject_type: "Participant", subject_id: participant.id, event_id: live_event.id }
+      patch set_subject_support_ticket_path(live_ticket), params: { subject_type: "Guardian", subject_id: guardian.id, event_id: live_event.id }
+
+      expect(pending_ticket.reload).to have_attributes(subject: participant, event: live_event)
+      expect(live_ticket.reload.subject).to eq(guardian)
+    end
+
+    it "rejects a contact with another number, or one only at someone else's event" do
+      other_number = participant_at(live_event, phone: "+14155550177", email: "other-number@example.com")
+      elsewhere = participant_at(other_event, phone: pending_ticket.phone_number, email: "elsewhere@example.com")
+
+      sign_in event_ops
+      [ other_number, elsewhere ].each do |participant|
+        patch set_subject_support_ticket_path(pending_ticket), params: { subject_type: "Participant", subject_id: participant.id }
+
+        expect(flash[:alert]).to be_present
+        expect(pending_ticket.reload.subject_id).to be_nil
+      end
+    end
+
+    it "rejects a type that isn't a contact" do
+      sign_in event_ops
+      patch set_subject_support_ticket_path(pending_ticket), params: { subject_type: "User", subject_id: event_ops.id }
+
+      expect(flash[:alert]).to be_present
+      expect(pending_ticket.reload.subject_type).to be_nil
+    end
+
+    it "still lists, opens and closes a ticket that already holds an unknown contact type" do
+      pending_ticket.update_columns(subject_type: "Nonsense", subject_id: SecureRandom.uuid)
+
+      sign_in event_ops
+      get support_tickets_path
+      expect(response.body).to include(pending_ticket.phone_number)
+      get support_ticket_path(pending_ticket)
+      expect(response).to have_http_status(:ok)
+      patch close_support_ticket_path(pending_ticket)
+      expect(pending_ticket.reload).to be_closed
+    end
+  end
+
+  describe "PATCH assign" do
+    it "assigns to someone who can open the ticket, and unassigns" do
+      sign_in global_admin
+      patch assign_support_ticket_path(live_ticket), params: { user_id: event_ops.id }
+      expect(live_ticket.reload.assigned_to).to eq(event_ops)
+
+      patch assign_support_ticket_path(live_ticket), params: { user_id: "" }
+      expect(live_ticket.reload.assigned_to).to be_nil
+    end
+
+    it "refuses someone who can't open the ticket, or doesn't exist" do
+      sign_in event_ops
+      [ past_event_admin.id, safeguarding_lead.id, SecureRandom.uuid ].each do |user_id|
+        patch assign_support_ticket_path(live_ticket), params: { user_id: user_id }
+
+        expect(response).to redirect_to(support_ticket_path(live_ticket))
+        expect(flash[:alert]).to be_present
+        expect(live_ticket.reload.assigned_to).to be_nil
+      end
     end
   end
 

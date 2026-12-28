@@ -74,7 +74,8 @@ class IncidentReportsController < ApplicationController
   end
 
   # Events the signed-in user helps run, so the form can point organizers at
-  # their event's incident log (which can escalate to HQ) as the better path.
+  # their event's incident log (which files S0 and S1 entries with HQ) as the
+  # better path.
   def organizer_events
     return Event.none unless user_signed_in?
 
@@ -91,12 +92,14 @@ class IncidentReportsController < ApplicationController
   end
   helper_method :custom_events
 
-  # The single event dropdown sends either a real event id or "custom:<name>".
+  # The single event dropdown sends either a real event id or "custom:<name>"
+  # for a name on the list; any other name fails "Please choose an event".
   def assign_event_choice(report, choice)
     return if choice.blank?
 
     if choice.start_with?("custom:")
-      report.custom_event_name = choice.delete_prefix("custom:")
+      name = choice.delete_prefix("custom:")
+      report.custom_event_name = name if Setting.incident_reports_custom_event_list.include?(name)
     else
       report.event_id = choice
     end

@@ -57,20 +57,16 @@ RSpec.describe "Guardian and participant email collisions", type: :request do
       )
     end
 
-    it "refuses to move the participant's own email onto their guardian's" do
-      gpe = create(:guardian_participant_event, participant_event: participant_event)
+    it "keeps the email from the participant's Hack Club account, on save and autosave" do
+      profile = { legal_first_name: "Casey", legal_last_name: participant.legal_last_name,
+                  email: "someone.else@example.com", tshirt_size: "M" }
 
-      patch onboarding_step_path(step: "profile", event_id: event.id),
-        params: { participant: {
-          legal_first_name: participant.legal_first_name,
-          legal_last_name: participant.legal_last_name,
-          email: gpe.guardian.email,
-          tshirt_size: "M"
-        } }
+      patch onboarding_step_path(step: "profile", event_id: event.id), params: { participant: profile, autosave: "true" }
+      expect(response).to have_http_status(:ok)
+      expect(participant.reload).to have_attributes(legal_first_name: "Casey", email: user.email)
 
-      expect(response).to have_http_status(:unprocessable_entity)
-      expect(flash[:alert]).to include("cannot be the same as a parent or guardian's email address")
-      expect(participant.reload.email).not_to eq(gpe.guardian.email)
+      patch onboarding_step_path(step: "profile", event_id: event.id), params: { participant: profile }
+      expect(participant.reload).to have_attributes(tshirt_size: "M", email: user.email)
     end
 
     it "accepts a different guardian email" do
@@ -89,7 +85,7 @@ RSpec.describe "Guardian and participant email collisions", type: :request do
 
       expect(response).to have_http_status(:unprocessable_content)
       expect(response.parsed_body["errors"])
-        .to include(a_string_including("ask event staff to correct"))
+        .to include(a_string_including("ask event staff for help"))
       expect(guardian.reload.email).to eq("guardian-before@example.com")
     end
 
@@ -161,6 +157,7 @@ RSpec.describe "Guardian and participant email collisions", type: :request do
 
     it "reuses a guardian typed in another case instead of adding a second row" do
       existing = create(:guardian, email: "casey.parent@example.com")
+      create(:guardian_participant_event, guardian: existing, participant_event: create(:participant_event, event: event))
 
       expect {
         post link_guardian_admin_event_participant_path(event.slug, participant_event),
@@ -237,15 +234,14 @@ RSpec.describe "Guardian and participant email collisions", type: :request do
       expect(gpe.guardian.reload.email).not_to eq(participant_event.participant.email)
     end
 
-    it "refuses to move the participant's email onto the guardian's address" do
+    it "leaves the participant's email alone, saving the rest" do
       participant = participant_event.participant
+      email = participant.email
 
       patch guardian_portal_update_step_path(token: token, step: "participant_info"),
-        params: { participant: { email: gpe.guardian.email } }
+        params: { participant: { email: "somewhere.else@example.com", preferred_name: "Ignored", pronouns: "they/them" } }
 
-      expect(response).to have_http_status(:unprocessable_entity)
-      expect(flash[:alert]).to include("cannot be the same as a parent or guardian's email address")
-      expect(participant.reload.email).not_to eq(gpe.guardian.email)
+      expect(participant.reload).to have_attributes(email: email, pronouns: "they/them")
     end
   end
 end

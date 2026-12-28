@@ -42,18 +42,28 @@
     </div>
   <% end %>
 
+  <% locked_fields = locked_identity_fields %>
+  <% if locked_fields.any? && !birthday_locked %>
+    <div class="portal-note portal-note-info mb-6" data-testid="identity-locked">
+      <svg class="portal-note-icon" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M11.25 11.25l.041-.02a.75.75 0 0 1 1.063.852l-.708 2.836a.75.75 0 0 0 1.063.852l.041-.021M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9-3.75h.008v.008H12V8.25Z"/>
+      </svg>
+      <p class="portal-body text-sm">You've already registered with this legal name and date of birth, so only staff can change them now. If something is wrong, <%= link_to "ask staff to correct it", edit_dashboard_event_correction_path(@participant_event, section: "contact"), class: "portal-link" %>.</p>
+    </div>
+  <% end %>
+
   <%= form_with model: @participant, url: onboarding_step_path(step: @step, event_id: current_event.id), scope: :participant, method: :patch, local: true, multipart: true, data: { turbo: false, controller: "phone-input autosave", autosave_url_value: onboarding_step_path(step: @step, event_id: current_event.id), action: "input->autosave#input change->autosave#change" } do |f| %>
     <%= render "autosave_status" %>
     <div class="portal-card p-5 sm:p-6 space-y-6">
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
           <%= f.label :legal_first_name, label_text("Legal First Name", required: true), class: "portal-label" %>
-          <%= f.text_field :legal_first_name, value: (@participant.legal_first_name unless Participant.name_placeholder?(@participant.legal_first_name)), class: "portal-input", required: true %>
+          <%= f.text_field :legal_first_name, value: (@participant.legal_first_name unless Participant.name_placeholder?(@participant.legal_first_name)), class: "portal-input", required: true, disabled: locked_fields.include?(:legal_first_name) %>
         </div>
 
         <div>
           <%= f.label :legal_last_name, label_text("Legal Last Name", required: true), class: "portal-label" %>
-          <%= f.text_field :legal_last_name, value: (@participant.legal_last_name unless Participant.name_placeholder?(@participant.legal_last_name)), class: "portal-input", required: true %>
+          <%= f.text_field :legal_last_name, value: (@participant.legal_last_name unless Participant.name_placeholder?(@participant.legal_last_name)), class: "portal-input", required: true, disabled: locked_fields.include?(:legal_last_name) %>
         </div>
       </div>
 
@@ -65,7 +75,7 @@
 
       <div>
         <%= f.label :date_of_birth, label_text("Date of Birth", required: true), class: "portal-label" %>
-        <%= f.date_field :date_of_birth, class: "portal-input", required: !birthday_locked, disabled: birthday_locked %>
+        <%= f.date_field :date_of_birth, class: "portal-input", required: true, disabled: locked_fields.include?(:date_of_birth) %>
         <% if birthday_locked %>
           <p class="mt-1 portal-hint text-sm">Only staff can change this now. Ask them to correct it above.</p>
         <% end %>
@@ -95,8 +105,9 @@
       </div>
 
       <div>
-        <%= f.label :email, label_text("Email", required: true), class: "portal-label" %>
-        <%= f.email_field :email, class: "portal-input", required: true %>
+        <%= f.label :email, label_text("Email"), class: "portal-label" %>
+        <%= f.email_field :email, class: "portal-input", disabled: true, aria: { describedby: "participant-email-hint" } %>
+        <p id="participant-email-hint" class="mt-1 portal-hint text-sm">This is the email on your Hack Club account. To change it, update it there, then sign out of Attend and back in.</p>
       </div>
 
       <div>

@@ -1,0 +1,32 @@
+<% content_for :title, "Open incident reports in Slack – Attend" %>
+
+<div class="w-full max-w-lg mx-auto">
+  <%= render "shared/portal_masthead" %>
+
+  <h1 class="portal-title text-2xl mb-3">Open incident reports in Slack</h1>
+
+  <div class="portal-card p-5 sm:p-6 mb-6">
+    <% case @state %>
+    <% when :linked %>
+      <p class="portal-body mb-3"><strong>You're all set.</strong> Your Attend account is linked to this Slack account through Hack Club.</p>
+      <p class="portal-body">Go back to Slack and open the report again. If it still asks you to sign in, close the side panel and reopen it. Slack can take a few minutes to check again.</p>
+    <% when :no_access %>
+      <p class="portal-body mb-3">Your Attend account is linked to this Slack account, but it can't open reports to HQ.</p>
+      <p class="portal-body">Only global admins can read them. Ask an Attend admin if you think you should have access.</p>
+    <% when :different %>
+      <p class="portal-body mb-3">The Slack account you came from isn't the one your Hack Club account is linked to, so this Attend account can't open its reports.</p>
+      <p class="portal-body mb-4">If you just changed the Slack account on your Hack Club account, refresh it here. Otherwise, sign in to Attend with the Hack Club account that's linked to the Slack account you're using.</p>
+      <%= render "slack_links/refresh_button" %>
+    <% when :no_slack %>
+      <p class="portal-body mb-3">Attend doesn't know which Slack account belongs to your Hack Club account yet.</p>
+      <p class="portal-body mb-4">Make sure your Hack Club account has your Slack account linked, then refresh it here.</p>
+      <%= render "slack_links/refresh_button" %>
+    <% when :duplicate %>
+      <p class="portal-body">More than one Attend account is linked to this Slack account, so Attend can't tell which one is you. Ask an Attend admin to sort out the duplicate accounts.</p>
+    <% else %>
+      <p class="portal-body">This link has expired or isn't valid. Go back to Slack and open the report again to get a new one.</p>
+    <% end %>
+  </div>
+
+  <p class="portal-hint text-sm">Attend never links accounts from this page. It only checks the Slack account your Hack Club account reports.</p>
+</div>

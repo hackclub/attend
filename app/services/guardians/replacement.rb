@@ -102,6 +102,7 @@ module Guardians
       )
 
       self.class.dependent_consents(@participant_event).each do |consent|
+        consent.archive_docuseal_submission_later
         consent.update!(RESET_FIELDS.merge(guardian_participant_event: new_link))
         @reset_consents << consent
       end

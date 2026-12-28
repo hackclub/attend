@@ -76,6 +76,7 @@ RSpec.describe RegistrationChangeRequests::Approve do
     expect {
       @result = described_class.call(request: request, reviewer: reviewer)
     }.to have_enqueued_job(SendPendingGuardianInvitesJob).with(event.id)
+      .and have_enqueued_job(DocusealJobs::ArchiveSubmissionJob).with("submission-1", consent.docuseal_host)
 
     new_link = participant_event.guardian_participant_events.reload.sole
     expect(@result).to eq(:approved)
@@ -240,6 +241,27 @@ RSpec.describe RegistrationChangeRequests::Approve do
       expect(consent.reload).to be_signed
       expect(consent.guardian_signed_at).to be_present
       expect(participant_event.reload).to be_complete
+    end
+
+    it "tells the old address about a new email or phone, once, and not when neither changed" do
+      link = create(:guardian_participant_event, participant_event: participant_event, guardian: old_guardian,
+        is_primary_guardian: true)
+      old_email = old_guardian.email
+      correct = ->(changes) {
+        request = create_request(kind: :guardian, requested_changes: {
+          "legal_first_name" => "Robin", "legal_last_name" => "Testparent", "email" => old_email, "relationship" => "Parent"
+        }.merge(changes))
+        expect(described_class.call(request: request, reviewer: reviewer)).to eq(:approved)
+      }
+
+      expect { correct.call("relationship" => "Legal Guardian") }
+        .not_to have_enqueued_mail(GuardianMailer, :contact_details_changed)
+      expect { correct.call("phone" => "0498 765 432") }
+        .to have_enqueued_mail(GuardianMailer, :contact_details_changed).once
+        .with(guardian_participant_event: link, email: old_email, changed: %w[phone], by_staff: true)
+      expect { correct.call("email" => "robin.testparent@example.com") }
+        .to have_enqueued_mail(GuardianMailer, :contact_details_changed).once
+        .with(guardian_participant_event: link, email: old_email, changed: %w[email], by_staff: true)
     end
 
     it "reads a national-format phone against the current guardian's country" do

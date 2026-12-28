@@ -805,7 +805,7 @@
                 </div>
                 <div>
                   <dt class="text-(--text-muted)">Phone</dt>
-                  <dd class="font-medium text-(--text-strong)"><%= gpe.guardian&.phone.presence || "—" %></dd>
+                  <dd class="font-medium text-(--text-strong)"><%= guardian_phone_for_participant(gpe) || "—" %></dd>
                 </div>
               </dl>
             <% end %>

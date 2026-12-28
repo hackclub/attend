@@ -1,4 +1,6 @@
 class Api::V1::SlackEventsController < ApplicationController
+  include SlackRequestVerification
+
   skip_before_action :verify_authenticity_token
   skip_forgery_protection
   skip_before_action :check_maintenance_mode
@@ -22,7 +24,30 @@ class Api::V1::SlackEventsController < ApplicationController
   private
 
   def handle_event(event)
-    return unless event[:type] == "message"
+    case event[:type]
+    when "entity_details_requested", "entity_comments_requested"
+      handle_work_object_event(event)
+    when "message"
+      handle_message(event)
+    end
+  end
+
+  # A viewer opened (or refreshed) an incident report's Work Object side
+  # panel. Slack is waiting on that viewer's screen, so this is answered here
+  # and not through the queue. A retry means the first answer was too slow
+  # and the viewer has moved on, and the panel has a refresh button.
+  def handle_work_object_event(event)
+    return if request.headers["X-Slack-Retry-Num"].present?
+
+    SlackWorkObjects::IncidentReportPanel.new(event.to_unsafe_h).respond
+  rescue SlackService::Error => e
+    # Error, not warn: production silences everything below error on this
+    # path (config/environments/production.rb), and a failed answer here is
+    # a side panel stuck loading for someone.
+    Rails.logger.error("[SlackWorkObjects] #{event[:type]} failed: #{e.message}")
+  end
+
+  def handle_message(event)
     return unless event[:thread_ts].present?
     return unless event[:text]&.start_with?("?")
 
@@ -33,27 +58,5 @@ class Api::V1::SlackEventsController < ApplicationController
       user_id: event[:user],
       text: event[:text]
     )
-  end
-
-  def verify_slack_request
-    signing_secret = Rails.application.credentials.dig(:slack, :signing_secret)
-    return head :unauthorized if signing_secret.blank?
-
-    timestamp = request.headers["X-Slack-Request-Timestamp"]
-    signature = request.headers["X-Slack-Signature"]
-
-    return head :unauthorized if timestamp.blank? || signature.blank?
-
-    if (Time.now.to_i - timestamp.to_i).abs > 60 * 5
-      return head :unauthorized
-    end
-
-    body = request.raw_post
-    sig_basestring = "v0:#{timestamp}:#{body}"
-    my_signature = "v0=" + OpenSSL::HMAC.hexdigest("SHA256", signing_secret, sig_basestring)
-
-    unless ActiveSupport::SecurityUtils.secure_compare(my_signature, signature)
-      head :unauthorized
-    end
   end
 end

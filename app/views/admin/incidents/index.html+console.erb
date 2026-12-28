@@ -5,7 +5,7 @@
   <div class="cs-header">
     <div class="cs-header-text">
       <h1 class="cs-h1">Incidents <span class="cs-counter">(<%= @incidents.size %>)</span></h1>
-      <p class="cs-description">Private to your event team. Tick "Escalate to Hack Club HQ" on a new incident, or escalate an existing one from its page, to involve HQ's safeguarding team.</p>
+      <p class="cs-description">Private to your event team. S0 and S1 incidents are also filed with Hack Club HQ's safeguarding team automatically.</p>
       <%= render "shared/incident_level_legend" %>
     </div>
     <div class="cs-actions">
@@ -63,7 +63,7 @@
                   <%= incident.reported_by.display_name_or_fallback %>
                 </td>
                 <td class="whitespace-nowrap">
-                  <% if incident.escalated? %>
+                  <% if incident.filed_with_hq? %>
                     <%= incident_status(incident.hq_report.status) %>
                   <% else %>
                     <span class="cs-muted">—</span>

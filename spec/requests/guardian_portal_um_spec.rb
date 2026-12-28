@@ -59,8 +59,8 @@ RSpec.describe "Guardian portal UM confirmation", type: :request do
   context "when the participant has already uploaded UM proof" do
     before do
       participant_event.um_proof.attach(
-        io: File.open(Rails.root.join("spec/fixtures/files/evidence.txt")),
-        filename: "evidence.txt",
+        io: StringIO.new(Prawn::Document.new.render),
+        filename: "booking.pdf",
         content_type: "application/pdf"
       )
     end

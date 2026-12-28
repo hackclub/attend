@@ -1,0 +1,5 @@
+<%# `refresh` brings them back here after the round trip (OmniAuth::Strategies::HackClub#remember_refresh). %>
+<%= form_tag user_hack_club_omniauth_authorize_path, data: { turbo: false } do %>
+  <%= hidden_field_tag :refresh, request.fullpath, id: nil %>
+  <%= button_tag "Refresh from my Hack Club account", class: "portal-btn portal-btn-primary w-full sm:w-auto" %>
+<% end %>

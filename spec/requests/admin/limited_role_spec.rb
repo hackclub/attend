@@ -90,6 +90,21 @@ RSpec.describe "Limited event role", type: :request do
       expect(response.body).not_to include('data-column="phone"', "+15005550001")
     end
 
+    it "won't sort by date of birth, falling back to last name" do
+      create(:participant_event, event: event, participant: create(:participant,
+        legal_first_name: "Mary", legal_last_name: "Abbott", date_of_birth: Date.new(2010, 5, 1)))
+      first_names = lambda do
+        get table_admin_event_participants_path(event.slug, sort: "date_of_birth", direction: "asc", group_by: "none")
+        Nokogiri::HTML(response.body).css("td[data-column='first_name']").map { |cell| cell.text.strip }
+      end
+
+      sign_in_with_role("limited")
+      expect(first_names.call).to eq(%w[Mary Dorothy])
+
+      sign_in_with_role("ops", email: "ops-dob-sort@example.com")
+      expect(first_names.call).to eq(%w[Dorothy Mary])
+    end
+
     it "still filters by email, which is how the role finds people" do
       participant.update!(email: "dorothy@example.com")
       other = create(:participant, legal_first_name: "Mary", legal_last_name: "Jackson",
@@ -119,7 +134,7 @@ RSpec.describe "Limited event role", type: :request do
       expect(participant.date_of_birth).to eq(Date.new(2009, 3, 14))
     end
 
-    it "omits the phone field and ignores it when posted, but still edits email" do
+    it "omits the phone field and ignores it when posted" do
       participant.update!(phone: "+15005550001")
       sign_in_with_role("limited")
 
@@ -128,9 +143,9 @@ RSpec.describe "Limited event role", type: :request do
       expect(response.body).not_to include("participant[phone]")
 
       patch admin_event_participant_path(event.slug, participant_event),
-        params: { participant: { preferred_name: "Dot", email: "elsewhere@example.com", phone: "+15005550009" } }
+        params: { participant: { preferred_name: "Dot", email: participant.email, phone: "+15005550009" } }
 
-      expect(participant.reload.email).to eq("elsewhere@example.com")
+      expect(participant.reload.preferred_name).to eq("Dot")
       expect(participant.phone).to eq("+15005550001")
     end
   end
@@ -161,6 +176,127 @@ RSpec.describe "Limited event role", type: :request do
       expect(response).to have_http_status(:ok)
       expect(response.body).to include("moved@example.com")
       expect(response.body).not_to include("+15005550004", "katherine-new@example.com")
+    end
+
+    it "hides a travel pickup address from limited, but not from ops" do
+      PaperTrail.request(whodunnit: nil) do
+        participant_event.travels.create!(direction: "inbound", mode: "car", origin_address: "7 Pickup Lane, Hampton")
+      end
+
+      sign_in_with_role("limited")
+      get history_admin_event_participant_path(event.slug, participant_event)
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include("Travel")
+      expect(response.body).not_to include("7 Pickup Lane")
+
+      sign_in_with_role("ops", email: "ops-history-travel@example.com")
+      get history_admin_event_participant_path(event.slug, participant_event)
+      expect(response.body).to include("7 Pickup Lane")
+    end
+
+    it "leaves safeguarding changes out for roles that can't open the safeguarding tab" do
+      PaperTrail.request(whodunnit: nil) do
+        SafeguardingInfo.create!(participant_event: participant_event,
+          high_support_notes: "Needs a quiet room at night", authorized_pickup_adults: "Aunt Mary Jackson")
+      end
+
+      %w[limited ops].each do |role|
+        sign_in_with_role(role, email: "#{role}-history-safeguarding@example.com")
+        get history_admin_event_participant_path(event.slug, participant_event)
+        expect(response).to have_http_status(:ok)
+        expect(response.body).not_to include("Safeguarding Info", "Needs a quiet room", "Aunt Mary Jackson")
+      end
+
+      sign_in_with_role("safeguarding_lead", email: "lead-history-safeguarding@example.com")
+      get history_admin_event_participant_path(event.slug, participant_event)
+      expect(response.body).to include("Needs a quiet room", "Aunt Mary Jackson")
+    end
+
+    it "redacts DocuSeal signing slugs on consent changes" do
+      PaperTrail.request(whodunnit: nil) do
+        create(:consent, participant_event: participant_event,
+          docuseal_guardian_slug: "gslug-secret-123", docuseal_participant_slug: "pslug-secret-456")
+      end
+
+      sign_in_with_role("limited")
+      get history_admin_event_participant_path(event.slug, participant_event)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include("Consent", "[redacted]")
+      expect(response.body).not_to include("gslug-secret-123", "pslug-secret-456")
+    end
+  end
+
+  # The files have the participant's and guardian's phone numbers, and on some
+  # templates a date of birth, filled in. The role sees that they're signed.
+  describe "signed documents" do
+    let!(:waiver) do
+      create(:consent, :signed, participant_event: participant_event,
+        document_url: "https://docuseal.test/waiver.pdf",
+        documents: [ { "name" => "Waiver", "url" => "https://docuseal.test/waiver.pdf" } ])
+    end
+    let!(:paper_form) do
+      document = create(:custom_document, :physical, event: event, name: "Paper form")
+      create(:consent, :signed, participant_event: participant_event, consent_type: :custom_document, custom_document: document).tap do |consent|
+        consent.physical_uploads.attach(io: StringIO.new("bytes"), filename: "signed.jpg", content_type: "image/jpeg")
+      end
+    end
+    let(:document_path) do
+      consent_document_admin_event_participant_path(event.slug, participant_event, consent_id: waiver.id, index: 0)
+    end
+
+    it "shows the role their status without a way to open them" do
+      sign_in_with_role("limited")
+
+      get consents_admin_event_participant_path(event.slug, participant_event)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include("Paper form", "Signed")
+      expect(response.body).not_to include(document_path, "View upload", "/rails/active_storage/", "docuseal.test")
+    end
+
+    it "refuses the role the file itself" do
+      sign_in_with_role("limited")
+
+      get document_path
+
+      expect(response).to redirect_to(root_path)
+      expect(flash[:alert]).to eq("You are not authorized to perform this action.")
+    end
+
+    it "still opens both for ops" do
+      sign_in_with_role("ops")
+
+      get consents_admin_event_participant_path(event.slug, participant_event)
+      expect(response.body).to include(document_path, "View upload")
+
+      get document_path
+      expect(response).to redirect_to("https://docuseal.test/waiver.pdf")
+    end
+
+    it "leaves the file links out of the change history" do
+      sign_in_with_role("limited")
+      get history_admin_event_participant_path(event.slug, participant_event)
+      expect(response.body).to include("Consent")
+      expect(response.body).not_to include("docuseal.test")
+
+      sign_in_with_role("ops", email: "ops-history-documents@example.com")
+      get history_admin_event_participant_path(event.slug, participant_event)
+      expect(response.body).to include("https://docuseal.test/waiver.pdf")
+    end
+
+    it "leaves the file links out of the participants API" do
+      consents = %w[limited ops].to_h do |role|
+        user = User.create!(email: "#{role}-documents-api@example.com", name: role.titleize)
+        EventRoleAssignment.create!(user: user, event: event, role: role)
+        get api_v1_event_participant_path(event_id: event.slug, id: participant_event.id),
+          headers: { "Authorization" => "Bearer #{MobileToken.generate_for(user).token}" }
+        [ role, JSON.parse(response.body)["participant"]["consents"].find { |c| c["id"] == waiver.id } ]
+      end
+
+      expect(consents["limited"]).to include("status" => "signed")
+      expect(consents["limited"].keys).not_to include("document_url", "documents")
+      expect(consents["ops"]).to include("document_url" => "https://docuseal.test/waiver.pdf")
     end
   end
 
@@ -438,6 +574,20 @@ RSpec.describe "Limited event role", type: :request do
       get admin_event_participant_path(event.slug, participant_event)
 
       expect(response.body).not_to include("Emergency contacts", "+15005550002")
+    end
+
+    it "keeps changes to them out of the history, except for safeguarding viewers" do
+      %w[limited ops].each do |role|
+        sign_in_with_role(role, email: "#{role}-ec-history@example.com")
+        get history_admin_event_participant_path(event.slug, participant_event)
+
+        expect(response).to have_http_status(:ok)
+        expect(response.body).not_to include("Emergency Contact", "Mary Jackson", "Aunt", "mary@example.com")
+      end
+
+      sign_in_with_role("event_admin", email: "admin-ec-history@example.com")
+      get history_admin_event_participant_path(event.slug, participant_event)
+      expect(response.body).to include("Emergency Contact", "Mary Jackson", "Aunt")
     end
   end
 

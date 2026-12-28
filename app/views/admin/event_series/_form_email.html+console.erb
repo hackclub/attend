@@ -1,0 +1,17 @@
+<%# One box of the series form. Locals: f, save (true when the box saves on its own) %>
+<section class="cs-container border-2 border-dashed border-orange-400">
+  <div class="cs-container-header">
+    <h2 class="cs-h2">Email</h2>
+    <p class="cs-container-description">Only global admins see this.</p>
+  </div>
+  <div class="cs-container-body space-y-4">
+    <div class="cs-option">
+      <%= f.check_box :emails_paused, { checked: @series.emails_paused? } %>
+      <div>
+        <%= f.label :emails_paused, "Pause all email", class: "cs-option-label" %>
+        <p class="cs-option-description">Attend sends no email for any event in this series: invitations, guardian and waiver emails, broadcasts and staff notifications are all dropped. They are not saved for later, so unpausing won't send them. Texts and Slack messages still go out.</p>
+      </div>
+    </div>
+  </div>
+  <%= cs_settings_save f if local_assigns[:save] %>
+</section>

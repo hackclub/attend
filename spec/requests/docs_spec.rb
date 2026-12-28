@@ -14,27 +14,13 @@ RSpec.describe "Docs", type: :request do
   end
 
   let(:global_admin) { User.create!(email: "ga-docs@example.com", name: "Global Admin", global_role: "global_admin") }
-  let(:regular_user) { User.create!(email: "user-docs@example.com", name: "Regular User") }
 
-  # MINTLIFY_DOCS_HOST is unset in test, so /docs is still the Scalar fallback.
-  # Delete this block once the env var is set everywhere and the vendored
-  # bundle goes with it.
-  describe "GET /docs (Scalar fallback)" do
-    it "renders for a signed-out visitor" do
-      get docs_path
-      expect(response).to have_http_status(:ok)
-      expect(response.body).to include("api-reference")
-      expect(response.body).to include(openapi_path)
-    end
-
-    it "renders for a signed-in user" do
-      sign_in regular_user
-      get docs_path
-      expect(response).to have_http_status(:ok)
-    end
+  it "has no /docs page while MINTLIFY_DOCS_HOST is unset" do
+    get docs_path
+    expect(response).to have_http_status(:not_found)
   end
 
-  # The proxy is what /docs becomes once MINTLIFY_DOCS_HOST is set.
+  # What /docs is once MINTLIFY_DOCS_HOST is set.
   describe "the Mintlify proxy" do
     let(:host) { "attend-docs.mintlifysite.com" }
 

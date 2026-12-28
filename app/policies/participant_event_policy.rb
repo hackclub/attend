@@ -21,6 +21,16 @@ class ParticipantEventPolicy < ApplicationPolicy
     can_edit?
   end
 
+  # update? for staff-only surfaces such as MCP: the same roles, plus series
+  # members, but not the participant's own claim on their record. Someone who
+  # staffs one event is an ordinary participant at another.
+  def staff_update?
+    return true if user.global_admin?
+    return false unless record.event && record.event == Current.event
+
+    has_role?("event_admin", "ops", "limited") || user.series_member_for_event?(record.event)
+  end
+
   def destroy?
     user.global_admin? || has_role?("event_admin")
   end
@@ -52,10 +62,11 @@ class ParticipantEventPolicy < ApplicationPolicy
     unreject?
   end
 
-  # Whether this user may move the registration to new_status. Anything into
-  # or out of rejected needs the event-admin bar on top of update?.
+  # Whether this user may move the registration to new_status. That is staff's
+  # call, never the participant's own, which update? alone would allow.
+  # Anything into or out of rejected needs the event-admin bar on top.
   def change_status?(new_status)
-    return true unless record.rejected? || new_status.to_s == "rejected"
+    return staff_update? unless record.rejected? || new_status.to_s == "rejected"
 
     unreject?
   end
@@ -97,34 +108,44 @@ class ParticipantEventPolicy < ApplicationPolicy
     has_role?("event_admin", "ops", "limited")
   end
 
+  # Opens the medical page. How much of the record it shows is up to
+  # MedicalPolicy#show_full_details?.
   def view_medical?
     return true if user.global_admin?
     return false unless record.event == Current.event
-    has_role?("event_admin", "ops", "limited", "safeguarding_lead")
+    acts_as?("event_admin", "ops", "limited", "safeguarding_lead")
   end
 
+  # Same bar as MedicalPolicy#update?: ops and limited can read, not change.
   def update_medical?
     return true if user.global_admin?
     return false unless record.event == Current.event
-    has_role?("event_admin", "ops", "limited", "safeguarding_lead")
+    acts_as?("event_admin", "safeguarding_lead")
   end
 
   def view_safeguarding?
     return true if user.global_admin?
     return false unless record.event == Current.event
-    has_role?("safeguarding_lead", "event_admin")
+    acts_as?("safeguarding_lead", "event_admin")
   end
 
   def update_safeguarding?
     return true if user.global_admin?
     return false unless record.event == Current.event
-    has_role?("safeguarding_lead", "event_admin")
+    acts_as?("safeguarding_lead", "event_admin")
   end
 
   def view_consents?
     return true if user.global_admin?
     return false unless record.event == Current.event
     has_role?("event_admin", "safeguarding_lead", "ops", "limited")
+  end
+
+  # Opening a signed document, as opposed to seeing that it was signed. The
+  # files carry the phone numbers and dates of birth filled in when they were
+  # issued, so roles those are hidden from get the status only.
+  def open_consent_documents?
+    view_consents? && user.can_view_participant_pii?(record.event)
   end
 
   def reset_waiver?
@@ -156,14 +177,16 @@ class ParticipantEventPolicy < ApplicationPolicy
     user.global_admin? || false
   end
 
-  # Minting or reviving a guardian's portal link ("Copy Portal Link"). Every
-  # staff role that sees the admin participant page has always been handed
-  # the link there, so this is theirs too. It is narrower than show?, which
-  # also lets participants and guardians see their own record.
+  # Seeing or minting a guardian's portal link ("Copy portal link").
+  # Whoever opens that link acts as the guardian and sees the contact details
+  # and birthday some roles are kept from, so it goes to the event admins who
+  # manage guardians and no other staff. Those who are registered themselves
+  # never get their own guardian's: the portal is where that guardian consents
+  # for them.
   def guardian_portal_link?
-    return true if user.global_admin?
-    return false unless record.event == Current.event
-    has_role?("event_admin", "ops", "limited", "safeguarding_lead")
+    return false if user.staffing_own_registration?(record.participant)
+
+    manage_guardians?
   end
 
   class Scope < ApplicationPolicy::Scope
@@ -223,10 +246,7 @@ class ParticipantEventPolicy < ApplicationPolicy
   def has_event_role?
     return true if user.global_admin?
 
-    event = Current.event
-    return false unless event
-
-    user.event_role_assignments.exists?(event: event)
+    user.any_event_role_for?(Current.event)
   end
 
   def has_role?(*roles)
@@ -234,5 +254,13 @@ class ParticipantEventPolicy < ApplicationPolicy
     return false unless event
 
     user.event_role_assignments.exists?(event: event, role: roles)
+  end
+
+  # has_role?, with series members counted as event admins on every event in
+  # their series.
+  def acts_as?(*roles)
+    return true if has_role?(*roles)
+
+    roles.include?("event_admin") && Current.event.present? && user.series_member_for_event?(Current.event)
   end
 end

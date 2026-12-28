@@ -4,15 +4,23 @@ module Airtable
   class Client
     BASE_URL = "https://api.airtable.com/v0".freeze
 
-    # The OAuth connection wins over a pasted personal access token; the app-wide
-    # credentials are a last resort for events configured neither way.
-    def self.for_event(event)
-      api_key = event.airtable_connection&.fresh_access_token! ||
-        event.airtable_api_key.presence ||
-        Rails.application.credentials.dig(:airtable, :api_key)
-      base_id = event.airtable_base_id.presence || Rails.application.credentials.dig(:airtable, :base_id)
+    BASE_ID_FORMAT = /\Aapp[\w-]+\z/
 
-      new(api_key: api_key, base_id: base_id)
+    # The OAuth connection wins over a pasted personal access token; the app-wide
+    # credentials are a last resort for events configured neither way. They only
+    # ever go with the app-wide base: an event can't choose what the shared key
+    # writes to.
+    def self.for_event(event)
+      unless event.airtable_credentials?
+        raise ConfigurationError, "Airtable isn't connected for this event" if event.airtable_base_id.present?
+
+        return new
+      end
+      # Every sync and push starts here, so nothing reaches the account of
+      # someone who has left the event.
+      raise OwnerAccessError unless event.airtable_sync_owner_has_access?
+
+      new(api_key: event.airtable_connection&.fresh_access_token! || event.airtable_api_key, base_id: event.airtable_base_id)
     end
 
     def initialize(api_key: nil, base_id: nil)
@@ -21,6 +29,8 @@ module Airtable
 
       raise ConfigurationError, "Airtable API key is required" if @api_key.blank?
       raise ConfigurationError, "Airtable base ID is required" if @base_id.blank?
+      # It goes into every request's path as it is.
+      raise ConfigurationError, "Airtable base ID should look like appXXXX" unless BASE_ID_FORMAT.match?(@base_id)
     end
 
     def list_records(table_name, options = {})

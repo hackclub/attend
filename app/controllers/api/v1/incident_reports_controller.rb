@@ -84,7 +84,7 @@ module Api
       end
 
       # Events the reporter helps run, so the app can point them at the
-      # event's incident log, which can escalate to HQ from there.
+      # event's incident log, which files S0 and S1 entries with HQ.
       def organizer_events
         reportable_events.where(id: current_user.event_role_assignments.select(:event_id)).limit(3)
       end
@@ -96,7 +96,8 @@ module Api
         return if choice.blank?
 
         if choice.start_with?("custom:")
-          report.custom_event_name = choice.delete_prefix("custom:")
+          name = choice.delete_prefix("custom:")
+          report.custom_event_name = name if Setting.incident_reports_custom_event_list.include?(name)
         else
           report.event = reportable_events.find_by(id: choice)
         end

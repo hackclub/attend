@@ -202,7 +202,20 @@ RSpec.describe DocusealJobs::CreateCustomDocumentJob, type: :job do
       expect(consent.pending_on).to eq("guardian")
     end
 
-    it "falls back to participant-only for dual-signer documents without a guardian" do
+    it "waits for a minor's guardian before creating a dual-signer document" do
+      dual_doc = create(:custom_document, :dual_signer, event: event, docuseal_template_id: "9999")
+      consent = create(:consent, participant_event: pe, consent_type: :custom_document,
+        custom_document: dual_doc)
+
+      expect(client).not_to receive(:create_submission)
+
+      described_class.perform_now(consent.id)
+
+      expect(consent.reload).to be_pending
+    end
+
+    it "falls back to participant-only for an adult's dual-signer documents" do
+      pe.participant.update!(date_of_birth: 25.years.ago)
       dual_doc = create(:custom_document, :dual_signer, event: event, docuseal_template_id: "9999")
       consent = create(:consent, participant_event: pe, consent_type: :custom_document,
         custom_document: dual_doc)

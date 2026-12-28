@@ -22,7 +22,9 @@ module Api
       end
 
       # What the new and edit forms offer: the scale, the pick lists, and the
-      # people on this event an incident can name.
+      # people on this event an incident can name. Any role may log an incident,
+      # but read-only staff don't see who is registered, so they get no
+      # participants to pick from.
       def options
         authorize Incident, :create?
 
@@ -34,11 +36,11 @@ module Api
           default_visible_to_roles: Incident::DEFAULT_VISIBLE_TO_ROLES,
           default_severity: IncidentLevel::DEFAULT,
           emergency_level: IncidentLevel::EMERGENCY,
-          participants: @event.participant_events.includes(:participant).order("participants.legal_first_name").map do |pe|
+          participants: nameable_participant_events.map do |pe|
             { id: pe.id, name: pe.participant.display_name, email: pe.participant.email }
           end,
           staff: @event.event_role_assignments.includes(:user).map(&:user).uniq.sort_by(&:display_name_or_fallback).map do |user|
-            { id: user.id, name: user.display_name_or_fallback, email: user.email }
+            { id: user.id, name: @event.worker_hidden_from?(user, current_user) ? user.email : user.display_name_or_fallback, email: user.email }
           end,
           reporter_phone: current_user.oidc_claims&.dig("phone_number")
         }
@@ -54,80 +56,60 @@ module Api
         incident.reported_by = current_user
         authorize incident
 
-        escalation = build_escalation(incident) if params[:escalate].present? && ActiveModel::Type::Boolean.new.cast(params[:escalate])
-
-        # Both halves are checked before anything is saved, as on the web form,
-        # so a failed escalation never leaves a half-done log entry.
-        if escalation
-          incident_ok = incident.valid?
-          escalation_ok = escalation.valid?
-          unless incident_ok && escalation_ok
-            escalation.errors.full_messages.each { |m| incident.errors.add(:base, "Escalation: #{m}") }
-            return render_validation_errors(incident)
-          end
-        end
-
+        # Checked before anything is saved, as on the web form, so an S0/S1
+        # entry is never left without its HQ report.
+        filing = hq_filing_for(incident)
+        return render_validation_errors(incident) unless IncidentHqFiling.valid_with_incident?(filing, incident)
         return render_validation_errors(incident) unless incident.save
 
         audit_api_change!(:record_create, incident)
-        escalated = false
-        if escalation
-          report = escalation.call
-          escalated = report.persisted?
-          notify_firehouse(incident) if escalated && firehouse_eligible?(incident)
-        end
+        report = filing&.call
 
         render json: {
           incident: incident_json(incident.reload),
-          notice: create_notice(escalation, escalated)
+          notice: create_notice(filing, report)
         }, status: :created
       end
 
       def update
         authorize @incident
 
-        @incident.assign_attributes(incident_params)
+        return render_validation_errors(@incident) unless @incident.assign_with_links(incident_params)
+
         changes = @incident.changes.except("updated_at")
+        # Raising an entry to S0 or S1 files it with HQ, as logging it there does.
+        filing = hq_filing_for(@incident)
+        return render_validation_errors(@incident) unless IncidentHqFiling.valid_with_incident?(filing, @incident)
         return render_validation_errors(@incident) unless @incident.save
 
         audit_api_change!(:record_update, @incident)
+        report = filing&.call
         if @incident.slack_message_ts.present? && changes.any?
           SendIncidentUpdateToSlackJob.perform_later(@incident.id, current_user.id, changes)
         end
 
-        render json: { incident: incident_json(@incident.reload), notice: "Incident was successfully updated." }
+        notice = report&.persisted? ? "Incident updated and filed with Hack Club HQ." : "Incident was successfully updated."
+        render json: { incident: incident_json(@incident.reload), notice: notice }
       end
 
-      # Idempotent like the web action: the row lock serialises two people
-      # escalating at once, and the unique index is the backstop.
+      # Organizers no longer escalate: S0 and S1 entries are filed with HQ on
+      # save, and only HQ staff send reports on to the fire department. Older
+      # app builds still call this, so tell them why it's gone.
       def escalate
-        authorize @incident
-
-        report = nil
-        already = false
-        @incident.with_lock do
-          if @incident.escalated?
-            already = true
-          else
-            report = build_escalation(@incident).call
-          end
-        end
-
-        if already
-          render json: { incident: incident_json(@incident.reload), notice: "This incident has already been escalated to Hack Club HQ." }
-        elsif report.persisted?
-          audit_api_change!(:escalate, @incident, changed_fields: {}, metadata: { incident_report_id: report.id })
-          notify_firehouse(@incident) if firehouse_eligible?(@incident)
-          render json: { incident: incident_json(@incident.reload), notice: "Escalated to Hack Club HQ. Their safeguarding team has been notified." }
-        else
-          render json: { error: "Couldn't escalate: #{report.errors.full_messages.to_sentence}", errors: report.errors.full_messages },
-            status: :unprocessable_entity
-        end
-      rescue ActiveRecord::RecordNotUnique
-        render json: { incident: incident_json(@incident.reload), notice: "This incident has already been escalated to Hack Club HQ." }
+        authorize @incident, :show?
+        render json: {
+          error: "Escalating to Hack Club HQ has been removed. S0 and S1 incidents are filed with HQ automatically when they're saved.",
+          incident: incident_json(@incident)
+        }, status: :gone
       end
 
       private
+
+      def nameable_participant_events
+        return ParticipantEvent.none unless current_user.can_view_participants?(@event)
+
+        @event.participant_events.includes(:participant).order("participants.legal_first_name")
+      end
 
       # Incidents are attributed to the person who logs them.
       def reject_api_key_auth
@@ -167,28 +149,22 @@ module Api
         )
       end
 
-      def escalation_params
-        params.fetch(:escalation, {}).permit(:emergency_services_called, :reporter_phone)
+      # The callback number and emergency-services flag for an S0/S1 entry.
+      # Older app builds send them as `escalation`.
+      def hq_report_params
+        fields = params[:hq_report].presence || params[:escalation].presence
+        fields.is_a?(ActionController::Parameters) ? fields.permit(:emergency_services_called, :reporter_phone) : {}
       end
 
-      def build_escalation(incident)
-        IncidentEscalation.new(incident: incident, user: current_user, **escalation_params.to_h.symbolize_keys)
+      def hq_filing_for(incident)
+        IncidentHqFiling.due_for(incident, user: current_user, **hq_report_params.to_h.symbolize_keys)
       end
 
-      # Medical incidents stay HQ-only; the Firehouse channel is for conduct.
-      def firehouse_eligible?(incident)
-        incident.behavior? || incident.safeguarding? || incident.other?
-      end
-
-      def notify_firehouse(incident)
-        SendIncidentToSlackJob.perform_later(incident.id, current_user.id)
-      end
-
-      def create_notice(escalation, escalated)
-        if escalated
-          "Incident logged and escalated to Hack Club HQ."
-        elsif escalation
-          "Incident logged, but the HQ report couldn't be filed. You can retry from the incident page."
+      def create_notice(filing, report)
+        if report&.persisted?
+          "Incident logged and filed with Hack Club HQ."
+        elsif filing
+          "Incident logged, but the HQ report couldn't be filed. Contact Hack Club HQ directly."
         else
           "Incident was successfully created."
         end
@@ -248,8 +224,8 @@ module Api
           details: incident.details,
           actions_taken: casework ? incident.actions_taken : nil,
           visible_to_roles: incident.visible_to_roles.reject(&:blank?),
-          medication_dispensed: incident.medication_dispensed?,
-          medications: incident.medications.map { |m| { id: m.id, name: m.name, dose: m.dose, notes: m.notes } },
+          medication_dispensed: casework ? incident.medication_dispensed? : nil,
+          medications: (casework ? incident.medications : []).map { |m| { id: m.id, name: m.name, dose: m.dose, notes: m.notes } },
           participants: participant_events.map do |pe|
             participant = pe.participant
             {
@@ -258,7 +234,11 @@ module Api
               email: participant.email
             }
           end,
-          helping_staff: incident.helping_staff.map { |user| person_json(user) },
+          # Picked by whoever filed it, so not a sign that they were there.
+          helping_staff: incident.helping_staff.map { |user|
+            hidden = @event.worker_hidden_from?(user, current_user)
+            person_json(user).merge(hidden ? { name: user.email } : {})
+          },
           timeline: casework ? timeline_json(incident) : [],
           permissions: {
             update: policy.update?,
@@ -266,7 +246,9 @@ module Api
             # Changing status from the comment box is an update.
             change_status: policy.update?,
             view_casework: casework,
-            escalate: policy.escalate? && !incident.escalated?
+            # Always false: organizers can't escalate any more. Kept so older
+            # app builds hide their escalate button.
+            escalate: false
           }
         )
       end

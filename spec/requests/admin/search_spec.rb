@@ -24,6 +24,56 @@ RSpec.describe "Admin search", type: :request do
     expect(JSON.parse(response.body)["participants"].map { |p| p["id"] }).to eq([ participant_event.id ])
   end
 
+  describe "which events it covers" do
+    let(:participant) { create(:participant, legal_first_name: "Ada", legal_last_name: "Lovelace", phone: "+14155550142", slack_user_id: "U0TESTADA1") }
+    let(:guardian) { create(:guardian, legal_first_name: "Annabella", legal_last_name: "Lovelace", email: "annabella@example.com") }
+    let(:user) { create(:user) }
+
+    before do
+      create(:guardian_participant_event, guardian: guardian, participant_event: participant_event)
+      sign_in user
+    end
+
+    def search(query)
+      get admin_search_path(q: query), headers: { "ACCEPT" => "application/json" }
+      expect(response).to have_http_status(:ok)
+      JSON.parse(response.body)
+    end
+
+    it "leaves out events the person is only read-only on" do
+      create(:event_role_assignment, user: user, event: event, role: "read_only")
+      # Staff elsewhere, so the admin area is open to them.
+      other_registration = create(:participant_event, participant: participant, event: create(:event))
+      create(:event_role_assignment, user: user, event: other_registration.event, role: "ops")
+
+      [ "Ada Lovelace", "U0TESTADA1", "+14155550142" ].each do |query|
+        expect(search(query)["participants"].map { |p| p["id"] }).to eq([ other_registration.id ])
+      end
+      expect(search("annabella")["guardians"]).to eq([])
+    end
+
+    it "covers the events of a series the person belongs to" do
+      event.update!(event_series: create(:event_series))
+      SeriesRoleAssignment.create!(user: user, event_series: event.event_series, role: "organizer")
+
+      expect(search("Ada Lovelace")["participants"].map { |p| p["id"] }).to eq([ participant_event.id ])
+      expect(search("+14155550142")["participants"].map { |p| p["id"] }).to eq([ participant_event.id ])
+      expect(search("annabella")["guardians"].size).to eq(1)
+    end
+
+    it "matches a phone number only for roles that can see one" do
+      assignment = create(:event_role_assignment, user: user, event: event, role: "limited")
+
+      expect(search("+14155550142")["participants"]).to eq([])
+      expect(search("Ada Lovelace")["participants"].map { |p| p["id"] }).to eq([ participant_event.id ])
+      expect(search("U0TESTADA1")["participants"].map { |p| p["id"] }).to eq([ participant_event.id ])
+
+      assignment.update!(role: "ops")
+
+      expect(search("+14155550142")["participants"].map { |p| p["id"] }).to eq([ participant_event.id ])
+    end
+  end
+
   describe "accents" do
     let(:admin) do
       User.create!(email: "search-accents@example.com", name: "Admin", global_role: "global_admin")

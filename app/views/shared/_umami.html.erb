@@ -1,0 +1,21 @@
+<%# Usage analytics: see lib/umami_analytics.rb. app/javascript/utils/umami.js
+    loads the tracker from the umami-config tag once its redaction is in
+    place, and sends a pageview after each Turbo render.
+
+    The meta tags change with every Turbo render. %>
+<% if UmamiAnalytics.enabled? %>
+  <meta name="umami-page" content="<%= umami_page_name %>">
+  <% if CredentialPaths.private_page?(request) %>
+    <meta name="umami-private" content="true">
+  <% else %>
+    <% if (user = umami_user) %>
+      <meta name="umami-user" content="<%= user.id %>" data-account-type="<%= umami_account_type(user) %>">
+    <% end %>
+    <%= tag.meta name: "umami-config", data: {
+          src: UmamiAnalytics.script_url,
+          website_id: UmamiAnalytics.website_id,
+          environment: Rails.env,
+          release: UmamiAnalytics.release
+        }.compact %>
+  <% end %>
+<% end %>

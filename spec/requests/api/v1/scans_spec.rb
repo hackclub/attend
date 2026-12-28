@@ -34,6 +34,38 @@ RSpec.describe "Api::V1::Scans", type: :request, fiat_registrations: true do
       end
     end
 
+    it "refuses someone who is only registered for another event" do
+      elsewhere = create(:participant_event)
+
+      [ elsewhere.participant.id, elsewhere.id, "attend://checkin/#{elsewhere.participant.id}" ].each do |identifier|
+        expect {
+          post "/api/v1/events/#{event.id}/scans",
+            params: { participant_id: identifier, scan_context_id: scan_context.id },
+            headers: auth_headers, as: :json
+        }.not_to change(Scan, :count)
+
+        expect(response).to have_http_status(:not_found)
+        expect(response.parsed_body).to eq("error" => "Participant not found for this event")
+      end
+    end
+
+    # Their old unsigned code is the same at every event, so it finds the
+    # registration they withdrew from here.
+    it "refuses someone withdrawn from this event who is going to another" do
+      create(:participant_event, participant: participant_event.participant)
+      participant_event.update_columns(status: "withdrawn")
+
+      expect {
+        post "/api/v1/events/#{event.id}/scans",
+          params: { participant_id: "attend://checkin/#{participant_event.participant.id}", scan_context_id: scan_context.id },
+          headers: auth_headers, as: :json
+      }.not_to change(Scan, :count)
+
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(response.parsed_body["error"]).to start_with("This registration was withdrawn")
+      expect(response.parsed_body).not_to have_key("participant")
+    end
+
     it "accepts an active passport when event badge issuance is disabled" do
       event.update!(nfc_badges_enabled: false)
       owner = create(:user)
@@ -244,9 +276,16 @@ RSpec.describe "Api::V1::Scans", type: :request, fiat_registrations: true do
         "participant_event_id" => participant_event.id,
         "checked_in_at" => scanned_at.iso8601
       )
-      expect(json.dig("participant", "headshot_url")).to match(
+      headshot_url = json.dig("participant", "headshot_url")
+      expect(headshot_url).to match(
         %r{\Ahttp://www\.example\.com/rails/active_storage/blobs/proxy/}
       )
+      get headshot_url
+      expect(response).to have_http_status(:ok)
+      travel 15.days do
+        get headshot_url
+        expect(response).to have_http_status(:not_found)
+      end
       expect(json.dig("participant", "scans_by_context")).to contain_exactly(
         include(
           "scan_context_id" => scan_context.id,

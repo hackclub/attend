@@ -27,14 +27,16 @@ Rails.application.configure do
   # and don't expire (presigned R2 URLs caused intermittent broken images).
   config.active_storage.resolve_model_to_route = :rails_storage_proxy
 
-  # Assume all access to the app is happening through a SSL-terminating reverse proxy.
-  # config.assume_ssl = true
+  # TLS ends at the ingress, so treat every request that reaches the app as
+  # HTTPS. This also keeps the app from redirecting health probes and
+  # in-cluster calls, which arrive over plain HTTP; sending browsers from
+  # http:// to https:// is the ingress's job.
+  config.assume_ssl = true
 
-  # Force all access to the app over SSL, use Strict-Transport-Security, and use secure cookies.
-  # config.force_ssl = true
-
-  # Skip http-to-https redirect for the default health check endpoint.
-  # config.ssl_options = { redirect: { exclude: ->(request) { request.path == "/up" } } }
+  # Mark cookies Secure and send Strict-Transport-Security. Only for the host
+  # itself: other names under it aren't this app's to speak for.
+  config.force_ssl = true
+  config.ssl_options = { hsts: { subdomains: false } }
 
   # Log to STDOUT with the current request id as a default log tag.
   config.log_tags = [ :request_id ]

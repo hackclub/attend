@@ -145,6 +145,21 @@ RSpec.describe "Admin::Incidents visibility", type: :request do
       end
     end
 
+    it "shows medication given to the handlers and not to the reporter" do
+      handler = staff("safeguarding_lead", email: "sl-medication-incidents-spec@example.com")
+      incident.update!(category: "medical", participant_events: [ create(:participant_event, event: event) ], helping_staff: [ handler ],
+        medication_dispensed: true, medications_attributes: [ { name: "Paracetamol", dose: "2 x 500mg", notes: "After lunch" } ])
+
+      sign_in reporter
+      get admin_event_incident_path(event, incident)
+      expect(response.body).to include("Confidential summary")
+      expect(response.body).not_to include("Paracetamol", "After lunch")
+
+      sign_in handler
+      get admin_event_incident_path(event, incident)
+      expect(response.body).to include("Paracetamol", "After lunch")
+    end
+
     it "keeps the status dropdown off the reporter's comment box" do
       sign_in reporter
 

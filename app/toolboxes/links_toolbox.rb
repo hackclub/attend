@@ -91,9 +91,7 @@ class LinksToolbox < ApplicationToolbox
     @participant = Participant.find(params[:participant_id])
 
     registrations = @participant.participant_events.includes(:event)
-    unless current_user.global_admin?
-      registrations = registrations.where(event_id: current_user.assigned_events.select(:id))
-    end
+      .where(event_id: participant_viewer_events.select(:id))
     if (event = current_event)
       registrations = registrations.where(event_id: event.id)
     end
@@ -103,8 +101,7 @@ class LinksToolbox < ApplicationToolbox
     profile_url = public_profile_url(@participant)
     render json: {
       participant_id: @participant.id,
-      name: [ @participant.preferred_name.presence || @participant.legal_first_name,
-              @participant.legal_last_name ].join(" "),
+      name: participant_name(@participant),
       public_profile_url: profile_url,
       public_profile_note: profile_url ? nil : "No public profile. Profiles are opt-in — only the " \
         "participant can enable one, at #{attend_url("/dashboard/profile")}. There is no profile link to share.",

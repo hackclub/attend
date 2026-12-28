@@ -4,7 +4,7 @@ RSpec.describe "Admin::IncidentReportComments", type: :request do
   include Devise::Test::IntegrationHelpers
 
   let(:event) { create(:event) }
-  let(:global_admin) { User.create!(email: "ga-irc@example.com", name: "Global Admin", global_role: "global_admin") }
+  let(:global_admin) { User.create!(email: "ga-irc@example.com", name: "Global Admin", global_role: "global_admin", incident_reports_access: true) }
 
   let(:incident_report) do
     IncidentReport.create!(

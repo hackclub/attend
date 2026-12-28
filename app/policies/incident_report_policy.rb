@@ -1,32 +1,41 @@
-# Reports to HQ are confidential: only global admins read, comment on, or
-# configure them. Organizers see at most the status of a report they escalated,
-# and that goes through IncidentPolicy on the incident side.
+# Reports to HQ are confidential: only global admins picked for them (see
+# User#incident_reports_access?) read, comment on, or configure them, or send
+# them on to the fire department channel. Other global admins and the global
+# read-only role get nothing here. Organizers see at most the status of a
+# report filed from their incident log, and that goes through IncidentPolicy
+# on the incident side.
 class IncidentReportPolicy < ApplicationPolicy
   def index?
-    global_admin?
+    incident_reports_access?
   end
 
   def show?
-    global_admin?
+    incident_reports_access?
   end
 
   def comment?
-    global_admin?
+    incident_reports_access?
   end
 
   def manage_settings?
-    global_admin?
+    incident_reports_access?
+  end
+
+  # HQ staff only, never organizers: posting to the fire department channel
+  # is a triage decision.
+  def escalate_to_fire_department?
+    incident_reports_access?
   end
 
   class Scope < ApplicationPolicy::Scope
     def resolve
-      user&.global_admin? ? scope.all : scope.none
+      user&.incident_reports_access? ? scope.all : scope.none
     end
   end
 
   private
 
-  def global_admin?
-    user&.global_admin?
+  def incident_reports_access?
+    user&.incident_reports_access? || false
   end
 end

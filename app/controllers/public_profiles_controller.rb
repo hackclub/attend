@@ -6,6 +6,8 @@ class PublicProfilesController < ApplicationController
   # One card on the profile: the event plus how the participant was involved.
   ProfileEvent = Struct.new(:event, :attended, :staffed)
 
+  PHOTO_SAVER = { quality: 85, strip: true, background: [ 255, 255, 255 ] }.freeze
+
   def show
     @participant = find_participant
     return render :not_found, status: :not_found if @participant.nil?
@@ -24,6 +26,21 @@ class PublicProfilesController < ApplicationController
     return head :not_found if participant.nil?
 
     render json: profile_events_for(participant).filter_map { |pe| map_marker_for(pe.event) }
+  end
+
+  # A small copy of the photo without what the camera wrote into the original
+  # (where and when it was taken). Asked for again on every visit, so it's gone
+  # as soon as the profile or its photo is switched off.
+  def photo
+    participant = find_participant
+    photo = participant.public_profile_display_photo if participant&.public_profile_show_photo?
+    return head :not_found if photo.nil?
+
+    copy = photo.variant(resize_to_fill: [ 400, 400 ], format: :jpeg, saver: PHOTO_SAVER).processed
+    no_store
+    send_data copy.download, type: copy.content_type, disposition: "inline"
+  rescue ActiveStorage::FileNotFoundError, Vips::Error
+    head :not_found
   end
 
   private

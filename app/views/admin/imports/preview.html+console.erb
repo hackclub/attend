@@ -40,7 +40,7 @@
         <%= cs_status_icon(:error) %>
         <div>
           <p class="cs-alert-title">The file has no <%= @missing_columns.to_sentence %> <%= "column".pluralize(@missing_columns.count) %></p>
-          <p>New participants need a legal first and last name, so their rows can't be imported. Add the <%= "column".pluralize(@missing_columns.count) %> and upload the file again.</p>
+          <p>Participants need a legal first and last name, so their rows can't be imported. Add the <%= "column".pluralize(@missing_columns.count) %> and upload the file again.</p>
         </div>
       </div>
     <% end %>

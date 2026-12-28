@@ -7,14 +7,19 @@ class IncidentPolicy < ApplicationPolicy
     can_view_incident?
   end
 
+  # Global read-only reads every event's incident log but files nothing.
   def create?
+    event = Current.event
+    return false if user.global_read_only? && !(event && user.can_change_event?(event))
+
     has_any_role?
   end
 
   # Reporters can read and comment on what they filed, but changing it (and
-  # who it's shared with) is for the roles it's shared with.
+  # who it's shared with) is for the roles it's shared with. Sharing it with
+  # read_only lets that role read it, never change it.
   def update?
-    can_view_incident?(include_reporter: false)
+    can_change_event? && can_view_incident?(include_reporter: false)
   end
 
   def comment?
@@ -23,16 +28,12 @@ class IncidentPolicy < ApplicationPolicy
 
   # A reporter who holds none of the incident's roles gets a receipt: what they
   # submitted and where it stands, not the casework that followed it. The
-  # actions taken and the comment thread are written by the people handling the
-  # incident, and a safeguarding lead's follow-up is not the reporter's to read
+  # actions taken, the medication given and the comment thread are written by
+  # the people handling the incident, and a safeguarding lead's follow-up is not the reporter's to read
   # just because they raised it. Everyone who can see the incident by role sees
   # all of it.
   def view_casework?
     can_view_incident?(include_reporter: false)
-  end
-
-  def escalate?
-    can_view_incident?
   end
 
   class Scope < ApplicationPolicy::Scope
@@ -57,7 +58,7 @@ class IncidentPolicy < ApplicationPolicy
       event = Current.event
       return [] unless event
 
-      user.event_role_assignments.where(event: event).pluck(:role)
+      user.event_roles_for(event)
     end
   end
 
@@ -66,10 +67,14 @@ class IncidentPolicy < ApplicationPolicy
   def has_any_role?
     return true if user.global_admin?
 
-    event = Current.event
-    return false unless event
+    user.any_event_role_for?(Current.event)
+  end
 
-    user.event_role_assignments.exists?(event: event)
+  def can_change_event?
+    return true if user.global_admin?
+
+    event = Current.event
+    event.present? && user.can_change_event?(event)
   end
 
   def can_view_incident?(include_reporter: true)
@@ -78,7 +83,7 @@ class IncidentPolicy < ApplicationPolicy
     event = Current.event
     return false unless event
 
-    user_roles = user.event_role_assignments.where(event: event).pluck(:role)
+    user_roles = user.event_roles_for(event)
     return false if user_roles.empty?
 
     # Reporters keep access to what they filed, whichever roles it's shared

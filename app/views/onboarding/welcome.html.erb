@@ -46,6 +46,8 @@
 
   <%= render "onboarding/registration_note", event: current_event, class: "mt-6" %>
 
+  <%= render "onboarding/identity_verification", status: @identity_verification_status, class: "mt-6" %>
+
   <p class="portal-hint text-sm mt-6">You can come back and finish later. Your progress saves as you go.</p>
 
   <div class="mt-6">

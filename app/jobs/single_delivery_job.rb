@@ -130,6 +130,13 @@ class SingleDeliveryJob < ApplicationJob
       return
     end
 
+    # The mailer would drop it anyway; failing it here keeps the message from
+    # counting it as delivered.
+    if delivery.event.emails_paused?
+      delivery.update!(status: :failed, error_message: "Email is paused for this event")
+      return
+    end
+
     MessageMailer.broadcast(delivery: delivery).deliver_now
 
     delivery.update!(

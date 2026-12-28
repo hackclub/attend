@@ -225,20 +225,23 @@ RSpec.describe CsvImportService do
 
     context "when participant exists but not for this event" do
       let(:other_event) { create(:event) }
+      let(:participant) { create(:participant, email: "test@example.com", legal_first_name: "Old") }
 
       before do
-        participant = create(:participant, email: "test@example.com", legal_first_name: "Old")
         create(:participant_event, participant: participant, event: other_event)
       end
 
-      it "updates existing participant and creates new participant_event" do
-        result = service.import(valid_csv)
+      it "imports the row onto a record of its own, leaving the existing one alone" do
+        expect(service.import(valid_csv).imported_count).to eq(1)
 
-        expect(result.imported_count).to eq(1)
-        expect(ParticipantEvent.where(event: event).count).to eq(1)
+        expect(participant.reload.legal_first_name).to eq("Old")
+        expect(event.participants.sole).to have_attributes(email: "test@example.com", legal_first_name: "John", user_id: nil)
+      end
 
-        participant = Participant.find_by(email: "test@example.com")
-        expect(participant.legal_first_name).to eq("John")
+      it "leaves their Slack ID for them to link" do
+        service.import(valid_csv)
+
+        expect(Participant.find_by(email: "test@example.com").slack_user_id).to be_nil
       end
     end
 

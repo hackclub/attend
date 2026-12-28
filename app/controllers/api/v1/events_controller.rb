@@ -21,7 +21,7 @@ module Api
       before_action :require_user!
 
       def index
-        events = if current_user.global_admin?
+        events = if current_user.global_admin? || current_user.global_read_only?
           Event.all
         else
           current_user.assigned_events
@@ -112,8 +112,10 @@ module Api
         event.event_series_id.present? && member_series_ids.include?(event.event_series_id)
       end
 
+      # Global read-only staff hold read_only on every event (User#event_roles_for).
       def roles_for(event)
-        roles_by_event_id.fetch(event.id, [])
+        roles = roles_by_event_id.fetch(event.id, [])
+        current_user.global_read_only? ? roles | [ "read_only" ] : roles
       end
 
       def roles_by_event_id

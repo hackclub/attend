@@ -139,13 +139,25 @@ RSpec.describe SendPendingGuardianInvitesJob do
     it "does not re-invite guardians whose link is still live from recent use" do
       pe = submitted_minor_pe
       create(:guardian_participant_event, participant_event: pe,
-        invite_token_sent_at: 30.days.ago, invite_last_used_at: 1.day.ago,
+        invite_token_sent_at: 20.days.ago, invite_last_used_at: 1.day.ago,
         accepted_at: 20.days.ago, status: :in_progress)
       create(:consent, :signed, participant_event: pe)
 
       expect {
         described_class.perform_now(event.id)
       }.not_to have_enqueued_job(ActionMailer::Base.delivery_job)
+    end
+
+    it "re-invites guardians whose link has reached its maximum age, however recently they used it" do
+      pe = submitted_minor_pe
+      gpe = create(:guardian_participant_event, participant_event: pe,
+        invite_token_issued_at: 31.days.ago, invite_token_sent_at: 2.days.ago, invite_last_used_at: 1.day.ago,
+        accepted_at: 20.days.ago, status: :in_progress)
+      create(:consent, :signed, participant_event: pe)
+
+      expect {
+        described_class.perform_now(event.id)
+      }.to invitation_for(gpe)
     end
 
     it "skips guardians whose email is known-undeliverable" do

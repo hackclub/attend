@@ -338,6 +338,56 @@ RSpec.describe "Admin::TravelCalendar", type: :request, fiat_registrations: true
     end
   end
 
+  describe "who may change whether someone is picked up" do
+    let(:event) { create(:event, event_series: create(:event_series)) }
+    let(:participant_event) { create(:participant_event, event: event, status: :complete) }
+    let!(:travel) { Travel.create!(participant_event: participant_event, direction: "inbound", mode: "bus") }
+
+    it "shows safeguarding leads the calendar but doesn't let them change it" do
+      sign_in create(:event_role_assignment, event: event, role: "safeguarding_lead").user
+
+      get admin_event_travel_path(event)
+      expect(response).to have_http_status(:ok)
+      expect(response.body).not_to include(dismiss_pickup_admin_event_travel_path(event))
+
+      post dismiss_pickup_admin_event_travel_path(event), params: { travel_id: travel.id }
+      expect(response).to have_http_status(:redirect)
+      expect(travel.reload).not_to be_pickup_dismissed
+
+      travel.dismiss_pickup!
+      post restore_pickup_admin_event_travel_path(event), params: { travel_id: travel.id }
+      expect(travel.reload).to be_pickup_dismissed
+    end
+
+    it "lets the roles that edit travel, and series members, mark a pickup and undo it" do
+      people = %w[event_admin ops limited].map { |role| create(:event_role_assignment, event: event, role: role).user }
+      people << create(:series_role_assignment, event_series: event.event_series, role: "organizer").user
+
+      people.each do |person|
+        sign_in person
+
+        get admin_event_travel_path(event)
+        expect(response.body).to include(dismiss_pickup_admin_event_travel_path(event))
+        post dismiss_pickup_admin_event_travel_path(event), params: { travel_id: travel.id }
+        expect(travel.reload).to be_pickup_dismissed
+
+        get admin_event_travel_path(event)
+        expect(response.body).to include(restore_pickup_admin_event_travel_path(event))
+        post restore_pickup_admin_event_travel_path(event), params: { travel_id: travel.id }
+        expect(travel.reload).not_to be_pickup_dismissed
+      end
+    end
+
+    it "records both changes in the audit log" do
+      post dismiss_pickup_admin_event_travel_path(event), params: { travel_id: travel.id }
+      post restore_pickup_admin_event_travel_path(event), params: { travel_id: travel.id }
+
+      logs = AuditLog.where(event: event, record_type: "Travel", record_id: travel.id).order(:created_at)
+      expect(logs.map(&:action)).to eq(%w[dismiss_pickup restore_pickup])
+      expect(logs.map(&:actor)).to all(eq(admin))
+    end
+  end
+
   describe "POST /admin/events/:slug/scans" do
     it "invalidates the cached pickup state after venue check-in" do
       memory_store = ActiveSupport::Cache::MemoryStore.new
