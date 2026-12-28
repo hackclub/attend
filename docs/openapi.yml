@@ -2146,7 +2146,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "422":
-          description: Missing / invalid scan context, or validation failed.
+          description: Missing / invalid scan context, the registration was withdrawn or rejected, or validation failed.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }

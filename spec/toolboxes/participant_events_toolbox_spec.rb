@@ -159,6 +159,13 @@ RSpec.describe ParticipantEventsToolbox do
   end
 
   describe "#check_in" do
+    it "refuses a withdrawn registration" do
+      pe = create(:participant_event, event: event)
+      pe.update_columns(status: "withdrawn")
+
+      expect { run_check_in(pe) }.not_to change(Scan, :count)
+    end
+
     it "invalidates the journey cache after toolbox check-in", :fiat_registrations do
       memory_store = ActiveSupport::Cache::MemoryStore.new
       allow(Rails).to receive(:cache).and_return(memory_store)

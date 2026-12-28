@@ -115,7 +115,7 @@ export function mountScanner(element, config) {
       ui.showResult("Valid ticket · saved on this device", "success", { detail: `${label} · ${why} ${later}` })
     } else if (check.verdict === "cancelled") {
       ui.showResult("This registration was withdrawn or rejected", "error", {
-        detail: `${label} · The ticket is genuine but no longer counts. Check with the event team before letting them in. The scan was saved and will be sent later.`
+        detail: `${label} · The ticket is genuine but no longer counts. Check with the event team before letting them in. The scan was saved, but only counts if they have been reinstated.`
       })
     } else {
       ui.showResult("Saved on this device, but this code couldn't be checked", "warning", {

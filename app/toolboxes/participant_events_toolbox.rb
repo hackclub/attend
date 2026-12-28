@@ -96,6 +96,10 @@ class ParticipantEventsToolbox < ApplicationToolbox
       halt error: "#{event.name} has no check-in scan context configured — add one under the event's scan contexts first."
     end
 
+    if @participant_event.inactive?
+      halt error: "This registration was #{@participant_event.status}, so it can't be checked in. Reinstate it first."
+    end
+
     # Check-in is a scan, so this goes through the same path the scanners use:
     # first scan in the context mints an NFC badge token, and Scan's
     # after_create_commit puts it on the live scan feed.

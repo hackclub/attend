@@ -183,6 +183,9 @@ module Admin
       rescue ScanRecorder::ClientScanIdConflict => error
         render json: { error: error.message }, status: :conflict
         return
+      rescue ScanRecorder::InactiveRegistration => error
+        render json: { error: error.message }, status: :unprocessable_entity
+        return
       end
 
       scan = result.scan

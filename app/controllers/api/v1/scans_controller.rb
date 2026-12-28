@@ -204,7 +204,7 @@ module Api
           scan_context: scan_context_json(result.scan.scan_context),
           participant: participant_detail_json(participant_event.reload)
         }
-      rescue ScanRecorder::ClientScanIdConflict, ActiveRecord::RecordInvalid, CheckinCode::Invalid => e
+      rescue ScanRecorder::ClientScanIdConflict, ScanRecorder::InactiveRegistration, ActiveRecord::RecordInvalid, CheckinCode::Invalid => e
         render json: { error: e.message }, status: :unprocessable_entity
       end
 
