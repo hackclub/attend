@@ -109,4 +109,30 @@ RSpec.describe Reader do
 
     travel_to(2.minutes.from_now) { expect(reader).not_to be_online }
   end
+
+  describe ".visible_events_for" do
+    let(:own) { create(:event) }
+    let(:series_event) { create(:event, event_series: create(:event_series)) }
+    let!(:unrelated) { create(:event) }
+
+    it "is every event a person can open, read-only ones included, and no other" do
+      user = create(:user)
+      create(:event_role_assignment, user: user, event: own, role: "read_only")
+      create(:series_role_assignment, user: user, event_series: series_event.event_series)
+
+      visible = described_class.visible_events_for(user)
+
+      expect(visible).to contain_exactly(own, series_event)
+      expect(Event.all.select { |event| user.can_access_event?(event) }).to match_array(visible)
+      # Narrower: what they could pair a reader to.
+      expect(described_class.manageable_events_for(user)).to contain_exactly(series_event)
+    end
+
+    it "is every event for global admins and global read-only staff, and none for nobody" do
+      expect(described_class.visible_events_for(create(:user, global_role: "global_admin"))).to include(own, unrelated)
+      expect(described_class.visible_events_for(create(:user, global_role: "read_only"))).to include(own, unrelated)
+      expect(described_class.visible_events_for(create(:user))).to be_empty
+      expect(described_class.visible_events_for(nil)).to be_empty
+    end
+  end
 end

@@ -8,14 +8,18 @@ module Api
       include ReaderSerialization
 
       before_action :set_event
-      before_action :require_event_access, only: [ :index ]
+      before_action :require_event_access, only: [ :index, :show ]
       before_action :require_event_write_access, only: [ :create, :update, :destroy ]
-      before_action :set_reader, only: [ :update, :destroy ]
+      before_action :set_reader, only: [ :show, :update, :destroy ]
 
       def index
         readers = @event.readers.active.includes(:scan_context, :paired_by, :operator).by_name
 
         render json: { readers: readers.map { |reader| reader_staff_json(reader) } }
+      end
+
+      def show
+        render json: { reader: reader_staff_json(@reader) }
       end
 
       # Approves the pairing a reader is showing the short code for, pairing
@@ -90,7 +94,7 @@ module Api
       end
 
       def set_reader
-        @reader = @event.readers.active.find(params[:id])
+        @reader = @event.readers.active.includes(:scan_context, :paired_by, :operator).find(params[:id])
       end
 
       # The event's check-in point, for a pairing that names none.

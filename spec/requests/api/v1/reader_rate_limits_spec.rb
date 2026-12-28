@@ -114,6 +114,18 @@ RSpec.describe "Check-in reader rate limits", type: :request do
     expect(response).to have_http_status(:too_many_requests)
   end
 
+  it "counts refusing a pairing code with looking one up" do
+    statuses = Array.new(21) do
+      post "/api/v1/reader_pairings/ACDE-FGHJ/deny", headers: { "Authorization" => "Bearer nobody" }
+      response.status
+    end
+
+    expect(statuses).to eq([ 401 ] * 20 + [ 429 ])
+
+    get "/api/v1/reader_pairings/ACDE-FGHJ", headers: { "Authorization" => "Bearer nobody" }
+    expect(response).to have_http_status(:too_many_requests)
+  end
+
   it "lets one address start ten pairings a minute" do
     statuses = Array.new(11) do
       post "/api/v1/reader_pairings", params: { hardware: "proxmobil3" }, as: :json

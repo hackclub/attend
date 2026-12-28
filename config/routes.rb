@@ -812,11 +812,15 @@ Rails.application.routes.draw do
 
       # Check-in readers. A reader pairs itself with the first two (no
       # credential: it has none yet), a staff member looks its short code up
-      # with the third, and a paired reader reports in with the heartbeat.
+      # with the third or refuses it with the fourth, and a paired reader
+      # reports in with the heartbeat.
       # Staff manage an event's readers under events/:id/readers.
       resources :reader_pairings, only: [ :create, :show ], param: :user_code do
         collection do
           post :poll
+        end
+        member do
+          post :deny
         end
       end
       post "reader/heartbeat", to: "reader_heartbeats#create"
@@ -912,7 +916,7 @@ Rails.application.routes.draw do
         resource :checkin_codes, only: [ :show ]
         # Check-in readers paired to the event. Creating one approves a
         # pairing by the short code on the reader's screen.
-        resources :readers, only: [ :index, :create, :update, :destroy ]
+        resources :readers, only: [ :index, :show, :create, :update, :destroy ]
         # Stays (during, before, after the event) and their rosters. A shop that
         # sells a pre/post-event night adds buyers to the roster here.
         resources :stays, only: [ :index ], controller: "rooming_stays" do

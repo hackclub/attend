@@ -2112,11 +2112,20 @@ paths:
       summary: List scans
       x-mint:
         href: /api-reference/scans/list-scans
-      description: >-
+      description: |
         Recent scans for the event. Pass `since` for incremental sync
         (oldest-first, up to 500); otherwise the latest 100 are returned. A
         scan made by a check-in reader carries the reader in `reader`, and
         `scanned_by` is then the staff member the reader scans for.
+
+        To follow what readers are scanning, narrow the list with
+        `readers_only`, `reader_id` or `reader_slug`: without one, the latest
+        100 scans at a busy event may hold none a reader made. The filters
+        combine with each other, with `scan_context_id` and with `since`.
+
+        A scan that is undone is deleted, so it never appears in a later
+        page. A `since` poll lists the ids of scans deleted since then in
+        `removed_scan_ids`.
       parameters:
         - $ref: "#/components/parameters/EventIdNumeric"
         - name: scan_context_id
@@ -2129,6 +2138,31 @@ paths:
           required: false
           schema: { type: string, format: date-time }
           description: Return scans created after this time (incremental sync).
+        - name: readers_only
+          in: query
+          required: false
+          schema: { type: boolean }
+          description: >-
+            Only scans a check-in reader made: one paired in Attend (the scan
+            has a `reader`), or one set up with a staff token, which Attend
+            knows only by a `client_scan_id` of the form `pm3:<slug>:<uuid>`.
+        - name: reader_id
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+          description: >-
+            Only scans made by this paired reader. A reader's scans stay with
+            the event they were made for when it is moved or unpaired, so its
+            id goes on finding them here.
+        - name: reader_slug
+          in: query
+          required: false
+          schema: { type: string, maxLength: 32, pattern: "^[a-z0-9]+(-[a-z0-9]+)*$", example: side-door }
+          description: >-
+            Only scans made by the token reader with this slug: those whose
+            `client_scan_id` starts `pm3:<slug>:` and that carry no `reader`.
+            A paired reader's scans carry a slug too, but are found with
+            `reader_id`.
       responses:
         "200":
           description: Scans.
@@ -2140,8 +2174,27 @@ paths:
                   scans:
                     type: array
                     items: { $ref: "#/components/schemas/Scan" }
+                  removed_scan_ids:
+                    type: array
+                    items: { type: string, format: uuid }
+                    description: >-
+                      With `since`: the ids of scans deleted since then
+                      (undone by staff, or gone with their registration or
+                      scan point), oldest removal first. Drop the ones you
+                      hold and ignore the rest: the list is not narrowed by
+                      the other filters, and it reaches back 30 seconds
+                      before `since`, so an id can be listed in more than one
+                      poll. When `has_more` is true it stops at `synced_at`,
+                      as the scans do. Removing a scan can change
+                      `first_scan_in_context` on the person's other scans at
+                      that scan point. Always an empty list without `since`.
                   has_more: { type: boolean }
                   synced_at: { type: string, format: date-time }
+        "422":
+          description: "`reader_id` is not a UUID, or `reader_slug` is not a reader slug."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -2389,6 +2442,33 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
 
   /events/{event_id}/readers/{id}:
+    get:
+      tags: [Readers]
+      summary: Get a reader
+      x-mint:
+        href: /api-reference/readers/get-a-reader
+      description: >-
+        One paired reader, as the list returns it. Needs read access to the
+        event. `404` for a reader of another event or one that was unpaired.
+      parameters:
+        - $ref: "#/components/parameters/EventIdUuid"
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+          description: Reader id.
+      responses:
+        "200":
+          description: The reader.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reader: { $ref: "#/components/schemas/Reader" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
     patch:
       tags: [Readers]
       summary: Update a reader
@@ -2498,8 +2578,8 @@ paths:
         Which reader is asking to be paired with this code, as the reader
         itself reported it (so not to be trusted as proof of anything). For
         showing a staff member what they are about to approve. Needs a user
-        who can change at least one event. Limited to 20 lookups a minute per
-        IP address, so a code can't be guessed.
+        who can change at least one event. Limited, together with refusals,
+        to 20 a minute per IP address, so a code can't be guessed.
       parameters:
         - name: user_code
           in: path
@@ -2522,8 +2602,58 @@ paths:
                       serial: { type: string, nullable: true }
                       firmware_version: { type: string, nullable: true }
                       expires_in: { type: integer, description: Seconds left to approve it. }
+                      already_paired:
+                        type: array
+                        description: >-
+                          Readers paired right now that report the same
+                          hardware and serial, at events the caller can open
+                          (read access is enough). Most likely the same
+                          device, about to be listed twice: suggest unpairing
+                          the old entry. Readers at events the caller can't
+                          open are left out, so an empty list doesn't mean
+                          the serial is paired nowhere. Empty when the reader
+                          gave no serial.
+                        items:
+                          type: object
+                          properties:
+                            id: { type: string, format: uuid }
+                            name: { type: string, example: Front door }
+                            event_id: { type: string, format: uuid }
+                            event_name: { type: string, example: The Great Hackathon }
         "404":
           description: No reader is waiting with that code.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /reader_pairings/{user_code}/deny:
+    post:
+      tags: [Readers]
+      summary: Refuse a pairing code
+      x-mint:
+        href: /api-reference/readers/refuse-a-pairing-code
+      description: >-
+        "This isn't my reader": refuse the pairing a reader is showing this
+        code for. The code stops working, and the reader starts over with a
+        new one at its next poll. Takes no event and no body. Needs a user
+        who can change at least one event, as looking the code up does, and
+        shares its limit of 20 a minute per IP address.
+      parameters:
+        - name: user_code
+          in: path
+          required: true
+          schema: { type: string, example: KQ7M-2XWP }
+          description: The code on the reader's screen. Case, hyphen and spaces are ignored.
+      responses:
+        "200":
+          description: Refused.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Success" }
+        "404":
+          description: No reader is waiting with that code (unknown, expired, already refused or already approved).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -5504,6 +5634,38 @@ components:
             Whether the caller can open this event's incident log (`GET
             /events/{event_id}/incidents`): true for a global admin or anyone
             with a role on the event itself. A series role alone doesn't count.
+        can_manage_readers:
+          type: boolean
+          description: >-
+            Whether the caller can pair, change, move and unpair this event's
+            check-in readers, and refuse a pairing code: any role but
+            read-only, a series member, or a global admin. Everyone the
+            event is listed for can list its readers. A server that doesn't
+            manage readers sends neither this nor
+            `can_show_freedom_waiver_on_readers`.
+        can_show_freedom_waiver_on_readers:
+          type: boolean
+          description: >-
+            Whether the caller may switch a reader's `show_freedom_waiver`
+            setting on at this event: safeguarding leads and global admins.
+            Anyone who can manage readers may switch it off. It says nothing
+            about whether the event uses freedom waivers; see
+            `freedom_waivers_enabled`.
+        travel_enabled:
+          type: boolean
+          description: Whether the event runs travel at all.
+        groups_enabled:
+          type: boolean
+          description: >-
+            Whether the event uses groups. Without them a reader's
+            `show_group` setting does nothing, and `groups` on a participant
+            is always empty.
+        freedom_waivers_enabled:
+          type: boolean
+          description: >-
+            Whether the event uses freedom waivers. Without them a reader's
+            `show_freedom_waiver` setting does nothing. Says nothing about
+            any one person.
 
     Series:
       type: object
@@ -5781,6 +5943,21 @@ components:
           properties:
             id: { type: string, format: uuid }
             name: { type: string, example: Front door }
+        first_scan_in_context:
+          type: boolean
+          description: >-
+            Whether this is the person's first scan at this scan point, going
+            by when each scan happened (`scanned_at`), as `outcome` does when
+            a scan is recorded. It says where the scan stands now: a scan
+            stops being the first when an earlier one arrives late from a
+            device that was offline, and the next one becomes the first when
+            the first is undone.
+        first_scanned_at:
+          type: string
+          format: date-time
+          description: >-
+            When the person was first scanned at this scan point: this scan's
+            own `scanned_at` when `first_scan_in_context` is true.
         created_at: { type: string, format: date-time }
 
     ReaderSettings:
@@ -6167,6 +6344,20 @@ components:
         high_support_flag: { type: boolean }
         can_leave_unaccompanied: { type: boolean }
         waiver_signed: { type: boolean }
+        groups:
+          type: array
+          description: >-
+            The event's groups this person is in, in the event's order, as a
+            scan's response lists them. Empty at an event that doesn't use
+            groups. Joining or leaving a group, and renaming, recolouring or
+            reordering one, counts as an update to each member for
+            `updated_since`.
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string, example: Blue team }
+              color: { type: string, nullable: true, example: "#338eda" }
         updated_at: { type: string, format: date-time }
         scans_by_context:
           type: array

@@ -19,6 +19,7 @@ module Api
             :dietary,
             :safeguarding_info,
             :consents,
+            :groups,
             participant: { headshot_attachment: :blob },
             guardian_participant_events: [ :guardian, :emergency_contacts ],
             travel_inbound: :travel_legs,
@@ -56,7 +57,7 @@ module Api
         participant_events = @event.participant_events
           .joins(:participant)
           .merge(Participant.trigram_search(query).or(by_id))
-          .preload(:participant, :medical, :dietary, :safeguarding_info, scans: :scan_context)
+          .preload(:participant, :medical, :dietary, :safeguarding_info, :groups, scans: :scan_context)
           .order(Arel.sql("#{Participant.trigram_search_rank_sql(query)} DESC"))
           .limit(20)
           .to_a
@@ -393,6 +394,7 @@ module Api
             :accommodation,
             :safeguarding_info,
             :consents,
+            :groups,
             guardian_participant_events: [ :guardian, :emergency_contacts ],
             travel_inbound: :travel_legs,
             travel_outbound: :travel_legs,
@@ -430,6 +432,7 @@ module Api
           **safeguarding_flags_json(safeguarding),
 
           waiver_signed: pe.waiver_signed?,
+          groups: groups_json(pe),
           updated_at: pe.updated_at.iso8601
         }
 
@@ -467,6 +470,16 @@ module Api
         end
 
         data
+      end
+
+      # The event's groups the person is in, as a scan's own response lists
+      # them. Empty at an event that doesn't use groups. Sorted here, as
+      # Group.ordered would, so a preloaded roster costs no query per person.
+      def groups_json(pe)
+        return [] unless @event.groups_enabled?
+
+        pe.groups.sort_by { |group| [ group.position, group.name ] }
+          .map { |group| { id: group.id, name: group.name, color: group.normalized_color } }
       end
 
       # Left out, not sent as false, for callers who can't see safeguarding

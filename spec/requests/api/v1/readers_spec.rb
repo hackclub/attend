@@ -73,6 +73,47 @@ RSpec.describe "Api::V1::Readers", type: :request do
     end
   end
 
+  describe "GET /api/v1/events/:event_id/readers/:id" do
+    let!(:reader) { create(:reader, event: event, name: "Door 1", operator: admin) }
+
+    it "returns one reader, as the list does" do
+      reader.record_heartbeat!(firmware_version: "1.2.0", queued_scans: 2, nfc: "ready", uptime_seconds: 60)
+
+      get "/api/v1/events/#{event.id}/readers/#{reader.id}", headers: headers_for(admin)
+      expect(response).to have_http_status(:ok)
+      shown = response.parsed_body["reader"]
+
+      get "/api/v1/events/#{event.id}/readers", headers: headers_for(admin)
+      expect(shown).to eq(response.parsed_body["readers"].sole)
+      expect(shown).to include("id" => reader.id, "name" => "Door 1", "queued_scans" => 2, "online" => true)
+      expect(shown.to_json).not_to include("token")
+    end
+
+    it "is open to read-only staff, and closed to everyone outside the event" do
+      read_only = create(:user)
+      create(:event_role_assignment, user: read_only, event: event, role: "read_only")
+
+      get "/api/v1/events/#{event.id}/readers/#{reader.id}", headers: headers_for(read_only)
+      expect(response).to have_http_status(:ok)
+
+      get "/api/v1/events/#{event.id}/readers/#{reader.id}", headers: headers_for(create(:user))
+      expect(response).to have_http_status(:forbidden)
+
+      key = EventApiToken.generate_for(event, user: admin, name: "integration").token
+      get "/api/v1/events/#{event.id}/readers/#{reader.id}", headers: { "Authorization" => "Bearer #{key}" }
+      expect(response).to have_http_status(:forbidden)
+    end
+
+    it "can't reach another event's reader, or an unpaired one" do
+      get "/api/v1/events/#{event.id}/readers/#{create(:reader).id}", headers: headers_for(admin)
+      expect(response).to have_http_status(:not_found)
+
+      reader.revoke!(by: admin)
+      get "/api/v1/events/#{event.id}/readers/#{reader.id}", headers: headers_for(admin)
+      expect(response).to have_http_status(:not_found)
+    end
+  end
+
   describe "POST /api/v1/events/:event_id/readers" do
     it "approves the pairing a reader is showing the code for" do
       pairing = pending_pairing

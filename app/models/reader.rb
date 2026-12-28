@@ -84,6 +84,17 @@ class Reader < ApplicationRecord
     Event.where(id: by_role).or(Event.where(event_series_id: by_series))
   end
 
+  # Events whose readers a person may list: the ones they can open
+  # (User#can_access_event?), read-only staff included, as one query.
+  def self.visible_events_for(user)
+    return Event.none unless user
+    return Event.all if user.global_admin? || user.global_read_only?
+
+    by_role = user.event_role_assignments.select(:event_id)
+    by_series = user.series_role_assignments.select(:event_series_id)
+    Event.where(id: by_role).or(Event.where(event_series_id: by_series))
+  end
+
   # Replaces the token, so whatever held the old one is cut off.
   def issue_token!
     raw = "#{TOKEN_PREFIX}#{SecureRandom.urlsafe_base64(32)}"
