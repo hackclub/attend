@@ -35,6 +35,24 @@ RSpec.describe "Api::V1::TokenRevocations", type: :request do
     expect(EventApiToken.find_by_token(token.token)).to be_nil
   end
 
+  # A reader's token is expected to leak one day; the same kill switch works.
+  it "unpairs a check-in reader whose token is presented" do
+    operator = create(:user)
+    reader = create(:reader, operator: operator, name: "Front door")
+    token = reader.issue_token!
+
+    expect { revoke(token) }.to have_enqueued_mail(ApiTokenMailer, :revoked)
+
+    body = JSON.parse(response.body)
+    expect(body["success"]).to be(true)
+    expect(body["owner_email"]).to eq(operator.email)
+    expect(body["key_name"]).to include("Front door").and include(reader.event.name)
+    expect(reader.reload).to be_revoked
+
+    post "/api/v1/reader/heartbeat", headers: { "Authorization" => "Bearer #{token}" }
+    expect(response).to have_http_status(:unauthorized)
+  end
+
   describe "global API token" do
     let(:user) { create(:user).tap { |u| u.update!(global_role: :global_admin) } }
 

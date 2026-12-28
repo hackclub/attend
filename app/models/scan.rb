@@ -6,6 +6,9 @@ class Scan < ApplicationRecord
   belongs_to :participant_event, touch: true
   belongs_to :user
   belongs_to :scan_context
+  # The check-in reader that made the scan, when one did. `user` is then the
+  # staff member answering for that reader (Reader#operator).
+  belongs_to :reader, optional: true
 
   has_one :participant, through: :participant_event
   has_one :event, through: :participant_event
@@ -35,13 +38,16 @@ class Scan < ApplicationRecord
   # Only what the scanner page lists. The device that scanned gets the person's
   # status and safety flags in its own response.
   def broadcast_scan
+    # One message for every listener, so what someone with no say would see.
+    worker = event.worker_hidden_from?(user, nil) ? user.email : user.name
+
     ActionCable.server.broadcast(
       "event_scans_#{event.id}",
       {
         scan_id: id,
         scanned_at: scanned_at.iso8601,
-        # One message for every listener, so what someone with no say would see.
-        scanned_by: event.worker_hidden_from?(user, nil) ? user.email : user.name,
+        # A reader's scan names the reader, then the person it scans for.
+        scanned_by: reader ? "#{reader.name} (reader, for #{worker})" : worker,
         participant: { display_name: participant.display_name }
       }
     )

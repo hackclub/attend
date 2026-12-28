@@ -7,6 +7,9 @@ module Api
       # Scanning checks people in and undoing a scan checks them back out, so
       # read-only staff can list scans but not make or remove them.
       before_action :require_event_write_access, only: [ :create, :destroy ]
+      # A check-in reader records scans for its own event and gets a much
+      # smaller answer (reader_scan_json). It can't list or undo them.
+      allows_reader only: :create
 
       # Cap for `since` incremental syncs — a stale client cursor must not be
       # able to load the event's entire scan history in one request.
@@ -15,7 +18,7 @@ module Api
       def index
         sync_cutoff = Time.current
         scans = Scan.for_event(@event)
-          .includes(:user, :scan_context, participant_event: :participant)
+          .includes(:user, :scan_context, :reader, participant_event: :participant)
           .recent
           .where("scans.created_at <= ?", sync_cutoff)
 
@@ -131,6 +134,9 @@ module Api
           unless scan_context
             return render json: { error: "Invalid scan context" }, status: :unprocessable_entity
           end
+        elsif (readers_own = current_reader && scan_contexts.find { |c| c.id == current_reader.scan_context_id })
+          # A reader that names no scan point means its own.
+          scan_context = readers_own
         elsif scan_contexts.size == 1
           scan_context = scan_contexts.first
         else
@@ -156,8 +162,8 @@ module Api
           )
         end
 
-        # Manual search-based scan
-        scan_source = "manual" if params[:source] == "manual"
+        # Manual search-based scan. A reader has no way to search.
+        scan_source = "manual" if params[:source] == "manual" && !current_reader
 
         unless participant_event
           return render json: { error: "Participant not found for this event" }, status: :not_found
@@ -172,7 +178,8 @@ module Api
           client_scanned_at: params[:scanned_at],
           client_sent_at: params[:client_sent_at],
           client_scan_id: params[:client_scan_id],
-          source: scan_source
+          source: scan_source,
+          reader: current_reader
         )
 
         # These also run on a retry of the first scan, in case the first
@@ -192,6 +199,10 @@ module Api
         # Auto-generate NFC badge token on first check-in if NFC is enabled
         if @event.nfc_badges_enabled? && scan_context.checks_in? && first_in_context
           participant_event.ensure_nfc_badge_token!
+        end
+
+        if current_reader
+          return render json: reader_scan_json(result, participant_event)
         end
 
         render json: {
@@ -225,6 +236,8 @@ module Api
       end
 
       def require_event_write_access
+        return require_reader_event!(@event) if current_reader
+
         require_event_write_access!(@event)
       end
 
@@ -237,8 +250,40 @@ module Api
           scanned_by: @event.worker_hidden_from?(scan.user, current_user) ? scan.user.email : scan.user.name,
           client_scan_id: scan.client_scan_id,
           source: scan.source,
+          # The check-in reader that made the scan; null when a person did.
+          # scanned_by is then the staff member answering for that reader.
+          reader: scan.reader && { id: scan.reader.id, name: scan.reader.name },
           scan_context: scan_context_json(scan.scan_context),
           created_at: scan.created_at.iso8601
+        }
+      end
+
+      # What a check-in reader gets back. It shows the answer to the person
+      # in front of it and to the queue behind them, and its token is assumed
+      # to leak one day, so this is only what its screen displays: no contact
+      # details, no medical flags, no ids beyond the registration's, nothing
+      # about who else scanned them. New fields are added here on purpose,
+      # never by sharing participant_detail_json.
+      def reader_scan_json(result, participant_event)
+        groups = current_reader.shows_groups? ? participant_event.groups.ordered : []
+        participant = {
+          participant_event_id: participant_event.id,
+          display_name: participant_event.participant.display_name,
+          groups: groups.map { |g| { name: g.name, color: g.normalized_color } }
+        }
+        # Left out, not false, unless the reader is set to show it: the reader
+        # says nothing for a missing key, and never "No".
+        if current_reader.shows_freedom_waiver?
+          participant[:freedom_waiver_granted] = participant_event.safeguarding_info&.freedom_waiver_granted || false
+        end
+
+        {
+          success: true,
+          outcome: result.outcome,
+          first_scan_in_context: result.first_scan_in_context?,
+          first_scanned_at: result.first_scanned_at.iso8601,
+          deduplicated: result.deduplicated?,
+          participant: participant
         }
       end
 

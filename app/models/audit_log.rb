@@ -130,6 +130,10 @@ class AuditLog < ApplicationRecord
     downgrade_visa_letter_rejection: "downgrade_rejection",
     resend_visa_letter: "resend_letter",
     invalidate_visa_letter: "invalidate_letter",
+    # Check-in readers (Reader). Renames and setting changes are "update".
+    pair_reader: "pair_reader",
+    unpair_reader: "unpair_reader",
+    take_over_reader: "take_over",
     # No longer recorded: the visa outcome went. Kept so earlier entries read.
     record_visa_outcome: "record_visa_outcome"
   }

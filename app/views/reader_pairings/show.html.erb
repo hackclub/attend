@@ -1,0 +1,133 @@
+<% content_for :title, "Pair a reader – Attend" %>
+
+<div class="w-full max-w-lg mx-auto">
+  <% if @pairing&.pending? %>
+    <div class="mb-6">
+      <h1 class="portal-title text-2xl mb-3">Pair this reader?</h1>
+      <p class="portal-body text-lg">
+        A check-in reader showing the code <strong class="font-mono whitespace-nowrap"><%= @pairing.formatted_user_code %></strong> is asking to be paired.
+      </p>
+    </div>
+
+    <div class="portal-note portal-note-warn mb-6">
+      <svg class="portal-note-icon" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z"/>
+      </svg>
+      <div>
+        <h2 class="portal-heading text-sm">Only approve a reader that is in front of you</h2>
+        <p class="portal-body text-sm mt-1">
+          Check that its screen shows <strong class="font-mono whitespace-nowrap"><%= @pairing.formatted_user_code %></strong> right now.
+          If someone sent you this link or this code, don't approve it: they would get a reader of their own
+          on your event.
+        </p>
+      </div>
+    </div>
+
+    <div class="portal-card p-5 sm:p-6 mb-6">
+      <h2 class="portal-heading text-base mb-3">The reader says it is</h2>
+      <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+        <dt class="portal-hint">Hardware</dt>
+        <dd class="portal-body"><%= @pairing.hardware.presence || "Not given" %></dd>
+        <dt class="portal-hint">Serial</dt>
+        <dd class="portal-body font-mono break-all"><%= @pairing.serial.presence || "Not given" %></dd>
+        <dt class="portal-hint">Firmware</dt>
+        <dd class="portal-body"><%= @pairing.firmware_version.presence || "Not given" %></dd>
+      </dl>
+      <p class="portal-hint text-sm mt-3">This comes from the device and isn't checked. The code on its screen is what counts.</p>
+      <% if @same_serial %>
+        <p class="portal-body text-sm mt-3">
+          A reader with this serial is already paired to <%= @event.name %> as <strong><%= @same_serial.name %></strong>.
+          If this is the same device, unpair the old entry on the Readers page afterwards.
+        </p>
+      <% end %>
+    </div>
+
+    <div class="portal-card p-5 sm:p-6 mb-6">
+      <% if @event_options.size > 1 %>
+        <%= form_with url: pair_reader_path, method: :get, class: "mb-5", data: { controller: "auto-submit", turbo_action: "replace" } do %>
+          <%= hidden_field_tag :code, @pairing.formatted_user_code %>
+          <%= label_tag :event_id, "Event", class: "portal-label" %>
+          <div class="flex gap-2">
+            <%= select_tag :event_id, options_from_collection_for_select(@event_options, :id, :name, @event.id),
+                  class: "portal-select", data: { action: "change->auto-submit#submit" } %>
+            <noscript><button type="submit" class="portal-btn portal-btn-secondary">Change</button></noscript>
+          </div>
+          <p class="portal-hint text-sm mt-1">The reader only ever sees this event.</p>
+        <% end %>
+      <% else %>
+        <p class="portal-label">Event</p>
+        <p class="portal-body mb-5"><%= @event.name %></p>
+      <% end %>
+
+      <%= form_with url: pair_reader_path, method: :post, class: "space-y-5" do %>
+        <%= hidden_field_tag :code, @pairing.formatted_user_code %>
+        <%= hidden_field_tag :event_id, @event.id %>
+
+        <% if @reader.errors.any? %>
+          <div class="portal-note portal-note-warn" role="alert">
+            <p class="portal-body text-sm"><%= @reader.errors.full_messages.to_sentence %>.</p>
+          </div>
+        <% end %>
+
+        <div>
+          <%= label_tag :name, "Name", class: "portal-label" %>
+          <%= text_field_tag :name, @reader.name, class: "portal-input", required: true, maxlength: 60, autocomplete: "off", aria: { describedby: "reader-name-hint" } %>
+          <p id="reader-name-hint" class="portal-hint text-sm mt-1">What staff will call it, like Door 1 or Lunch line.</p>
+        </div>
+
+        <div>
+          <%= label_tag :scan_context_id, "Scan point", class: "portal-label" %>
+          <%= select_tag :scan_context_id, options_from_collection_for_select(@scan_contexts, :id, :name, @reader.scan_context_id),
+                class: "portal-select", aria: { describedby: "reader-scan-point-hint" } %>
+          <p id="reader-scan-point-hint" class="portal-hint text-sm mt-1">What a tap on this reader records. You can change it later.</p>
+        </div>
+
+        <% if @may_show_freedom_waiver %>
+          <label class="portal-check-row" for="show_freedom_waiver">
+            <%= hidden_field_tag :show_freedom_waiver, "0", id: nil %>
+            <%= check_box_tag :show_freedom_waiver, "1", @reader.settings["show_freedom_waiver"] == true, class: "portal-check mt-0.5" %>
+            <span class="text-sm">
+              Show whether each person has a freedom waiver.
+              <span class="portal-hint block">Anyone near the screen can read it. Leave it off unless staff at this point need it.</span>
+            </span>
+          </label>
+        <% end %>
+
+        <%= button_tag "Pair this reader", type: "submit", class: "portal-btn portal-btn-primary w-full sm:w-auto" %>
+      <% end %>
+    </div>
+
+    <%= button_to "This isn't my reader", deny_reader_pairing_path(code: @pairing.formatted_user_code), method: :post,
+          class: "portal-btn portal-btn-quiet", form: { data: { turbo_confirm: "Refuse this pairing? The reader will show a new code." } } %>
+  <% else %>
+    <div class="mb-6">
+      <h1 class="portal-title text-2xl mb-3">Pair a check-in reader</h1>
+      <p class="portal-body text-lg">
+        Turn the reader on. Scan the QR code on its screen with your phone, or type the code it shows.
+      </p>
+    </div>
+
+    <% if @code.present? %>
+      <div class="portal-note portal-note-warn mb-6" role="alert">
+        <svg class="portal-note-icon" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z"/>
+        </svg>
+        <p class="portal-body text-sm">
+          No reader is waiting with the code <strong class="font-mono"><%= @code %></strong>. Codes last 15 minutes and work once.
+          Check the code on the reader's screen: it shows a new one when the old one runs out.
+        </p>
+      </div>
+    <% end %>
+
+    <div class="portal-card p-5 sm:p-6">
+      <%= form_with url: pair_reader_path, method: :get, class: "space-y-4" do %>
+        <div>
+          <%= label_tag :code, "Code on the reader's screen", class: "portal-label" %>
+          <%= text_field_tag :code, nil, class: "portal-input font-mono uppercase", required: true, autocomplete: "off",
+                autocapitalize: "characters", spellcheck: false, placeholder: "KQ7M-2XWP", maxlength: 12 %>
+        </div>
+        <%= button_tag "Continue", type: "submit", name: nil, class: "portal-btn portal-btn-primary w-full sm:w-auto" %>
+      <% end %>
+    </div>
+  <% end %>
+</div>

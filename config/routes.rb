@@ -57,6 +57,13 @@ Rails.application.routes.draw do
   # in it hands over to the welcome step in the admin (see the admin routes).
   get "event-invites/:token", to: "event_creation_invites#show", as: :event_creation_invite
 
+  # Where the QR code on a check-in reader's screen lands: a staff member
+  # approves the pairing it is asking for (see ReaderPairing). Kept short,
+  # because the reader draws the URL as a QR code on a small screen.
+  get "readers/pair", to: "reader_pairings#show", as: :pair_reader
+  post "readers/pair", to: "reader_pairings#approve"
+  post "readers/pair/deny", to: "reader_pairings#deny", as: :deny_reader_pairing
+
   # The public API reference. /docs is reverse-proxied onto the Mintlify-hosted
   # docs (see Mintlify::Proxy), so the whole prefix belongs to the proxy —
   # `format: false` keeps Rails from splitting /docs/_next/chunk.js into a path
@@ -447,6 +454,14 @@ Rails.application.routes.draw do
         end
       end
       resources :scan_contexts, except: [ :show ]
+      # Check-in readers paired to the event. Pairing one starts on the
+      # reader's own screen and is approved at /readers/pair.
+      resources :readers, only: [ :index, :edit, :update, :destroy ] do
+        member do
+          post :move
+          post :take_over
+        end
+      end
       resource :travel, only: [ :show ], controller: "travel_calendar" do
         post :dismiss_pickup
         post :restore_pickup
@@ -795,6 +810,17 @@ Rails.application.routes.draw do
 
       resources :push_tokens, only: [ :create, :destroy ], param: :token
 
+      # Check-in readers. A reader pairs itself with the first two (no
+      # credential: it has none yet), a staff member looks its short code up
+      # with the third, and a paired reader reports in with the heartbeat.
+      # Staff manage an event's readers under events/:id/readers.
+      resources :reader_pairings, only: [ :create, :show ], param: :user_code do
+        collection do
+          post :poll
+        end
+      end
+      post "reader/heartbeat", to: "reader_heartbeats#create"
+
       # The Registration API: a participant's own registration, for an event
       # that runs its own registration site. The token names the registration,
       # so no path carries an id. See docs/whitelabel.
@@ -884,6 +910,9 @@ Rails.application.routes.draw do
         # Public keys and cancelled registrations, for checking signed
         # check-in codes on a device (see CheckinCode).
         resource :checkin_codes, only: [ :show ]
+        # Check-in readers paired to the event. Creating one approves a
+        # pairing by the short code on the reader's screen.
+        resources :readers, only: [ :index, :create, :update, :destroy ]
         # Stays (during, before, after the event) and their rosters. A shop that
         # sells a pre/post-event night adds buyers to the roster here.
         resources :stays, only: [ :index ], controller: "rooming_stays" do

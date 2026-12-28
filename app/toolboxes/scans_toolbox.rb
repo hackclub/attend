@@ -21,7 +21,7 @@ class ScansToolbox < ApplicationToolbox
   def index
     require_event!
     authorize! current_event, :view_participants?
-    scope = Scan.for_event(current_event).recent.includes(:user, :scan_context, participant_event: [ :event, :participant ])
+    scope = Scan.for_event(current_event).recent.includes(:user, :reader, :scan_context, participant_event: [ :event, :participant ])
     scope = scope.where(scan_context_id: scan_context!.id) if params[:scan_context_id].present?
     scope = scope.where(participant_event_id: registration!.id) if params[:participant_event_id].present?
     scans, paging = paginate(scope, max: 100)
@@ -86,6 +86,7 @@ class ScansToolbox < ApplicationToolbox
       id: scan.id, participant_id: scan.participant_event.participant_id,
       participant_event_id: scan.participant_event_id, participant_name: participant_name(scan.participant_event.participant),
       scan_context: serialize_context(scan.scan_context), scanned_at: scan.scanned_at, scanned_by: person_name(worker_name),
+      reader: scan.reader && { id: scan.reader.id, name: scan.reader.name },
       client_scan_id: scan.client_scan_id, source: scan.source, created_at: scan.created_at,
       url: registration_url(scan.participant_event)
     }
