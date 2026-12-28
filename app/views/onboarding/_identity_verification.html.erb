@@ -1,0 +1,23 @@
+<%# Shown on the welcome and review screens while the event requires identity
+    verification and the participant hasn't got it. Renders nothing otherwise.
+    locals: status: (RegistrationForm::Steps#identity_verification_status), class: nil %>
+<% if status && status != "verified" %>
+  <section class="portal-note <%= status == "pending" ? "portal-note-info" : "portal-note-warn" %> <%= local_assigns[:class] %>" aria-labelledby="identity-verification-heading">
+    <svg class="portal-note-icon" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" aria-hidden="true">
+      <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m9-.75a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9 3.75h.008v.008H12v-.008Z"/>
+    </svg>
+    <div class="portal-body text-sm space-y-2">
+      <h2 id="identity-verification-heading" class="portal-heading">
+        <%= { "pending" => "Your identity is being reviewed", "unavailable" => "We couldn't check your identity verification" }.fetch(status, "Verify your identity") %>
+      </h2>
+      <p><%= HackClubAuth::Verification.message_for(status) %></p>
+      <% if status == "needs_submission" %>
+        <p>A review can take a while, so it's best to start now. You can fill in the rest of your registration in the meantime.</p>
+      <% end %>
+      <% if status.in?(%w[needs_submission ineligible]) %>
+        <p><%= link_to status == "ineligible" ? "Open Hack Club Auth" : "Verify with Hack Club Auth", HackClubAuth::Verification::VERIFY_URL,
+              class: "portal-btn portal-btn-secondary text-sm", target: "_blank", rel: "noopener" %></p>
+      <% end %>
+    </div>
+  </section>
+<% end %>

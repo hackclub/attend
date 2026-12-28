@@ -3878,7 +3878,9 @@ paths:
           description: >-
             `steps_incomplete` (with `sections`), `documents_unsigned`,
             `guardian_missing`, `emergency_contact_missing`, `accounts_missing`
-            (with `providers`) or `code_of_conduct_required`.
+            (with `providers`), `identity_unverified` (with
+            `verification_status` and `verification_url`) or
+            `code_of_conduct_required`.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RegistrationProblem" }
@@ -6259,6 +6261,14 @@ components:
           type: array
           items: { type: string }
           description: With `accounts_missing`, the accounts still to connect.
+        verification_status:
+          type: string
+          enum: [needs_submission, pending, ineligible, unavailable]
+          description: With `identity_unverified`, where their verification stands.
+        verification_url:
+          type: string
+          format: uri
+          description: With `identity_unverified`, where they verify their identity.
 
     RegistrationSite:
       type: object
@@ -6375,11 +6385,13 @@ components:
         can_submit: { type: boolean, description: "`POST /registration/submit` would be accepted." }
         next_action:
           type: string
-          enum: [complete_sections, sign_documents, submit, wait_for_guardian, wait, done, contact_staff, none]
+          enum: [complete_sections, sign_documents, verify_identity, submit, wait_for_guardian, wait, done, contact_staff, none]
           description: >-
             What to show the participant next. `complete_sections`: a section
             in `sections` is incomplete. `sign_documents`: start a signing
-            session. `submit`: show the code of conduct. `wait_for_guardian`:
+            session. `verify_identity`: send them to
+            `identity_verification.url`. `submit`: show the code of conduct.
+            `wait_for_guardian`:
             their guardian has been emailed. `wait`: Attend or staff are
             finishing something. `done`: complete. `contact_staff`: too old for
             the event. `none`: withdrawn or rejected.
@@ -6390,6 +6402,19 @@ components:
             id: { type: string, format: uuid }
             email: { type: string, format: email }
             display_name: { type: string, nullable: true }
+        identity_verification:
+          type: object
+          nullable: true
+          description: >-
+            Where the participant's identity verification with Hack Club Auth
+            stands. They can't submit until it is `verified`. Null when the
+            event doesn't require it, or once they have submitted.
+          properties:
+            status:
+              type: string
+              enum: [needs_submission, pending, ineligible, unavailable, verified]
+              description: "`unavailable`: Hack Club Auth couldn't be reached."
+            url: { type: string, format: uri, example: "https://auth.hackclub.com/verifications/new" }
         sections:
           type: array
           description: The sections this registration has, in the order Attend's own form asks them.

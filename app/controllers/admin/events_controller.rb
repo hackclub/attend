@@ -255,6 +255,7 @@ module Admin
         :roommate_preferences_enabled,
         :guardian_invites_locked,
         :emails_paused,
+        :identity_verification_required,
         :onboarding_invites_held,
         :nfc_badges_enabled,
         :nfc_badge_write_on_checkin_enabled,
@@ -292,7 +293,8 @@ module Admin
       end
       # Pausing an event's email silences waivers and guardian invites, so
       # only global admins can flip it.
-      permitted = permitted.except(:emails_paused) unless current_user.global_admin?
+      # Letting unverified people register is their call too.
+      permitted = permitted.except(:emails_paused, :identity_verification_required) unless current_user.global_admin?
       permitted
     end
   end

@@ -113,6 +113,15 @@ module RegistrationForm
       required - participant_event.participant.connected_accounts.pluck(:provider)
     end
 
+    # Where the participant's identity verification stands with Hack Club
+    # Auth, or nil when nothing depends on it: the event doesn't require it,
+    # or they have already submitted.
+    def identity_verification_status(fresh: false)
+      return if submitted? || !event.identity_verification_required?
+
+      HackClubAuth::Verification.new(participant_event.participant.user).status(fresh: fresh)
+    end
+
     private
 
     def event = participant_event.event

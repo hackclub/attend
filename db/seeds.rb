@@ -57,6 +57,8 @@ if Rails.env.development?
   participant_user = User.find_or_create_by!(email: "participant@example.com") do |u|
     u.name = "Test Participant"
     u.global_role = "no_role"
+    # Nobody signs in with Hack Club Auth in dev, and events need this to submit.
+    u.oidc_claims = { "verification_status" => "verified" }
   end
 
   participant = Participant.find_or_create_by!(email: "participant@example.com") do |p|
@@ -166,6 +168,8 @@ if Rails.env.development?
   minor_user = User.find_or_create_by!(email: "minor@example.com") do |u|
     u.name = "Minor Participant"
     u.global_role = "no_role"
+    # Nobody signs in with Hack Club Auth in dev, and events need this to submit.
+    u.oidc_claims = { "verification_status" => "verified" }
   end
   minor = Participant.find_or_create_by!(email: "minor@example.com") do |p|
     p.user = minor_user

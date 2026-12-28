@@ -74,6 +74,7 @@ module RegistrationForm
           email: participant.email,
           display_name: (participant.display_name unless participant.name_pending?)
         },
+        identity_verification: identity_verification,
         sections: sections(documents),
         requirements: requirements.all.map { |r| { key: r.key, done: r.met?, waiting_on: r.owner.to_s } },
         blocking_requirement: (requirements.blocking&.key unless inactive),
@@ -115,7 +116,16 @@ module RegistrationForm
       return false if @steps.missing_required_accounts.any?
       return false if participant_event.requires_guardian? ? participant_event.guardian_participant_events.empty? : participant_event.emergency_contacts.empty?
 
-      Submission.new(participant_event, user: nil).outstanding_before_submit.nil?
+      return false if Submission.new(participant_event, user: nil).outstanding_before_submit
+
+      [ nil, "verified" ].include?(identity_status)
+    end
+
+    # nil when the event doesn't require it, or they've already submitted.
+    def identity_verification
+      return if identity_status.nil?
+
+      { status: identity_status, url: HackClubAuth::Verification::VERIFY_URL }
     end
 
     # --- The event's form -------------------------------------------------
@@ -332,6 +342,8 @@ module RegistrationForm
         return "complete_sections" if (incomplete - [ "documents" ]).any?
         return "sign_documents" if incomplete.include?("documents") && !documents.blocked?
 
+        return "verify_identity" unless [ nil, "verified" ].include?(identity_status)
+
         return "submit"
       end
 
@@ -340,6 +352,14 @@ module RegistrationForm
       return "wait_for_guardian" if requirements.waiting_on == :guardian
 
       "wait"
+    end
+
+    # Asked once for each response: it can mean a call to Hack Club Auth.
+    def identity_status
+      return @identity_status if defined?(@identity_status)
+
+      inactive = participant_event.withdrawn? || participant_event.rejected?
+      @identity_status = inactive ? nil : @steps.identity_verification_status
     end
 
     def travel_direction(record)

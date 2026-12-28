@@ -12,6 +12,9 @@ FactoryBot.define do
     location_longitude { -122.4194 }
     support_email { "support@hackclub.com" }
     setup_completed_at { Time.current }
+    # On by default in the app. Off here so specs that submit a registration
+    # don't each need a verified participant.
+    identity_verification_required { false }
 
     trait :draft do
       setup_completed_at { nil }

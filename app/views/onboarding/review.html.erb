@@ -350,6 +350,8 @@
     <% end %>
   </div>
 
+  <%= render "onboarding/identity_verification", status: @identity_verification_status, class: "mt-8" %>
+
   <%= form_with url: complete_onboarding_path(event_id: current_event.id), method: :post, local: true, data: { turbo: false } do |f| %>
     <div class="mt-8 pt-6 portal-inset">
       <!-- Code of Conduct Section -->

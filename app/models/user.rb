@@ -641,7 +641,7 @@ class User < ApplicationRecord
 
   # Identity-verified through Hack Club Auth (same signal the admin UI shows).
   def hca_verified?
-    oidc_claims["verification_status"] == "verified"
+    (oidc_claims || {})["verification_status"] == "verified"
   end
 
   def admin?

@@ -39,6 +39,10 @@ class Event < ApplicationRecord
     # ApplicationMailer#hold_mail_for_paused_event). EventSeries#emails_paused
     # does it for a whole series.
     :emails_paused,
+    # Whether participants must be identity-verified with Hack Club Auth to
+    # submit. On unless a global admin turns it off (see
+    # #identity_verification_required?).
+    :identity_verification_required,
     :nfc_badges_enabled,
     :nfc_badge_write_on_checkin_enabled,
     :groups_enabled,
@@ -660,6 +664,14 @@ class Event < ApplicationRecord
   # resent by hand.
   def emails_paused?
     ActiveModel::Type::Boolean.new.cast(emails_paused) || event_series&.emails_paused? || false
+  end
+
+  # Required unless a global admin has turned it off, so an event that never
+  # touched the setting requires it.
+  def identity_verification_required?
+    return true if identity_verification_required.nil?
+
+    ActiveModel::Type::Boolean.new.cast(identity_verification_required)
   end
 
   def held_invitations_count
