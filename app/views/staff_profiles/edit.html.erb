@@ -5,6 +5,31 @@
 <% contacts << @profile.emergency_contacts.build(priority: contacts.size + 1) while contacts.size < StaffProfile::MAX_EMERGENCY_CONTACTS %>
 
 <div class="w-full max-w-2xl mx-auto">
+  <% if @places_to_confirm.any? %>
+    <section class="portal-card p-6 sm:p-8 mb-6" aria-labelledby="staff-profile-places">
+      <h2 id="staff-profile-places" class="portal-heading text-lg">Are you working these?</h2>
+      <p class="portal-hint text-sm mt-1">
+        Someone added you by email. Until you confirm, the organizers can only see your email address. After that they can
+        see your name, how you're connected, your phone number, and whether you're trained and cleared to work.
+      </p>
+      <ul class="mt-4 space-y-4">
+        <% @places_to_confirm.each do |place| %>
+          <% kind = { "EventRoleAssignment" => "staff", "SeriesRoleAssignment" => "series", "EventVolunteer" => "volunteer" }.fetch(place.class.name) %>
+          <li class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <p class="portal-body font-semibold"><%= place_name(place) %></p>
+              <p class="portal-hint text-sm"><%= kind == "volunteer" ? "Volunteer" : place.class::ROLE_DETAILS.dig(place.role, :label) %></p>
+            </div>
+            <div class="flex gap-2">
+              <%= button_to "Confirm", place_staff_profile_path(kind: kind, id: place.id), method: :patch, class: "portal-btn portal-btn-primary", "aria-label": "Confirm #{place_name(place)}" %>
+              <%= button_to "I'm not working this", place_staff_profile_path(kind: kind, id: place.id), method: :delete, class: "portal-btn portal-btn-secondary", "aria-label": "I'm not working #{place_name(place)}" %>
+            </div>
+          </li>
+        <% end %>
+      </ul>
+    </section>
+  <% end %>
+
   <%= form_with model: @profile, url: staff_profile_path, method: :patch, scope: :staff_profile,
         class: "portal-card p-6 sm:p-8 space-y-8", data: { turbo: false, controller: "phone-input" } do |f| %>
     <div>
@@ -37,7 +62,7 @@
     <section class="space-y-5" aria-labelledby="staff-profile-about">
       <div>
         <h2 id="staff-profile-about" class="portal-heading text-lg">About you</h2>
-        <p class="portal-hint text-sm mt-1">Hack Club and the organizers of events you work can see how you're connected and your phone number.</p>
+        <p class="portal-hint text-sm mt-1">Hack Club and the organizers of events you've confirmed you're working can see how you're connected and your phone number.</p>
       </div>
 
       <div>

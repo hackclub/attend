@@ -17,7 +17,7 @@ class SendIncidentReportUpdateSmsJob < ApplicationJob
         1 => WhatsappTemplates.variable(sender.presence || "the Hack Club team"),
         2 => WhatsappTemplates.variable(comment.body, limit: 900)
       },
-      source: "Incident reports"
+      source: AutomatedSmsLog::INCIDENT_REPORTS_SOURCE
     )
   rescue TwilioService::Error => e
     Rails.logger.error("[IncidentReportSms] update SMS failed for comment #{comment_id}: #{e.message}")

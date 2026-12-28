@@ -28,7 +28,7 @@ class ParticipantMailer < ApplicationMailer
 
     mail(
       to: participant&.email || email,
-      from: "Hack Club #{@event_name} <#{@support_email}>",
+      from: email_address_with_name(@support_email, "Hack Club #{@event_name}"),
       subject: "Complete your registration for #{@event_name}",
       reply_to: @support_email
     )
@@ -79,7 +79,7 @@ class ParticipantMailer < ApplicationMailer
 
     mail(
       to: @participant.email,
-      from: "Hack Club #{@event_name} <#{@support_email}>",
+      from: email_address_with_name(@support_email, "Hack Club #{@event_name}"),
       subject: "Sign your waiver for #{@event_name}",
       reply_to: @support_email
     )
@@ -104,7 +104,7 @@ class ParticipantMailer < ApplicationMailer
 
     mail(
       to: @participant.email,
-      from: "Hack Club #{@event_name} <#{@support_email}>",
+      from: email_address_with_name(@support_email, "Hack Club #{@event_name}"),
       subject: "#{@event_name} has new dates. Please sign your updated waiver",
       reply_to: @support_email
     )
@@ -143,7 +143,7 @@ class ParticipantMailer < ApplicationMailer
 
     mail(
       to: @participant.email,
-      from: "Hack Club #{@event_name} <#{@support_email}>",
+      from: email_address_with_name(@support_email, "Hack Club #{@event_name}"),
       subject: "Your entry ticket is ready for #{@event_name}",
       reply_to: @support_email
     )
@@ -169,7 +169,7 @@ class ParticipantMailer < ApplicationMailer
 
     mail(
       to: @participant.email,
-      from: "Hack Club #{@event_name} <#{@support_email}>",
+      from: email_address_with_name(@support_email, "Hack Club #{@event_name}"),
       subject: "One step left: submit your registration for #{@event_name}",
       reply_to: @support_email
     )
@@ -189,7 +189,7 @@ class ParticipantMailer < ApplicationMailer
 
     mail(
       to: @participant.email,
-      from: "Hack Club #{@event_name} <#{@support_email}>",
+      from: email_address_with_name(@support_email, "Hack Club #{@event_name}"),
       subject: "A new document needs signing for #{@event_name}",
       reply_to: @support_email
     )
@@ -232,7 +232,7 @@ class ParticipantMailer < ApplicationMailer
 
     mail(
       to: @participant.email,
-      from: "Hack Club #{@event_name} <#{@support_email}>",
+      from: email_address_with_name(@support_email, "Hack Club #{@event_name}"),
       subject: "We need a little more information for #{@event_name}",
       reply_to: @support_email
     )
@@ -253,7 +253,7 @@ class ParticipantMailer < ApplicationMailer
 
     mail(
       to: @participant.email,
-      from: "Hack Club #{@event_name} <#{@support_email}>",
+      from: email_address_with_name(@support_email, "Hack Club #{@event_name}"),
       subject: "Connect your Slack account for #{@event_name}",
       reply_to: @support_email
     )

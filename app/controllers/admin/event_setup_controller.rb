@@ -81,7 +81,8 @@ module Admin
 
       @event_role_assignment = @event.event_role_assignments.build(
         user: user,
-        role: params.dig(:event_role_assignment, :role)
+        role: params.dig(:event_role_assignment, :role),
+        pending_acceptance: user != current_user
       )
 
       if @event_role_assignment.save
@@ -101,8 +102,10 @@ module Admin
         return
       end
 
-      @event_role_assignment.destroy
-      redirect_to admin_event_setup_team_path(@event), notice: "Staff member removed."
+      revoked = @event_role_assignment.remove!
+      audit_removed_access(api_tokens: revoked)
+      redirect_to admin_event_setup_team_path(@event),
+        notice: [ "Staff member removed.", revoked_api_tokens_notice(revoked) ].compact.join(" ")
     end
 
     def review
@@ -187,7 +190,7 @@ module Admin
     end
 
     def schedule_params
-      params.require(:event).permit(
+      permitted = params.require(:event).permit(
         :starts_at, :ends_at,
         :registration_open_at, :registration_close_at,
         :arrival_opens_at, :arrival_closes_at,
@@ -195,6 +198,8 @@ module Admin
         :location_latitude, :location_longitude,
         :venue_name, :google_place_id
       )
+      # As on the settings page (Admin::EventsController#event_params).
+      policy(@event).change_dates? ? permitted : permitted.except(:starts_at, :ends_at)
     end
 
     def module_params
@@ -212,6 +217,9 @@ module Admin
         :nfc_badge_write_on_checkin_enabled,
         :groups_enabled
       )
+      # As in Admin::EventsController#event_params.
+      permitted = permitted.except(:freedom_waivers_enabled, :guardian_invites_locked) unless policy(@event).manage_integrations?
+      permitted = permitted.except(:onboarding_invites_held) unless policy(@event).invite_participants?
       # Who can apply for visa letters is an event admin's call, as on the
       # visa letter settings page.
       policy(@event).review_visa_letters? ? permitted : permitted.except(:visa_letters)

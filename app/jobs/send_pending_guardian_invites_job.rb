@@ -17,11 +17,12 @@ class SendPendingGuardianInvitesJob < ApplicationJob
   end
 
   # Guardians of submitted minors who were never sent an invite, plus anyone
-  # whose link has since expired — those are dead, and re-sending delivers the
-  # same token with a fresh validity window.
+  # whose link has since expired — those are dead, and re-sending delivers a
+  # new one.
   #
   # This mirrors GuardianParticipantEvent#invite_expired? in SQL: the window
-  # runs from the later of the send and the guardian's last use. Guardians who
+  # runs from the later of the send and the guardian's last use, up to a
+  # maximum age for the token itself. Guardians who
   # opened the portal but stalled are deliberately included; excluding them
   # (as an accepted_at IS NULL filter used to) stranded exactly the people
   # whose links had lapsed mid-flow.
@@ -37,7 +38,13 @@ class SendPendingGuardianInvitesJob < ApplicationJob
       GuardianParticipantEvent::INVITE_VALIDITY.ago
     )
 
-    awaiting.where(invite_token_sent_at: nil).or(lapsed)
+    outlived = awaiting.where(
+      "COALESCE(guardian_participant_events.invite_token_issued_at, " \
+      "guardian_participant_events.invite_token_sent_at) < ?",
+      GuardianParticipantEvent::INVITE_MAX_LIFETIME.ago
+    )
+
+    awaiting.where(invite_token_sent_at: nil).or(lapsed).or(outlived)
   end
 
   def perform(event_id)

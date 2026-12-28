@@ -6,6 +6,7 @@ module Admin
     # The form is nothing but a guardian's contact details and address, none of
     # which PII-restricted roles may see, so they can't open or submit it.
     before_action :require_contact_details_access
+    before_action :require_guardian_editable, only: [ :edit, :update ]
 
     def edit
       @guardian = @guardian_participant_event.guardian
@@ -93,6 +94,21 @@ module Admin
 
       redirect_to admin_event_participant_path(current_event, @participant_event),
         alert: "Your role cannot edit guardian details, because it cannot see their contact details."
+    end
+
+    # The form shows the stored address too, so it doesn't open at all for a
+    # guardian shared with an event this person doesn't run.
+    # Nor for the guardian on their own registration.
+    def require_guardian_editable
+      guardian = @guardian_participant_event.guardian
+      refusal = if !Guardians::Update.editable_by?(current_user, guardian, current_event)
+        Guardians::Update::SHARED_MESSAGE
+      elsif Guardians::Update.own_guardian?(current_user, guardian)
+        Guardians::Update::OWN_REGISTRATION
+      end
+      return unless refusal
+
+      redirect_to admin_event_participant_path(current_event, @participant_event), alert: refusal
     end
 
     def set_participant_event

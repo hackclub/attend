@@ -1,0 +1,9 @@
+<p>Dear <%= @first_name %>,</p>
+
+<p>Your last link to <%= @child_first_name %>'s guardian portal for <%= @event_name %> had expired, so here's a new one. Everything you've already filled in is still there.</p>
+
+<p style="margin: 24px 0;">
+  <%= mail_button "Open the guardian portal", @portal_url %>
+</p>
+
+<p>If you didn't ask for this, you can ignore it. If you have any questions, email us at <%= mail_to @support_email %>, or just hit reply to this email!</p>

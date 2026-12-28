@@ -1,12 +1,9 @@
 class EventScansChannel < ApplicationCable::Channel
   def subscribed
     event = Event.find_by(id: params[:event_id])
+    return reject unless event
 
-    if event && current_user.can_access_event?(event)
-      stream_from "event_scans_#{event.id}"
-    else
-      reject
-    end
+    stream_while_allowed("event_scans_#{event.id}") { |user| user.can_view_participants?(event) }
   end
 
   def unsubscribed

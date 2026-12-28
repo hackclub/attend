@@ -1,0 +1,27 @@
+<p>Hi,</p>
+
+<p>
+  An app calling itself <strong><%= @app_name %></strong>, at <strong><%= @return_address %></strong>,
+  was just connected to your Attend account through MCP. It acts as you, and can:
+</p>
+
+<% if @scopes.any? %>
+  <ul>
+    <% @scopes.each do |scope| %>
+      <li><%= scope %></li>
+    <% end %>
+  </ul>
+<% else %>
+  <p>Nothing yet: no access was ticked.</p>
+<% end %>
+
+<p><strong>If this was you,</strong> there's nothing to do.</p>
+
+<p>
+  <strong>If it wasn't, or you don't recognise the app,</strong> disconnect it now under
+  <%= link_to "Connections in your Attend settings", dashboard_profile_url(anchor: "connections") %>,
+  then reply to this email so we can look into it. Apps choose their own names, so a familiar name
+  doesn't mean it's the real thing.
+</p>
+
+<p>— Attend</p>

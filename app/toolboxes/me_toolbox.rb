@@ -13,7 +13,7 @@ class MeToolbox < ApplicationToolbox
       email: current_user.email,
       global_role: current_user.global_role,
       global_admin: current_user.global_admin?,
-      events: current_user.event_role_assignments.includes(:event).map { |ra|
+      events: current_user.event_role_assignments.includes(:event).select { |ra| connection_permits_event?(ra.event) }.map { |ra|
         { id: ra.event_id, name: ra.event.name, slug: ra.event.slug, role: ra.role,
           url: event_admin_url(ra.event) }
       },

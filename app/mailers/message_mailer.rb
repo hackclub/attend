@@ -15,7 +15,7 @@ class MessageMailer < ApplicationMailer
 
     mail(
       to: delivery.recipient_email,
-      from: "Hack Club #{@event.name} <#{@support_email}>",
+      from: email_address_with_name(@support_email, "Hack Club #{@event.name}"),
       subject: subject,
       reply_to: @support_email
     )

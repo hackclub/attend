@@ -1,0 +1,158 @@
+<%# An event that runs its own registration site, with Attend behind it:
+    the site's origins and where status changes are sent. Sits under the API
+    tokens on the API access page, and is managed by the same people. %>
+<% can_manage = policy(current_event).manage_api_tokens? %>
+
+<section class="cs-container">
+  <div class="cs-container-header">
+    <div>
+      <h2 class="cs-h2">Your own registration site</h2>
+      <p class="cs-container-description">Let participants fill in their details on a site you build, with Attend keeping the records. Guardians still use Attend.</p>
+    </div>
+    <div class="cs-actions">
+      <%= link_to "Build guide", "#{docs_path}/whitelabel/overview", target: "_blank", rel: "noopener", class: "cs-btn cs-btn-link" %>
+    </div>
+  </div>
+  <div class="cs-container-body cs-stack">
+    <div>
+      <h3 class="cs-h3">Site addresses</h3>
+      <% if can_manage %>
+        <%= form_with url: admin_event_registration_site_path(current_event.slug), method: :patch, class: "mt-3" do |f| %>
+          <%= cs_field id: "registration_site_origins", label: "Addresses of your registration site",
+                constraint: "One per line, https only, with no path. For example: https://register.example.com" do |aria| %>
+            <%= f.text_area :registration_site_origins, value: current_event.registration_site_origins.join("\n"), rows: 3,
+                  class: "cs-input font-mono", **aria %>
+          <% end %>
+          <div class="mt-3"><%= f.button "Save addresses", class: "cs-btn" %></div>
+        <% end %>
+      <% elsif current_event.registration_site_origins.any? %>
+        <ul class="mt-2 space-y-1">
+          <% current_event.registration_site_origins.each do |origin| %>
+            <li><code class="font-mono cs-small"><%= origin %></code></li>
+          <% end %>
+        </ul>
+      <% else %>
+        <p class="cs-muted mt-2">No registration site set up.</p>
+      <% end %>
+      <p class="cs-small cs-muted mt-2">Browsers on these addresses can use the Registration API, and people are only sent back to them after signing documents.</p>
+    </div>
+
+    <div class="border-t border-(--cs-border-divider-secondary) pt-4">
+      <h3 class="cs-h3">Webhooks</h3>
+      <p class="cs-small cs-muted mt-1">Attend sends a signed request to each address whenever a registration is created or changes status.</p>
+
+      <% if flash[:webhook_secret] %>
+        <div class="cs-alert cs-alert-warning mt-3">
+          <%= cs_status_icon(:warning) %>
+          <div class="min-w-0">
+            <p class="cs-alert-title">Copy this signing secret now. It won't be shown again.</p>
+            <code class="cs-copy-value block mt-1"><%= flash[:webhook_secret] %></code>
+          </div>
+        </div>
+      <% end %>
+
+      <% if @webhook_endpoints.present? %>
+        <div class="cs-table-wrap mt-3">
+          <table class="cs-table cs-table-compact">
+            <thead>
+              <tr>
+                <th scope="col">Address</th>
+                <th scope="col">Status</th>
+                <th scope="col">Last delivered</th>
+                <% if can_manage %><th scope="col"><span class="sr-only">Actions</span></th><% end %>
+              </tr>
+            </thead>
+            <tbody>
+              <% @webhook_endpoints.each do |endpoint| %>
+                <tr>
+                  <td class="font-mono break-all">
+                    <%= endpoint.url %>
+                    <% if endpoint.description.present? %><span class="block cs-small cs-secondary font-sans"><%= endpoint.description %></span><% end %>
+                  </td>
+                  <td>
+                    <% if endpoint.enabled? %>
+                      <%= cs_badge("On", :green) %>
+                    <% else %>
+                      <%= cs_badge("Off", :red) %>
+                      <span class="block cs-small cs-secondary"><%= endpoint.disabled_reason %></span>
+                    <% end %>
+                  </td>
+                  <td class="whitespace-nowrap cs-secondary">
+                    <%= endpoint.last_success_at ? cs_relative_time(endpoint.last_success_at) : "Never" %>
+                  </td>
+                  <% if can_manage %>
+                    <td>
+                      <div class="flex items-center justify-end gap-1 whitespace-nowrap">
+                        <% unless endpoint.enabled? %>
+                          <%= button_to "Switch on", admin_enable_event_webhook_path(current_event.slug, endpoint.id),
+                                method: :post, form: { class: "contents" }, class: "cs-btn cs-btn-link" %>
+                        <% end %>
+                        <%= button_to "Send test", admin_test_event_webhook_path(current_event.slug, endpoint.id),
+                              method: :post, form: { class: "contents" }, class: "cs-btn cs-btn-link" %>
+                        <%= button_to "Remove", admin_event_webhook_path(current_event.slug, endpoint.id),
+                              method: :delete,
+                              form: { class: "contents", data: { turbo_confirm: "Attend will stop sending to this address. Continue?" } },
+                              class: "cs-btn cs-btn-link" %>
+                      </div>
+                    </td>
+                  <% end %>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      <% else %>
+        <p class="cs-muted mt-2">No webhook endpoints yet.</p>
+      <% end %>
+
+      <% if can_manage %>
+        <%= form_with url: admin_event_webhooks_path(current_event.slug), method: :post, class: "mt-3", html: { novalidate: true }, data: { controller: "cs-form-validation" } do |f| %>
+          <%= cs_field id: "url", label: "Address to send to", constraint: "An https address on your own server. For example: https://register.example.com/webhooks/attend" do |aria| %>
+            <div class="flex flex-wrap items-center gap-2">
+              <%= f.url_field :url, required: true, class: "cs-input font-mono flex-1 min-w-48", **aria %>
+              <%= f.button "Add endpoint", class: "cs-btn" %>
+            </div>
+          <% end %>
+        <% end %>
+      <% end %>
+
+      <% if @webhook_deliveries.present? %>
+        <h4 class="cs-kv-label mt-5">Recent deliveries</h4>
+        <div class="cs-table-wrap mt-2">
+          <table class="cs-table cs-table-compact">
+            <thead>
+              <tr>
+                <th scope="col">When</th>
+                <th scope="col">Event</th>
+                <th scope="col">Sent to</th>
+                <th scope="col">Result</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% @webhook_deliveries.each do |delivery| %>
+                <tr>
+                  <td class="whitespace-nowrap cs-secondary"><%= cs_relative_time(delivery.created_at) %></td>
+                  <td class="font-mono"><%= delivery.event_type %></td>
+                  <td class="font-mono break-all cs-secondary"><%= delivery.webhook_endpoint.url %></td>
+                  <td>
+                    <% if delivery.delivered? %>
+                      <%= cs_badge("Delivered", :green) %>
+                    <% elsif delivery.failed? %>
+                      <%= cs_badge("Failed", :red) %>
+                    <% else %>
+                      <%= cs_badge(delivery.attempts.zero? ? "Queued" : "Retrying", :yellow) %>
+                    <% end %>
+                    <% if delivery.last_error.present? && !delivery.delivered? %>
+                      <span class="block cs-small cs-secondary"><%= delivery.last_error %></span>
+                    <% end %>
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+        <p class="cs-small cs-muted mt-2">Deliveries are kept for 30 days. A failed delivery is retried for about a day and a half.</p>
+      <% end %>
+    </div>
+  </div>
+</section>

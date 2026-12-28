@@ -13,6 +13,12 @@ Appsignal.configure do |config|
   # https://docs.appsignal.com/ruby/configuration/ignore-actions.html
   # config.ignore_actions << "ApplicationController#isup"
 
+  # A request's path can be the way in to a guardian portal (see
+  # lib/credential_paths.rb), so it isn't sent. Requests are still grouped by
+  # controller and action.
+  config.filter_metadata += [ "path" ]
+  config.request_headers -= %w[PATH_INFO REQUEST_PATH]
+
   # Configure errors that should not be recorded by AppSignal.
   # For more information see our docs:
   # https://docs.appsignal.com/ruby/configuration/ignore-errors.html

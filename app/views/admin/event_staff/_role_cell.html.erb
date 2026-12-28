@@ -1,5 +1,6 @@
 <%# Console role cell with Cloudscape inline edit. `saved` shows the success
-    icon after an edit; `error` re-renders the cell still editing, with the
+    icon after an edit, and `keys_notice` names any API keys that went with
+    the old role; `error` re-renders the cell still editing, with the
     message under the select. The controller's update action renders this
     over the old cell by id, so the id must stay stable. %>
 <% saved = local_assigns.fetch(:saved, false) %>
@@ -20,7 +21,7 @@
   <% if refusal %>
     <div class="cs-inline-edit-read">
       <button type="button" class="cs-inline-edit-trigger" aria-disabled="true"
-              aria-label="Role for <%= assignment.user.display_name_or_fallback %>: <%= role_label %>. Can't be changed here."
+              aria-label="Role for <%= worker_name(assignment.user) %>: <%= role_label %>. Can't be changed here."
               aria-describedby="<%= cell_id %>_reason"
               data-cs-inline-edit-target="trigger"
               data-action="cs-inline-edit#toggleReason">
@@ -32,7 +33,7 @@
   <% else %>
     <div class="cs-inline-edit-read" data-cs-inline-edit-target="read" <%= "hidden" if error.present? %>>
       <button type="button" class="cs-inline-edit-trigger"
-              aria-label="Edit role for <%= assignment.user.display_name_or_fallback %>, currently <%= role_label %>"
+              aria-label="Edit role for <%= worker_name(assignment.user) %>, currently <%= role_label %>"
               data-cs-inline-edit-target="trigger"
               data-action="cs-inline-edit#edit">
         <%= cs_badge(role_label, role_badge_colors[assignment.role]) %>
@@ -43,6 +44,9 @@
       </button>
       <% if saved %>
         <span class="sr-only" role="status">Role changed to <%= role_label %>.</span>
+        <% if local_assigns[:keys_notice] %>
+          <p class="cs-small cs-secondary whitespace-normal" role="status"><%= keys_notice %></p>
+        <% end %>
       <% end %>
     </div>
 
@@ -56,9 +60,9 @@
                 EventRoleAssignment.roles.key?(local_assigns[:attempted_role]) ? local_assigns[:attempted_role] : assignment.role),
               {},
               class: "cs-select", id: "#{cell_id}_select",
-              aria: { label: "Role for #{assignment.user.display_name_or_fallback}",
+              aria: { label: "Role for #{worker_name(assignment.user)}",
                       invalid: error.present?,
-                      describedby: ("#{cell_id}_error" if error.present?) },
+                      describedby: [ ("#{cell_id}_error" if error.present?), ("#{cell_id}_keys" if assignment.event_admin?) ].compact.join(" ").presence },
               data: { cs_inline_edit_target: "input" } %>
         <button type="button" class="cs-btn-inline-icon" aria-label="Cancel" data-cs-inline-edit-target="cancel" data-action="cs-inline-edit#cancel">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
@@ -68,6 +72,9 @@
           <span class="cs-spinner" hidden data-cs-inline-edit-target="spinner"></span>
         </button>
       </div>
+      <% if assignment.event_admin? %>
+        <p id="<%= cell_id %>_keys" class="cs-small cs-secondary whitespace-normal">If they stop being an event admin, API keys they issued for this event stop working.</p>
+      <% end %>
       <% if error.present? %>
         <p id="<%= cell_id %>_error" class="cs-field-error" data-cs-inline-edit-target="error"><%= cs_status_icon(:error) %><span><%= error %></span></p>
       <% end %>

@@ -69,6 +69,49 @@ RSpec.describe ProcessImportBatchJob do
       .to include(a_string_matching(/Parent email is the same as the participant's email/))
   end
 
+  describe "a row for someone Attend already knows" do
+    let!(:known) do
+      create(:participant, email: "known@example.com", user: create(:user, email: "known@example.com"),
+        legal_first_name: "Robin", legal_last_name: "Vale", date_of_birth: Date.new(2011, 6, 1), phone: "+12025550147",
+        address_line_1: "742 Evergreen Terrace")
+    end
+
+    before { create(:participant_event, participant: known, event: create(:event), status: :complete) }
+
+    def import(row)
+      ImportBatch.create!(event: event, status: :pending, total_count: 1, send_invitations: false,
+        rows_data: [ { email: "Known@example.com" }.merge(row) ]).tap { |batch| described_class.perform_now(batch.id) }.reload
+    end
+
+    it "puts only what the file says on this event, and changes nothing the person gave others" do
+      expect {
+        import(legal_first_name: "Rob", legal_last_name: "Vail", date_of_birth: "2008-02-03", phone: "+12025550199")
+      }.not_to change { known.reload.attributes }
+
+      expect(event.participants.sole).to have_attributes(
+        email: "known@example.com", user_id: nil, legal_first_name: "Rob", legal_last_name: "Vail",
+        date_of_birth: Date.new(2008, 2, 3), phone: "+12025550199", address_line_1: nil
+      )
+    end
+
+    it "gives the same answer as for anyone else when names are missing or the birthday on file is too old" do
+      expect(import({}).errors_data.sole["error"]).to include("Legal first name can't be blank")
+
+      known.update!(date_of_birth: 30.years.ago.to_date)
+      expect(import(legal_first_name: "Rob", legal_last_name: "Vail").imported_count).to eq(1)
+    end
+
+    it "still refuses someone banned by the Slack ID on their own record" do
+      known.update!(slack_user_id: "U0TESTBAN1")
+      ban = build(:ban, email: "someone.else@example.com")
+      ban.ban_slack_ids.build(slack_id: "U0TESTBAN1")
+      ban.save!
+
+      expect(import(legal_first_name: "Rob", legal_last_name: "Vail").errors_data.sole["error"]).to include("banned from events")
+      expect(event.participants).to be_empty
+    end
+  end
+
   describe "the Groups column" do
     def import_with_groups(groups)
       import_batch = ImportBatch.create!(

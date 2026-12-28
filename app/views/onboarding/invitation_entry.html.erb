@@ -72,11 +72,8 @@
             <li>Any health, dietary, accessibility, or support information the event team should know.</li>
             <% if @invitation_event.travel_enabled? %><li>Your travel details.</li><% end %>
             <% if @invitation_event.accommodation_enabled? %><li>Your accommodation requirements.</li><% end %>
-            <% if @invitation_guardian_requirement == :minor %>
-              <li>Your guardian contact details. They will receive a separate invitation for their details and required signatures after you submit.</li>
-            <% elsif @invitation_guardian_requirement == :unknown_age %>
-              <li>Your guardian contact details if you will be under 18 when the event starts. They will receive a separate invitation for their details and required signatures after you submit.</li>
-            <% end %>
+            <%# Anyone holding the link sees this page, so it can't say whether the invitee is a minor. %>
+            <li>Your guardian contact details if you will be under 18 when the event starts. They will receive a separate invitation for their details and required signatures after you submit.</li>
           </ul>
           <p class="mt-3 text-sm portal-body">You can save your progress and sign back in later to resume.</p>
         </div>

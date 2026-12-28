@@ -94,6 +94,24 @@ class Consent < ApplicationRecord
     signed? || guardian_signed?
   end
 
+  # This form went out before the minor's guardian was on file, so it has no
+  # place for the guardian to sign and can't count as signed.
+  def lacks_guardian_signer?
+    return false unless custom_document&.electronic? && custom_document.guardian_signs?
+
+    docuseal_envelope_id.present? && docuseal_guardian_slug.blank? && guardian_signed_at.blank? &&
+      guardian_participant_event_id.nil? && participant_event.requires_guardian?
+  end
+
+  # Puts such a document back to pending, for CreateCustomDocumentJob to issue
+  # with both signers. Does nothing while there's still no guardian to add.
+  def restart_with_guardian_signer!
+    return if signed? || !lacks_guardian_signer?
+    return if participant_event.guardian_participant_events.none?
+
+    reset_for_reissue!
+  end
+
   # Pull signature state straight from the DocuSeal API. Normally webhooks
   # keep consents up to date; this covers the gap right after an embedded
   # form fires "completed" (and environments webhooks can't reach).
@@ -114,7 +132,7 @@ class Consent < ApplicationRecord
       updates[:guardian_signed_at] = Time.zone.parse(guardian_submitter["completed_at"])
     end
 
-    if submitters.any? && submitters.all? { |s| s["completed_at"].present? }
+    if submitters.any? && submitters.all? { |s| s["completed_at"].present? } && !lacks_guardian_signer?
       updates[:status] = :signed unless signed?
       updates[:signed_at] = Time.current if signed_at.blank?
       updates[:pending_on] = nil
@@ -181,12 +199,26 @@ class Consent < ApplicationRecord
     guardian_participant_event || participant_event&.guardian_participant_events&.order(:created_at)&.first
   end
 
+  # Closes the current DocuSeal form once the caller's changes have committed.
+  # Call it before clearing the form's id: signing links are DocuSeal's own
+  # addresses, so forgetting them here doesn't stop them working.
+  def archive_docuseal_submission_later
+    submission_id, host = docuseal_envelope_id, docuseal_host
+    return if submission_id.blank?
+
+    ActiveRecord.after_all_transactions_commit do
+      DocusealJobs::ArchiveSubmissionJob.perform_later(submission_id, host)
+    end
+  end
+
   # Wipes a DocuSeal waiver back to pending so the Create*WaiverJob (or the
-  # portal) issues a fresh submission. Voiding the old submission in DocuSeal
-  # is the caller's job. The guardian link is kept on purpose so the new
-  # submission goes to the same guardian. Pass docuseal_host to move the
-  # consent onto a different DocuSeal server (e.g. the event's current one).
-  def reset_for_reissue!(docuseal_host: nil)
+  # portal) issues a fresh submission, and archives the old one (archive:
+  # false when the caller already has). The guardian link is kept on purpose so
+  # the new submission goes to the same guardian. Pass docuseal_host to move
+  # the consent onto a different DocuSeal server (e.g. the event's current one).
+  def reset_for_reissue!(docuseal_host: nil, archive: true)
+    archive_docuseal_submission_later if archive
+
     attributes = {
       status: :pending,
       docuseal_envelope_id: nil,
@@ -272,7 +304,7 @@ class Consent < ApplicationRecord
 
     now = Time.current
     update!(
-      guardian_participant_event: self.guardian_participant_event || guardian_participant_event,
+      guardian_participant_event: guardian_participant_event,
       guardian_signed_at: guardian_signed_at || now,
       sent_at: sent_at || now,
       signed_at: signed_at || now,
@@ -292,16 +324,23 @@ class Consent < ApplicationRecord
   end
 
   # The guardian reviewed the uploaded photo and confirmed the physically
-  # signed document is accurate and complete.
-  def verify_physical_upload!(guardian_participant_event)
-    now = Time.current
-    update!(
-      guardian_participant_event: self.guardian_participant_event || guardian_participant_event,
-      guardian_signed_at: guardian_signed_at || now,
-      signed_at: now,
-      status: :signed,
-      pending_on: nil
-    )
+  # signed document is accurate and complete. It counts only for the files they
+  # were shown: returns false when those aren't the ones attached now. Recorded
+  # against whichever guardian confirmed it.
+  def verify_physical_upload!(guardian_participant_event, reviewed_upload_ids:)
+    with_lock do
+      next false if signed?
+      next false unless physical_uploads.attachments.map { |upload| upload.id.to_s }.sort == Array(reviewed_upload_ids).map(&:to_s).sort
+
+      now = Time.current
+      update!(
+        guardian_participant_event: guardian_participant_event,
+        guardian_signed_at: guardian_signed_at || now,
+        signed_at: now,
+        status: :signed,
+        pending_on: nil
+      )
+    end
   end
 
   private

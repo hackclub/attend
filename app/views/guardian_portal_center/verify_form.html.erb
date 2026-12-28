@@ -13,7 +13,7 @@
     <p class="portal-body text-lg">
       If any parent or guardian portals are linked to
       <strong class="portal-heading break-words"><%= @pending&.dig("contact_value") %></strong>,
-      we've just sent a 6-digit code there<%= " on WhatsApp" if on_whatsapp %>. It's good for 10 minutes.
+      we've just sent <%= @code_digits == 8 ? "an" : "a" %> <%= @code_digits %>-digit code there<%= " on WhatsApp" if on_whatsapp %>. It's good for 10 minutes.
     </p>
   </div>
 
@@ -21,8 +21,8 @@
     <%= form_with url: guardian_portal_center_verify_path, method: :post do |f| %>
       <%= portal_field "Verification code", for: "code", wrapper: false do %>
         <%= f.text_field :code, id: "code", required: true, autofocus: true,
-              inputmode: "numeric", autocomplete: "one-time-code", maxlength: 6, pattern: "\\d{6}",
-              placeholder: "000000",
+              inputmode: "numeric", autocomplete: "one-time-code", maxlength: @code_digits, pattern: "\\d{#{@code_digits}}",
+              placeholder: "0" * @code_digits,
               class: "portal-input text-center text-2xl font-mono tracking-[0.4em] pl-[0.4em]" %>
       <% end %>
 

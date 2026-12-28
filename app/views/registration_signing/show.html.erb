@@ -1,0 +1,124 @@
+<% content_for :title, "Sign your documents – #{@event.name}" %>
+
+<div class="w-full max-w-3xl mx-auto">
+  <%= render "shared/portal_masthead", subtitle: @event.name %>
+
+  <header class="mb-6">
+    <h1 class="portal-title text-2xl">Sign your documents</h1>
+    <p class="portal-hint text-sm mt-2">
+      <% if @participant_event.requires_guardian? %>
+        Sign your part of each document for <%= @event.name %>. Anything that also needs a parent or guardian's
+        signature goes to them once you've submitted your registration.
+      <% else %>
+        Review and sign each document for <%= @event.name %>. You'll go back to finish registering afterwards.
+      <% end %>
+    </p>
+  </header>
+
+  <% if @documents_paused || @missing_guardian %>
+    <div class="portal-note portal-note-warn mb-6">
+      <svg class="portal-note-icon" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"/>
+      </svg>
+      <div>
+        <% if @documents_paused %>
+          <p class="portal-heading text-sm">Documents aren't ready to sign yet.</p>
+          <p class="portal-body text-sm mt-0.5">You can finish registering now. We'll email you when your documents are ready.</p>
+        <% else %>
+          <p class="portal-heading text-sm">We need your guardian's details first.</p>
+          <p class="portal-body text-sm mt-0.5">Go back and add them, then come here again to sign.</p>
+        <% end %>
+      </div>
+    </div>
+  <% else %>
+    <div class="portal-card divide-y mb-6" style="border-color: var(--border);">
+      <% @documents.each_with_index do |doc, index| %>
+        <% consent = doc.consent %>
+        <div class="p-4 flex items-center justify-between gap-4">
+          <div class="flex items-center gap-3 min-w-0">
+            <span class="portal-step-marker <%= if doc.signed?
+                "portal-step-marker-done"
+              elsif doc == @current_document
+                "portal-step-marker-current"
+              end %>">
+              <% if doc.signed? %>
+                <svg class="size-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="m4.5 12.75 6 6 9-13.5"/>
+                </svg>
+              <% else %>
+                <%= index + 1 %>
+              <% end %>
+            </span>
+            <span class="portal-heading text-sm truncate"><%= doc.name %></span>
+          </div>
+          <div class="shrink-0 text-sm">
+            <% if doc.signed? %>
+              <span class="portal-badge portal-badge-done"><%= doc.physical? ? "Uploaded" : "Signed" %></span>
+            <% elsif doc.physical? && @current_document.nil? && !@documents_preparing %>
+              <span class="portal-badge portal-badge-waiting">Upload below</span>
+            <% elsif consent&.failed? %>
+              <%= button_to "Retry", registration_signing_document_signed_path(token: @token, consent_id: consent.id, retry: 1),
+                  method: :post, class: "portal-btn portal-btn-secondary text-sm" %>
+            <% elsif doc == @current_document %>
+              <span class="portal-badge portal-badge-waiting">Sign below</span>
+            <% else %>
+              <span class="portal-badge portal-badge-neutral">Waiting</span>
+            <% end %>
+          </div>
+        </div>
+      <% end %>
+    </div>
+
+    <% if @current_document %>
+      <% consent = @current_document.consent %>
+      <% signing_url = Docuseal.signing_url(consent.docuseal_participant_slug, host: consent.docuseal_host) %>
+      <%# The "completed" callback is the fast path, but it isn't guaranteed to
+          reach us (signed in the new-tab fallback, a dropped postMessage).
+          Poll alongside it so a signature that lands some other way still
+          moves the page on. %>
+      <div data-controller="document-status"
+           data-document-status-url-value="<%= registration_signing_status_path(token: @token) %>"
+           data-document-status-signed-ids-value="<%= @documents.filter_map { |d| d.consent&.id.to_s if d.signed? }.sort.to_json %>"></div>
+      <h2 class="portal-heading text-lg mb-3">Now signing: <%= @current_document.name %></h2>
+      <%= render "shared/docuseal_form",
+          signing_url: signing_url,
+          host: consent.docuseal_host,
+          complete_url: registration_signing_document_signed_path(token: @token, consent_id: consent.id),
+          card_class: "portal-card mb-4" %>
+      <div class="text-center text-sm portal-hint mb-6">
+        <p>Having trouble? <a href="<%= signing_url %>" target="_blank" rel="noopener" class="portal-link">Open in a new tab</a></p>
+      </div>
+    <% elsif @documents_preparing %>
+      <% content_for :head do %>
+        <meta http-equiv="refresh" content="3">
+      <% end %>
+      <%= render "shared/document_preparing", title: "Getting your documents ready to sign" %>
+    <% end %>
+
+    <% if @physical_pending.present? && @current_document.nil? && !@documents_preparing %>
+      <% @physical_pending.each do |doc| %>
+        <div class="mb-6">
+          <h2 class="portal-heading text-lg mb-3"><%= doc.name %>: print, sign and upload</h2>
+          <%= render "shared/physical_document_upload",
+              custom_document: doc.custom_document,
+              consent: doc.consent,
+              participant_event: @participant_event,
+              upload_url: registration_signing_upload_path(token: @token, consent_id: doc.consent.id),
+              view_url_for: ->(upload) { registration_signing_physical_upload_path(token: @token, consent_id: doc.consent.id, upload_id: upload.id) },
+              remove_url_for: ->(upload) { registration_signing_remove_upload_path(token: @token, consent_id: doc.consent.id, upload_id: upload.id) } %>
+        </div>
+      <% end %>
+    <% end %>
+  <% end %>
+
+  <div class="flex items-center justify-between mt-6">
+    <span class="portal-hint text-sm tabular-nums">
+      <% unless @documents_paused || @missing_guardian || @all_documents_signed %>
+        <%= @documents.count(&:signed?) %> of <%= @documents.size %> signed
+      <% end %>
+    </span>
+    <%= button_to (@all_documents_signed ? "Continue registering" : "Go back without finishing"),
+        registration_signing_finish_path(token: @token), method: :post, data: { turbo: false },
+        class: "portal-btn #{@all_documents_signed ? 'portal-btn-primary' : 'portal-btn-quiet'}" %>
+  </div>
+</div>

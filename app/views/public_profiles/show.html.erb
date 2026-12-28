@@ -1,4 +1,4 @@
-<% content_for :title, "#{@participant.display_name} – Attend" %>
+<% content_for :title, "#{@participant.public_profile_display_name} – Attend" %>
 <% content_for :head do %>
   <%# Profiles are link-shareable but deliberately kept out of search engines. %>
   <meta name="robots" content="noindex, nofollow">
@@ -16,16 +16,16 @@
         <%# The initial sits behind the photo, so a missing/broken image file
             degrades to the initial instead of a broken-image box. %>
         <div class="absolute inset-0 flex items-center justify-center text-(--text-muted) text-3xl font-semibold" aria-hidden="true">
-          <%= @participant.display_name.to_s.first&.upcase %>
+          <%= @participant.public_profile_display_name.first&.upcase %>
         </div>
         <% if display_photo %>
-          <%= image_tag display_photo, alt: "", class: "absolute inset-0 size-full object-cover" %>
+          <%= image_tag public_profile_photo_path(slug: @participant.public_profile_slug), alt: "", class: "absolute inset-0 size-full object-cover" %>
         <% end %>
       </div>
       <div class="min-w-0 pt-1 flex-1">
         <div class="flex items-center gap-2 flex-wrap">
-          <h1 class="text-3xl font-bold text-(--text-strong)"><%= @participant.display_name %></h1>
-          <% if @participant.pronouns.present? %>
+          <h1 class="text-3xl font-bold text-(--text-strong)"><%= @participant.public_profile_display_name %></h1>
+          <% if @participant.public_profile_show_pronouns? && @participant.pronouns.present? %>
             <span class="text-sm text-(--text-muted)">(<%= @participant.pronouns %>)</span>
           <% end %>
           <% if @participant.hca_verified? %>

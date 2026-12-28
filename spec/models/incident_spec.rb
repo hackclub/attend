@@ -2,8 +2,8 @@ require "rails_helper"
 
 RSpec.describe Incident, type: :model do
   let(:event) { create(:event) }
-  let(:reporter) { create(:user) }
-  let(:staff) { create(:user) }
+  let(:reporter) { create(:user).tap { |user| create(:event_role_assignment, user: user, event: event, role: "event_admin") } }
+  let(:staff) { create(:user).tap { |user| create(:event_role_assignment, user: user, event: event, role: "ops") } }
   let(:participant_event) { create(:participant_event, event: event) }
 
   def build_incident(**attrs)
@@ -54,6 +54,44 @@ RSpec.describe Incident, type: :model do
 
       expect(incident.save).to be(true)
       expect(incident.medications.reload).to be_empty
+    end
+  end
+
+  describe "the people it names" do
+    let(:other_registration) { create(:participant_event, event: create(:event)) }
+    let(:outsider) { create(:user) }
+
+    it "refuses a registration for another event" do
+      [ { participant_events: [ other_registration ] }, { participant_event: other_registration } ].each do |link|
+        incident = build_incident(category: "behavior", **link)
+
+        expect(incident).not_to be_valid
+        expect(incident.errors[:base]).to eq([ "Participants must be registered for this event" ])
+      end
+    end
+
+    it "refuses helping staff with no role on the event" do
+      incident = build_incident(category: "behavior", helping_staff: [ outsider ])
+
+      expect(incident).not_to be_valid
+      expect(incident.errors[:base]).to eq([ "Staff who helped must be staff on this event" ])
+    end
+
+    it "takes global admins and members of the event's series as helping staff" do
+      event.update!(event_series: create(:event_series))
+      member = create(:user)
+      create(:series_role_assignment, event_series: event.event_series, user: member, role: "organizer")
+
+      expect(build_incident(category: "behavior", helping_staff: [ member, create(:user, global_role: "global_admin") ])).to be_valid
+    end
+
+    it "keeps someone linked earlier who has since left the event's staff" do
+      incident = build_incident(participant_events: [ participant_event ], helping_staff: [ staff ])
+      incident.save!
+      staff.event_role_assignments.destroy_all
+
+      reloaded = Incident.find(incident.id)
+      expect(reloaded.update(status: "closed", helping_staff_ids: [ staff.id ])).to be(true)
     end
   end
 

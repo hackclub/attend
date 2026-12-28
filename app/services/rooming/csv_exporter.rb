@@ -59,7 +59,7 @@ module Rooming
     def row(room, first_name, last_name, date_of_birth, age)
       values = [ room, first_name, last_name, date_of_birth, age ]
       values.delete_at(3) unless @include_date_of_birth
-      values
+      values.map { |value| SpreadsheetCell.escape(value) }
     end
   end
 end

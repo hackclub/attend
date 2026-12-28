@@ -50,9 +50,9 @@ RSpec.describe "Admin participant page is read-only", type: :request do
         end
 
         # A lapsed link 404s on arrival. The page never puts one in the copy
-        # button: the button is the POST that revives it, so whatever staff
+        # button: the button is the POST that makes a new one, so whatever staff
         # end up copying works.
-        it "isn't in the copy button once its window has lapsed: the button revives it with a POST" do
+        it "isn't in the copy button once its window has lapsed: the button makes a new one with a POST" do
           token = gpe.generate_invite_token!
           gpe.update!(invite_token_sent_at: 30.days.ago, invite_last_used_at: nil)
 
@@ -67,8 +67,10 @@ RSpec.describe "Admin participant page is read-only", type: :request do
           post guardian_portal_link_admin_event_participant_path(event, participant_event, guardian_participant_event_id: gpe.id)
           follow_redirect!
 
-          expect(copy_button["data-clipboard-content-value"]).to end_with("/guardian/portal/#{token}")
-          expect(GuardianParticipantEvent.find_by_invite_token!(token)).to eq(gpe)
+          new_token = gpe.reload.invite_token
+          expect(new_token).not_to eq(token)
+          expect(copy_button["data-clipboard-content-value"]).to end_with("/guardian/portal/#{new_token}")
+          expect(GuardianParticipantEvent.find_by_invite_token!(new_token)).to eq(gpe)
         end
 
         it "isn't minted by viewing the page: the same button asks for one with a POST" do

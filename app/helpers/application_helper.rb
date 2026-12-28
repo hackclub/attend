@@ -49,46 +49,35 @@ module ApplicationHelper
   def debug_footer_info
     return nil unless Rails.env.development? || current_user&.global_admin?
 
-    unique_queries = QueryCounter.unique_query_count
-    cached_queries = QueryCounter.cached_query_count
-    rails_version = Rails.version
-    ruby_version = RUBY_VERSION
-    build_info = git_build_info
-
-    {
-      queries: unique_queries,
-      cached: cached_queries,
-      rails_version: rails_version,
-      ruby_version: ruby_version,
-      commit: build_info[:commit],
-      commit_url: build_info[:commit_url],
-      built_at: build_info[:built_at]
-    }
+    ApplicationHelper.build_info
   end
 
   GITHUB_REPO_URL = "https://github.com/hackclub/attend"
 
-  def git_build_info
-    revision_file = Rails.root.join("REVISION")
-    revision = if revision_file.exist?
-      revision_file.read.strip.presence
-    elsif Rails.env.development?
-      `git rev-parse HEAD 2>/dev/null`.strip.presence
+  # The deployed commit doesn't change while the process runs, so read it once.
+  def self.build_info
+    @build_info ||= begin
+      revision_file = Rails.root.join("REVISION")
+      revision = if revision_file.exist?
+        revision_file.read.strip.presence
+      elsif Rails.env.development?
+        `git rev-parse HEAD 2>/dev/null`.strip.presence
+      end
+
+      built_at = if revision_file.exist?
+        File.mtime(revision_file)
+      elsif Rails.env.development?
+        Time.current
+      end
+
+      sha = revision if revision&.match?(/\A\h{7,40}\z/)
+
+      {
+        commit: sha ? sha[0, 7] : revision,
+        commit_url: sha && "#{GITHUB_REPO_URL}/commit/#{sha}",
+        built_at: built_at
+      }
     end
-
-    built_at = if revision_file.exist?
-      File.mtime(revision_file)
-    elsif Rails.env.development?
-      Time.current
-    end
-
-    sha = revision if revision&.match?(/\A\h{7,40}\z/)
-
-    {
-      commit: sha ? sha[0, 7] : revision,
-      commit_url: sha && "#{GITHUB_REPO_URL}/commit/#{sha}",
-      built_at: built_at
-    }
   end
 
   def google_maps_api_key
@@ -397,10 +386,7 @@ def admin_tool(class_name = "", element = "div", **options, &block)
     participant_event = user.participant.slack_connect_participant_event
     return nil unless participant_event.present?
 
-    SlackService.new.authorization_url(
-      participant_event_id: participant_event.id,
-      redirect_uri: slack_oauth_callback_url
-    )
+    slack_connect_path(participant_event.signed_id(purpose: :slack_connect))
   end
 
   def user_needs_slack_link?(user)
@@ -452,16 +438,5 @@ def admin_tool(class_name = "", element = "div", **options, &block)
   # inherited from an event series) and there is no `*_displayable?` to call.
   def variant_safe?(attachment)
     DecodableImageAttachment.displayable?(attachment)
-  end
-
-  # HEIC photos (iPhone default) don't render in most browsers — serve a JPEG
-  # variant instead. Conversion happens lazily on first request and is cached
-  # in the variant records.
-  def viewable_upload_path(upload)
-    if upload.content_type.in?(%w[image/heic image/heif])
-      rails_representation_path(upload.variant(format: :jpeg, resize_to_limit: [ 2000, 2000 ], saver: { quality: 85 }), disposition: "inline")
-    else
-      rails_blob_path(upload, disposition: "inline")
-    end
   end
 end

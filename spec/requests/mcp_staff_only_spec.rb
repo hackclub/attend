@@ -32,14 +32,17 @@ RSpec.describe "MCP staff-only access", type: :request do
   end
 
   describe "the OAuth consent screen" do
-    it "bounces a non-staff user back to the client with access_denied" do
+    # Anyone can register a client, so its redirect_uri is no place to send
+    # someone who never got as far as choosing to connect it.
+    it "keeps a non-staff user on Attend instead of sending them to the client" do
       sign_in non_staff
 
       get "/mcp/oauth/authorize", params: consent_params
 
-      expect(response).to have_http_status(:found)
-      expect(response.headers["Location"]).to start_with(application.redirect_uri)
-      expect(response.headers["Location"]).to include("error=access_denied")
+      expect(response).to have_http_status(:forbidden)
+      expect(response.headers["Location"]).to be_nil
+      expect(response.body).to include("only for Attend staff")
+      expect(response.body).not_to include("poke.example.com")
     end
 
     it "refuses to issue a grant to a non-staff user who posts the form anyway" do
@@ -52,7 +55,8 @@ RSpec.describe "MCP staff-only access", type: :request do
         )
       }.not_to change(Toolchest::OauthAccessGrant, :count)
 
-      expect(response.headers["Location"]).to include("error=access_denied")
+      expect(response).to have_http_status(:forbidden)
+      expect(response.headers["Location"]).to be_nil
     end
 
     it "still renders for a staff user" do

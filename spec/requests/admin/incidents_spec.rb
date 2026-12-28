@@ -129,6 +129,16 @@ RSpec.describe "Admin::Incidents", type: :request do
       expect(flash[:notice]).to eq("Incident updated and filed with Hack Club HQ.")
     end
 
+    it "refuses a registration for another event and shows the form again" do
+      other_registration = create(:participant_event, event: create(:event))
+
+      patch admin_event_incident_path(event, incident), params: { incident: { participant_event_ids: [ other_registration.id ] } }
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(response.body).to include("Participants must be registered for this event")
+      expect(incident.reload.participant_event_ids).to be_empty
+    end
+
     it "keeps the level unchanged when the HQ report would be invalid" do
       patch admin_event_incident_path(event, incident), params: { incident: { severity: "s0" }, hq_report: { reporter_phone: "" } }
 
@@ -261,6 +271,21 @@ RSpec.describe "Admin::Incidents", type: :request do
   end
 
   describe "GET new" do
+    it "doesn't list the event's participants to read-only staff" do
+      participant_event
+      other_event = create(:event)
+      viewer = create(:user, email: "ro-elsewhere-incidents@example.com")
+      EventRoleAssignment.create!(user: viewer, event: event, role: "read_only")
+      EventRoleAssignment.create!(user: viewer, event: other_event, role: "event_admin")
+
+      get new_admin_event_incident_path(event)
+      expect(response.body).to include(participant_event.participant.email)
+
+      sign_in viewer
+      get new_admin_event_incident_path(event)
+      expect(response.body).not_to include(participant_event.participant.email)
+    end
+
     it "pre-ticks only the safeguarding lead role" do
       get new_admin_event_incident_path(event)
       expect(response.body).to include('value="safeguarding_lead" checked')

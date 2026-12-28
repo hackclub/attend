@@ -21,7 +21,9 @@ class HomeController < ApplicationController
     if user.nil? && params[:create_user] == "1"
       user = User.create!(
         email: email,
-        name: email.split("@").first.titleize
+        name: email.split("@").first.titleize,
+        # There's no Hack Club account to verify; events need this to submit.
+        oidc_claims: { "verification_status" => "verified" }
       )
     end
 

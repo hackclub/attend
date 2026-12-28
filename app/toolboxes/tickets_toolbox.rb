@@ -2,14 +2,15 @@ class TicketsToolbox < ApplicationToolbox
   tool "List support tickets you can see, newest activity first.", access: :read, scope: "tickets:read" do
     param :status, :string, "Filter by status", enum: %w[open closed], optional: true
     param :assigned_to_me, :boolean, "Only tickets assigned to me", optional: true
-    param :limit, :integer, "Max results (default 30, max 100)", optional: true, default: 30
+    param :limit, :integer, "Page size (default 30, max 100)", optional: true, default: 30
+    param :offset, :integer, "Offset from the previous page's next_offset", optional: true
   end
   def index
     scope = policy_scope(Ticket).unmerged.recent_first.includes(:event, :assigned_to)
     scope = scope.where(status: params[:status]) if params[:status].present?
     scope = scope.where(assigned_to_id: current_user.id) if params[:assigned_to_me]
-    limit = params[:limit].to_i.clamp(1, 100)
-    render json: { tickets: scope.limit(limit).map { |t| serialize_ticket(t) } }
+    tickets, paging = paginate(scope, max: 100)
+    render json: { tickets: tickets.map { |t| serialize_ticket(t) }, **paging }
   end
 
   tool "Show a ticket with its full message thread.", access: :read, scope: "tickets:read" do
@@ -29,6 +30,8 @@ class TicketsToolbox < ApplicationToolbox
   def reply
     @ticket = Ticket.find(params[:ticket_id])
     authorize! @ticket, :update?
+    halt error: "Missing required parameter: body" if params[:body].nil?
+
     begin
       ::Support::SendTicketMessage.call(ticket: @ticket, body: params[:body], user: current_user)
     rescue ::Support::SendTicketMessage::DeliveryError => e
@@ -40,12 +43,18 @@ class TicketsToolbox < ApplicationToolbox
   tool "Assign a ticket to a user (or pass no user_id to unassign).",
     access: :write, scope: "tickets:write" do
     param :ticket_id, :string, "Ticket ID"
-    param :user_id, :string, "User ID to assign to (omit to unassign)", optional: true
+    param :user_id, :string, "User ID from staff_ticket_assignees (omit to unassign)", optional: true
   end
   def assign
     @ticket = Ticket.find(params[:ticket_id])
     authorize! @ticket, :assign?
-    @ticket.update!(assigned_to_id: params[:user_id].presence)
+    if params[:user_id].present?
+      assignee = User.find_by(id: params[:user_id])
+      unless assignee && TicketPolicy.new(assignee, @ticket).update?
+        halt error: "Tickets can only be assigned to someone who can open them."
+      end
+    end
+    @ticket.update!(assigned_to: assignee)
     render json: serialize_ticket(@ticket)
   end
 
@@ -101,7 +110,7 @@ class TicketsToolbox < ApplicationToolbox
       channel: t.channel,
       phone_number: t.phone_number,
       event: t.event&.name,
-      assigned_to: t.assigned_to&.display_name_or_fallback,
+      assigned_to: t.assignee_name_for(current_user),
       last_message_at: t.last_message_at,
       merged_into: t.merged_into_id,
       url: ticket_url(t)
@@ -109,8 +118,8 @@ class TicketsToolbox < ApplicationToolbox
     return base unless full
 
     base.merge(
-      subject: t.subject ? { type: t.subject_type, id: t.subject_id } : nil,
-      messages: t.ticket_messages.order(:created_at).map { |m|
+      subject: t.subject && t.contact_visible_to?(current_user) ? { type: t.subject_type, id: t.subject_id } : nil,
+      messages: t.ticket_messages.for_support.order(:created_at).map { |m|
         { direction: m.direction, body: m.body, channel: m.channel,
           from: m.user&.display_name_or_fallback, at: m.created_at, status: m.twilio_status }
       }

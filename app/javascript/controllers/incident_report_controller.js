@@ -1,7 +1,14 @@
 import { Controller } from "@hotwired/stimulus"
 
-// Persists the incident form across an OAuth login round-trip (via localStorage),
-// prompts HQ/Participant reporters to log in, and validates attachment sizes client-side.
+// Keeps what's typed into the incident form while a "Log in" button takes the
+// reporter through Hack Club Auth and back, prompts HQ/Participant reporters to
+// log in, and validates attachment sizes client-side.
+//
+// What they typed is confidential, and the computer may be shared. So a draft
+// is only written when they press "Log in", stays in this tab's sessionStorage,
+// is read back once and is ignored after 15 minutes, like
+// refresh_draft_controller.js.
+//
 // The form sits behind a "what do you need?" question so support requests get sent
 // to support before anyone starts typing a report.
 export default class extends Controller {
@@ -14,20 +21,17 @@ export default class extends Controller {
 
   static STORAGE_KEY = "incident_report_draft"
   static CHOICE_KEY = "incident_report_choice"
+  static MAX_AGE_MS = 15 * 60 * 1000
   static MAX_FILE_BYTES = 25 * 1024 * 1024
   static MAX_FILE_COUNT = 10
   static PROMPT_ROLES = ["hq_employee", "participant"]
 
   connect() {
     // They already chose to report in this tab (e.g. coming back from the
-    // Hack Club login), so don't ask again. Not keyed off the draft: connect()
-    // saves prefilled identity fields, so signed-in users always have one.
+    // Hack Club login), so don't ask again.
     if (this.choseReportThisSession()) this.showReport({ focus: false })
-    this.restore()
-    this.persistTargets.forEach((el) => {
-      el.addEventListener("input", () => this.save())
-      el.addEventListener("change", () => this.save())
-    })
+    // Turbo's cached preview is replaced by the real page, which restores.
+    if (!document.documentElement.hasAttribute("data-turbo-preview")) this.restore()
     this.roleChanged()
     this.eventChanged()
     this.incidentTypeChanged()
@@ -86,7 +90,7 @@ export default class extends Controller {
     this.emergencyServicesChanged()
   }
 
-  save() {
+  saveForLogin() {
     const draft = {}
     this.persistTargets.forEach((el) => {
       if (!el.name) return
@@ -101,7 +105,7 @@ export default class extends Controller {
       }
     })
     try {
-      localStorage.setItem(this.constructor.STORAGE_KEY, JSON.stringify(draft))
+      sessionStorage.setItem(this.constructor.STORAGE_KEY, JSON.stringify({ savedAt: Date.now(), values: draft }))
     } catch (_e) {
       // ignore storage failures (private mode, quota)
     }
@@ -109,12 +113,10 @@ export default class extends Controller {
 
   // Only fill fields that are currently empty so server-prefilled identity wins.
   restore() {
-    let draft
-    try {
-      draft = JSON.parse(localStorage.getItem(this.constructor.STORAGE_KEY) || "{}")
-    } catch (_e) {
-      return
-    }
+    const saved = this.takeDraft()
+    if (!saved?.values || !(Date.now() - saved.savedAt < this.constructor.MAX_AGE_MS)) return
+
+    const draft = saved.values
     this.persistTargets.forEach((el) => {
       if (!(el.name in draft)) return
       if (el.type === "checkbox") {
@@ -123,6 +125,17 @@ export default class extends Controller {
         el.value = draft[el.name]
       }
     })
+  }
+
+  // Whatever happens next, a draft is only ever read once.
+  takeDraft() {
+    try {
+      const saved = sessionStorage.getItem(this.constructor.STORAGE_KEY)
+      sessionStorage.removeItem(this.constructor.STORAGE_KEY)
+      return JSON.parse(saved)
+    } catch (_e) {
+      return null
+    }
   }
 
   incidentTypeChanged() {
@@ -152,7 +165,6 @@ export default class extends Controller {
     if (this.hasPriorityLockTarget) {
       this.priorityLockTarget.classList.toggle("hidden", !force)
     }
-    this.save()
   }
 
   roleChanged() {
@@ -182,14 +194,6 @@ export default class extends Controller {
       this.fileInputTarget.value = ""
     } else {
       this.fileErrorTarget.classList.add("hidden")
-    }
-  }
-
-  clearDraft() {
-    try {
-      localStorage.removeItem(this.constructor.STORAGE_KEY)
-    } catch (_e) {
-      // ignore
     }
   }
 }

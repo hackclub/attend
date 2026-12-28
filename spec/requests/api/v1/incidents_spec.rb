@@ -65,6 +65,18 @@ RSpec.describe "Api::V1::Incidents", type: :request do
       expect(json["participants"].map { |p| p["id"] }).to eq([ pe.id ])
       expect(json["staff"].map { |s| s["id"] }).to contain_exactly(event_admin.id, ops.id)
     end
+
+    it "gives read-only staff the form without the event's participants" do
+      person = create(:participant, legal_first_name: "Marlow", email: "marlow@example.com")
+      create(:participant_event, event: event, participant: person)
+
+      get options_api_v1_event_incidents_path(event), headers: headers_for(staff("read_only", "ro-api-incidents@example.com"))
+
+      expect(response).to have_http_status(:ok)
+      expect(json["levels"]).to be_present
+      expect(json["participants"]).to eq([])
+      expect(response.body).not_to include("Marlow", "marlow@example.com")
+    end
   end
 
   describe "POST create" do
@@ -143,6 +155,19 @@ RSpec.describe "Api::V1::Incidents", type: :request do
       expect(json["incident"]["permissions"]).to include("update" => false, "comment" => true, "view_casework" => false)
     end
 
+    it "shows the medication given to the roles it's shared with, not to a reporter outside them" do
+      incident = create(:incident, event: event, reported_by: ops, visible_to_roles: [ "event_admin" ], category: "medical",
+        participant_events: [ create(:participant_event, event: event) ], helping_staff: [ event_admin ], medication_dispensed: true,
+        medications_attributes: [ { name: "Paracetamol", dose: "2 x 500mg", notes: "After lunch" } ])
+
+      get api_v1_event_incident_path(event, incident), headers: headers_for(ops)
+      expect(json["incident"]).to include("medication_dispensed" => nil, "medications" => [])
+      expect(response.body).not_to include("Paracetamol")
+
+      get api_v1_event_incident_path(event, incident), headers: headers
+      expect(JSON.parse(response.body)["incident"]["medications"]).to match([ hash_including("name" => "Paracetamol", "dose" => "2 x 500mg") ])
+    end
+
     it "shows the timeline to the roles it's shared with" do
       incident = create(:incident, event: event, actions_taken: "Called parents")
       incident.comments.create!(user: event_admin, body: "Handled", new_status: "closed")
@@ -182,6 +207,133 @@ RSpec.describe "Api::V1::Incidents", type: :request do
 
       expect(response).to have_http_status(:forbidden)
       expect(incident.reload.status).to eq("open")
+    end
+  end
+
+  describe "people from outside the event" do
+    let(:other_registration) { create(:participant_event, event: create(:event)) }
+    let(:outsider) { create(:user, name: "Outside Example", email: "outside-api-incidents@example.com") }
+
+    it "can't be named on a new incident" do
+      [ { participant_event_ids: [ other_registration.id ] }, { helping_staff_ids: [ outsider.id ] } ].each do |link|
+        expect {
+          post api_v1_event_incidents_path(event), params: { incident: incident_params.merge(link) }, headers: headers, as: :json
+        }.not_to change(Incident, :count)
+
+        expect(response).to have_http_status(:unprocessable_entity)
+        expect(response.body).not_to include(other_registration.participant.email, outsider.email)
+      end
+    end
+
+    it "can't be added to an existing one, and nothing else in that edit is kept" do
+      incident = create(:incident, event: event, reported_by: event_admin)
+      registration = create(:participant_event, event: event)
+
+      patch api_v1_event_incident_path(event, incident),
+        params: { incident: { participant_event_ids: [ registration.id ], helping_staff_ids: [ outsider.id ], status: "closed" } },
+        headers: headers, as: :json
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(json["errors"]).to eq([ "Staff who helped must be staff on this event" ])
+      expect(response.body).not_to include(outsider.email)
+      expect(incident.reload).to have_attributes(participant_event_ids: [], helping_staff_ids: [], status: "open")
+    end
+
+    it "leaves the event's own people to be named" do
+      incident = create(:incident, event: event, reported_by: event_admin)
+      registration = create(:participant_event, event: event)
+
+      patch api_v1_event_incident_path(event, incident),
+        params: { incident: { participant_event_ids: [ registration.id ], helping_staff_ids: [ ops.id ] } }, headers: headers, as: :json
+
+      expect(response).to have_http_status(:ok)
+      expect(json["incident"]["participants"].map { |p| p["id"] }).to eq([ registration.id ])
+      expect(json["incident"]["helping_staff"].map { |s| s["id"] }).to eq([ ops.id ])
+    end
+  end
+
+  describe "read-only staff the incident is shared with" do
+    let(:read_only) { staff("read_only", "ro-api-incidents@example.com") }
+    let(:incident) { create(:incident, event: event, summary: "First wording", visible_to_roles: %w[event_admin read_only]) }
+
+    it "can read it but not change it" do
+      get api_v1_event_incident_path(event, incident), headers: headers_for(read_only)
+
+      expect(response).to have_http_status(:ok)
+      expect(json["incident"]["permissions"]).to include("update" => false, "change_status" => false)
+
+      patch api_v1_event_incident_path(event, incident),
+        params: { incident: { summary: "Second wording", visible_to_roles: [ "read_only" ] } }, headers: headers_for(read_only), as: :json
+
+      expect(response).to have_http_status(:forbidden)
+      expect(incident.reload).to have_attributes(summary: "First wording", visible_to_roles: %w[event_admin read_only])
+    end
+
+    it "can't change its status from the comment box" do
+      post api_v1_event_incident_comments_path(event, incident),
+        params: { comment: { body: "Noted", new_status: "closed" } }, headers: headers_for(read_only), as: :json
+
+      expect(incident.reload.status).to eq("open")
+    end
+
+    it "can change it with a second role that can change the event" do
+      EventRoleAssignment.create!(user: read_only, event: event, role: "ops")
+
+      patch api_v1_event_incident_path(event, incident), params: { incident: { status: "in_review" } }, headers: headers_for(read_only), as: :json
+
+      expect(response).to have_http_status(:ok)
+    end
+  end
+
+  describe "a medical incident logged by read-only staff" do
+    let(:read_only) { staff("read_only", "ro-medical-api-incidents@example.com") }
+    let(:medical_params) { incident_params.merge(category: "medical", helping_staff_ids: [ ops.id ]) }
+    let(:incident) { Incident.last }
+
+    def log_as(user)
+      post api_v1_event_incidents_path(event), params: { incident: medical_params }, headers: headers_for(user), as: :json
+    end
+
+    def edit(attributes)
+      patch api_v1_event_incident_path(event, incident), params: { incident: attributes }, headers: headers, as: :json
+    end
+
+    it "is saved without a participant, since they can't see who is registered" do
+      expect { log_as(read_only) }.to change(Incident, :count).by(1)
+
+      expect(response).to have_http_status(:created)
+      expect(incident).to have_attributes(category: "medical", participant_event_ids: [])
+    end
+
+    it "still needs a participant from staff who can see them" do
+      expect { log_as(event_admin) }.not_to change(Incident, :count)
+      expect(response).to have_http_status(:unprocessable_entity)
+    end
+
+    it "can be handled before and after a handler adds the participant" do
+      log_as(read_only)
+      # What the reporter may see now doesn't change what was saved then.
+      read_only.event_role_assignments.first.update!(role: "ops")
+
+      edit(status: "in_review", participant_event_ids: [])
+      expect(response).to have_http_status(:ok)
+
+      registration = create(:participant_event, event: event)
+      edit(participant_event_ids: [ registration.id ])
+      expect(response).to have_http_status(:ok)
+
+      edit(participant_event_ids: [], status: "closed")
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(JSON.parse(response.body)["errors"]).to eq([ "Medical incidents must be linked to at least one participant" ])
+      expect(incident.reload).to have_attributes(participant_event_ids: [ registration.id ], status: "in_review")
+    end
+
+    it "is held to a participant when a handler makes another incident medical" do
+      create(:incident, event: event, helping_staff: [ ops ])
+
+      edit(category: "medical")
+
+      expect(response).to have_http_status(:unprocessable_entity)
     end
   end
 

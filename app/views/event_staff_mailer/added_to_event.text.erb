@@ -28,6 +28,10 @@ Sign in with your Hack Club account using this email address (<%= @user.email %>
 
 <%= @dashboard_url %>
 
+<% if @confirm_url %>
+Please also confirm you're working it, or say you're not. Until you do, the other organizers can only see your email address: <%= @confirm_url %>
+
+<% end %>
 <% if @training_badges.any? %>
 Before you work the event, you'll need to hold <%= @training_badges.map(&:name).to_sentence %>. You can do the training on Attend: <%= @training_url %>
 

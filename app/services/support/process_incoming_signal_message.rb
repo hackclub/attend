@@ -35,7 +35,7 @@ module Support
         last_message_at: Time.current
       )
 
-      attach_subject_if_unset(ticket, phone)
+      attach_subject_if_unset(ticket)
 
       if new_chat
         SupportTicketMailer.new_chat(ticket_id: ticket.id, message_id: message.id).deliver_later
@@ -63,17 +63,15 @@ module Support
         status: "open",
         twilio_to_number: signal_to,
         last_inbound_at: Time.current,
-        last_message_at: Time.current
+        last_message_at: Time.current,
+        **Ticket.placement_for(phone)
       )
     end
 
-    def attach_subject_if_unset(ticket, phone)
+    def attach_subject_if_unset(ticket)
       return if ticket.subject_type.present?
 
-      participant = Participant.find_by(phone: phone)
-      guardian = Guardian.find_by(phone: phone)
-
-      subject = participant || guardian
+      subject = ticket.matching_subject
       return unless subject
 
       ticket.update_columns(

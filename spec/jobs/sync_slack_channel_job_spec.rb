@@ -2,6 +2,7 @@ require "rails_helper"
 
 RSpec.describe SyncSlackChannelJob, type: :job do
   include ActiveJob::TestHelper
+  include ActiveSupport::Testing::TimeHelpers
 
   let(:event) { create(:event, slack_channel_id: "C123") }
   let(:slack_service) { instance_double(SlackService) }
@@ -65,6 +66,47 @@ RSpec.describe SyncSlackChannelJob, type: :job do
       described_class.perform_now(event.id, send_emails: true)
     }.to have_enqueued_job(ActionMailer::Base.delivery_job)
       .with("ParticipantMailer", "slack_link_reminder", "deliver_now", anything)
+  end
+
+  it "emails each person at most once a day" do
+    allow(Rails).to receive(:cache).and_return(ActiveSupport::Cache::MemoryStore.new)
+    create_complete_pe
+
+    expect {
+      2.times { described_class.perform_now(event.id, send_emails: true) }
+    }.to have_enqueued_job(ActionMailer::Base.delivery_job).once
+
+    travel 25.hours do
+      expect {
+        described_class.perform_now(event.id, send_emails: true)
+      }.to have_enqueued_job(ActionMailer::Base.delivery_job).once
+    end
+  end
+
+  it "leaves out banned people and says how many" do
+    allowed = create_complete_pe(slack_user_id: "U1")
+    banned = create_complete_pe(slack_user_id: "U2")
+    banned_without_slack = create_complete_pe
+    [ banned, banned_without_slack ].each { |pe| create(:ban, email: pe.participant.email) }
+    allow(slack_service).to receive(:invite_to_channel).and_return({ success: true })
+    broadcasts = []
+    allow(ActionCable.server).to receive(:broadcast) { |_, payload| broadcasts << payload }
+
+    expect {
+      described_class.perform_now(event.id, send_emails: true)
+    }.not_to have_enqueued_job(ActionMailer::Base.delivery_job)
+
+    expect(slack_service).to have_received(:invite_to_channel).once.with(channel_id: "C123", user_id: allowed.participant.slack_user_id)
+    expect(broadcasts.last).to include(status: "completed", added: 1, banned: 1)
+  end
+
+  it "does nothing when the event's channel is one of Attend's own" do
+    create_complete_pe(slack_user_id: "U1")
+    event.update_columns(slack_channel_id: SendIncidentToSlackJob::CONDUCT_CHANNEL_ID)
+
+    described_class.perform_now(event.id)
+
+    expect(SlackService).not_to have_received(:new)
   end
 
   it "does nothing when the event has no Slack channel" do

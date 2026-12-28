@@ -72,6 +72,8 @@ class SafeguardingInfoPolicy < ApplicationPolicy
 
   def has_role?(*roles)
     return false unless event
+    # Series members act as event admins on every event in their series.
+    return true if roles.include?("event_admin") && user.series_member_for_event?(event)
 
     user.event_role_assignments.exists?(event: event, role: roles)
   end

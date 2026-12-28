@@ -101,6 +101,20 @@ RSpec.describe "Landing after sign-in", type: :request do
       expect(response).to redirect_to(admin_root_path)
     end
 
+    it "doesn't sign in someone whose email is on a different Hack Club account's user" do
+      owner = create(:user, email: "passed-on@example.com", hack_club_account_id: "hca-example-owner")
+      OmniAuth.config.mock_auth[:hack_club] = OmniAuth::AuthHash.new(
+        provider: "hack_club", uid: "hca-example-newcomer", info: { email: "passed-on@example.com", name: "Example Newcomer" }
+      )
+
+      get "/users/auth/hack_club/callback"
+
+      expect(response).to redirect_to(root_path)
+      expect(flash[:alert]).to include("attend@hackclub.com")
+      expect(controller.current_user).to be_nil
+      expect(owner.reload.hack_club_account_id).to eq("hca-example-owner")
+    end
+
     # Only a refresh goes back where it came from (see
     # spec/requests/visa_letter_hack_club_refresh_spec.rb). OmniAuth's origin
     # is the Referer, or whatever a request sent, and lingers in the session.

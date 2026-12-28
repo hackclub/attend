@@ -39,7 +39,6 @@ module Api
         return render_error(unknown_role_message(role)) unless EventRoleAssignment.roles.key?(role)
 
         user = User.find_by(email: email)
-        account_created = user.nil?
         # Same as the web: staffing someone who has never signed in creates a
         # shell account now, and it links up on their first sign-in.
         user ||= begin
@@ -48,15 +47,12 @@ module Api
           return render_error("Could not create an account for #{email}: #{e.record.errors.full_messages.to_sentence}")
         end
 
-        assignment = @event.event_role_assignments.build(user: user, role: role)
+        assignment = @event.event_role_assignments.build(user: user, role: role, pending_acceptance: user != current_user)
 
         if assignment.save
           notify_new_staff_member(assignment)
           audit_api_change!(:add_team_member, assignment, metadata: { role: role })
-          render json: {
-            staff_member: assignment_json(assignment),
-            account_created: account_created
-          }, status: :created
+          render json: { staff_member: assignment_json(assignment) }, status: :created
         else
           render_error(assignment.errors.full_messages.to_sentence)
         end
@@ -66,8 +62,9 @@ module Api
         role = params[:role].to_s
         return render_error(unknown_role_message(role)) unless EventRoleAssignment.roles.key?(role)
 
-        if @assignment.update(role: role)
+        if (revoked = @assignment.change_role(role))
           audit_api_change!(:record_update, @assignment)
+          revoked.each { |token| audit_api_change!(:revoke, token, changed_fields: {}) }
           render json: { staff_member: assignment_json(@assignment) }
         else
           render_error(@assignment.errors.full_messages.to_sentence)
@@ -85,8 +82,9 @@ module Api
           }, status: :conflict
         end
 
-        @assignment.destroy!
+        revoked = @assignment.remove!
         audit_api_change!(:remove_team_member, @assignment, changed_fields: {}, metadata: { role: @assignment.role })
+        revoked.each { |token| audit_api_change!(:revoke, token, changed_fields: {}) }
         head :no_content
       end
 
@@ -109,6 +107,7 @@ module Api
       def assignment_json(assignment)
         user = assignment.user
         details = EventRoleAssignment::ROLE_DETAILS[assignment.role] || {}
+        hidden = @event.worker_hidden_from?(user, current_user)
 
         {
           id: assignment.id,
@@ -117,11 +116,12 @@ module Api
           inherited_from_series: assignment.inherited_from_series?,
           series_role: assignment.series_role,
           created_at: assignment.created_at.iso8601,
+          confirmed: !@event.unconfirmed_worker_ids.include?(user.id),
           user: {
             id: user.id,
             email: user.email,
-            name: user.name,
-            global_admin: user.global_admin?
+            name: (user.name unless hidden),
+            global_admin: (user.global_admin? unless hidden)
           }
         }
       end

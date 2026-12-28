@@ -203,7 +203,15 @@ module Passkit
       fields
     end
 
+    # A pass already in someone's Wallet stops being a ticket when their
+    # registration is withdrawn, rejected or reopened.
+    def voided
+      !participant_event.confirmed?
+    end
+
     def barcodes
+      return [] if voided
+
       [
         {
           messageEncoding: "iso-8859-1",
@@ -213,6 +221,9 @@ module Passkit
         }
       ]
     end
+
+    # The gem's fallback when there are no barcodes is a placeholder one.
+    def barcode; end
 
     # Trust & Safety line, also quoted in the emergency back field.
     SAFETY_PHONE_URL = "tel://+18556254225".freeze

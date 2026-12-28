@@ -1,12 +1,9 @@
 class SlackSyncChannel < ApplicationCable::Channel
   def subscribed
     event = Event.find_by(id: params[:event_id])
+    return reject unless event
 
-    if event && current_user.can_access_event?(event)
-      stream_from "slack_sync_#{event.id}"
-    else
-      reject
-    end
+    stream_while_allowed("slack_sync_#{event.id}") { |user| user.can_access_event?(event) }
   end
 
   def unsubscribed

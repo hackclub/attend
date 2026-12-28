@@ -6,6 +6,7 @@
       description: "You can change these later in event settings."
     } do %>
   <%= form_with model: @event, url: admin_event_setup_schedule_path(@event), method: :patch, class: "cs-stack", html: { novalidate: true }, data: { controller: "cs-form-validation" } do |f| %>
+    <% if policy(@event).change_dates? %>
     <section class="cs-container">
       <div class="cs-container-header">
         <div>
@@ -24,6 +25,7 @@
         </div>
       </div>
     </section>
+    <% end %>
 
     <section class="cs-container">
       <div class="cs-container-header">

@@ -17,6 +17,7 @@ class EventStaffMailer < ApplicationMailer
     @first_name = @user.name.presence&.split&.first || @user.email.split("@").first
     @training_badges = TrainingBadge.required_for(@assignment.role).ordered.to_a
     @training_url = Rails.application.routes.url_helpers.training_url(host: default_host, protocol: default_protocol)
+    @confirm_url = staff_profile_url if @assignment.pending_acceptance?
     @event_name = @event.name
     @dashboard_url = Rails.application.routes.url_helpers.admin_event_dashboard_url(
       @event,
@@ -32,6 +33,10 @@ class EventStaffMailer < ApplicationMailer
   end
 
   private
+
+  def staff_profile_url
+    Rails.application.routes.url_helpers.edit_staff_profile_url(host: default_host, protocol: default_protocol)
+  end
 
   def default_host
     ENV.fetch("APP_HOST") { Rails.application.config.action_mailer.default_url_options[:host] || "attend.hackclub.com" }

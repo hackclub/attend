@@ -56,6 +56,16 @@ RSpec.describe "Api::V1::IncidentReports", type: :request do
       expect(json["incident_report"]["priority"]).to eq("s0")
     end
 
+    it "takes a listed past event by name and no other name" do
+      Setting.incident_reports_custom_events = "Example Camp 2019"
+
+      post api_v1_incident_reports_path, params: { incident_report: report_params, event_choice: "custom:Something typed in" }, headers: headers
+      expect(response).to have_http_status(:unprocessable_entity)
+
+      post api_v1_incident_reports_path, params: { incident_report: report_params, event_choice: "custom:Example Camp 2019" }, headers: headers
+      expect(response).to have_http_status(:created)
+    end
+
     it "asks for an event when the id isn't one the form offers" do
       old = create(:event, starts_at: 2.years.ago, ends_at: 2.years.ago + 2.days)
 

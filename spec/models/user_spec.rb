@@ -188,6 +188,7 @@ RSpec.describe User, type: :model do
 
     # The release job would otherwise mail the address the person just left.
     it "moves the participant's held invitation to the new address" do
+      user.previous_email_at_sign_in = "old@example.com"
       invitation = create(:invitation, email: "old@example.com", sent_at: nil)
       create(:participant_event, event: invitation.event, participant: participant, status: :invited)
 
@@ -376,6 +377,18 @@ RSpec.describe User, type: :model do
       expect(existing.reload.hack_club_account_id).to eq(identity["id"])
     end
 
+    # An address passes to someone else when its owner moves their Hack Club
+    # account to a new one and hasn't signed in to Attend since.
+    it "refuses a Hack Club account whose email is on another Hack Club account's user" do
+      existing = create(:user, email: identity["primary_email"], name: "Earlier Owner", hack_club_account_id: "ident!EARLIER")
+
+      expect {
+        User.from_omniauth(auth_hash("identity" => identity))
+      }.to raise_error(User::HackClubAccountMismatch).and not_change(User, :count)
+
+      expect(existing.reload).to have_attributes(hack_club_account_id: "ident!EARLIER", name: "Earlier Owner")
+    end
+
     it "recovers when a concurrent request creates the user between lookup and insert" do
       winner = nil
       allow(User).to receive(:create!).and_wrap_original do |original, *args|
@@ -417,6 +430,29 @@ RSpec.describe User, type: :model do
         User.from_omniauth(auth_hash("identity" => identity))
 
         expect(participant.reload.email).to eq("sofiacegan@gmail.com")
+      end
+
+      it "takes the participant's own invitations along to the new email" do
+        participant = create(:participant, user: account, email: account.email)
+        event = create(:participant_event, participant: participant).event
+        invitation = create(:invitation, event: event, email: account.email)
+
+        User.from_omniauth(auth_hash("identity" => identity))
+
+        expect(invitation.reload.email).to eq(identity["primary_email"])
+      end
+
+      # An address the account never had was typed onto the record, and an
+      # invitation sent there belongs to whoever really has it.
+      it "leaves invitations sent to an address that was only typed onto the participant" do
+        participant = create(:participant, user: account, email: "someone.else@example.com")
+        event = create(:participant_event, participant: participant).event
+        invitation = create(:invitation, event: event, email: "someone.else@example.com")
+
+        User.from_omniauth(auth_hash("identity" => identity))
+
+        expect(participant.reload.email).to eq(identity["primary_email"])
+        expect(invitation.reload.email).to eq("someone.else@example.com")
       end
 
       context "when the new email belongs to a placeholder created by a staff invite" do
@@ -539,6 +575,13 @@ RSpec.describe User, type: :model do
       create(:event_role_assignment, user: user, event: event, role: "limited")
 
       expect(user.can_view_participant_pii?(event)).to be(false)
+    end
+
+    it "is false for read-only staff, on the event or everywhere" do
+      create(:event_role_assignment, user: user, event: event, role: "read_only")
+
+      expect(user.can_view_participant_pii?(event)).to be(false)
+      expect(create(:user, global_role: "read_only").can_view_participant_pii?(event)).to be(false)
     end
 
     it "is true when the user also holds an unrestricted role on that event" do

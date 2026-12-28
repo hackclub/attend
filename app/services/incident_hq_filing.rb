@@ -14,6 +14,30 @@ class IncidentHqFiling
     LEVELS.include?(incident.severity.to_s)
   end
 
+  # The filing that saving this incident has to come with, on any surface: it
+  # is logged at S0 or S1, or raised to either, and has no report yet. nil
+  # when none is due. Call it before saving.
+  def self.due_for(incident, user:, **fields)
+    return unless required_for?(incident)
+    # An edit files only when it moves the level into S0/S1, so closing an
+    # S0 logged before filing was automatic doesn't demand a report now.
+    return if incident.persisted? && (incident.filed_with_hq? || !incident.severity_changed?)
+
+    new(incident: incident, user: user, **fields)
+  end
+
+  # Checks the entry and, when one is due, its HQ report before anything is
+  # saved, so the organizer sees every problem at once and a log entry is
+  # never left at S0/S1 without a report.
+  def self.valid_with_incident?(filing, incident)
+    incident_ok = incident.valid?
+    return incident_ok unless filing
+
+    filing_ok = filing.valid?
+    filing.errors.full_messages.each { |m| incident.errors.add(:base, "HQ report: #{m}") } unless filing_ok
+    incident_ok && filing_ok
+  end
+
   CATEGORY_TO_INCIDENT_TYPE = {
     "medical" => "medical_emergency",
     "safeguarding" => "event_safety",

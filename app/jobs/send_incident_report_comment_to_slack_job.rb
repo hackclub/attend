@@ -6,6 +6,8 @@ class SendIncidentReportCommentToSlackJob < ApplicationJob
     report = comment.incident_report
 
     return unless report.slack_message_ts.present? && report.slack_channel_id.present?
+    # HQ's notes stay out of a thread its earlier post left there.
+    return if SendIncidentReportToSlackJob.fire_department_channel?(report.slack_channel_id)
 
     text = if comment.source == "fire_department"
       # Says only that it happened, so it is safe on a Work Object thread too.
@@ -34,12 +36,12 @@ class SendIncidentReportCommentToSlackJob < ApplicationJob
   end
 
   def commenter_name(user)
-    user&.display_name_or_fallback || "Someone"
+    InlineMarkup.escape(user&.display_name_or_fallback || "Someone")
   end
 
   def mention_for(user)
     slack_id = user&.oidc_claims&.dig("slack_id") || user&.participant&.slack_user_id
-    slack_id.present? ? "<@#{slack_id}>" : (user&.display_name_or_fallback || "Someone")
+    slack_id.present? ? "<@#{slack_id}>" : commenter_name(user)
   end
 
   def build_comment_text(comment)
@@ -47,10 +49,10 @@ class SendIncidentReportCommentToSlackJob < ApplicationJob
 
     status_text = comment.new_status.present? ? " and changed status to *#{comment.new_status.humanize.titleize}*" : ""
 
-    text = "💬 #{mention} commented#{status_text}:\n\n#{comment.body}"
+    text = "💬 #{mention} commented#{status_text}:\n\n#{InlineMarkup.escape(comment.body)}"
 
     if comment.attachments.attached?
-      files = comment.attachments.map { |a| "• #{a.filename}" }.join("\n")
+      files = comment.attachments.map { |a| "• #{InlineMarkup.escape(a.filename)}" }.join("\n")
       text += "\n\n📎 *#{comment.attachments.count} #{"attachment".pluralize(comment.attachments.count)}:*\n#{files}"
     end
 

@@ -20,23 +20,19 @@ class ProcessImportBatchJob < ApplicationJob
   # Why import_row would fail this row, or nil when it should import. The
   # preview shows it before the import starts, so the rules live here, next to
   # the validations they predict. The two answers that take a query - whether
-  # the address is banned, whether the parent is already a guardian - are
+  # the address is banned, whether the parent is already this event's guardian - are
   # passed in, because the preview loads them for a whole file at once.
-  def rejection_reason(row, event, existing_participant, banned:, known_guardian:)
+  def rejection_reason(row, event, banned:, known_guardian:)
     row = row.with_indifferent_access
     email = row[:email].to_s.downcase.strip
     return "Invalid email address" unless email.match?(URI::MailTo::EMAIL_REGEXP)
 
-    # A participant already in Attend keeps the names on file.
-    unless existing_participant
-      missing = { legal_first_name: "first name", legal_last_name: "last name" }.select { |key, _| row[key].blank? }.values
-      return "Missing #{missing.to_sentence}" if missing.any?
-    end
+    missing = { legal_first_name: "first name", legal_last_name: "last name" }.select { |key, _| row[key].blank? }.values
+    return "Missing #{missing.to_sentence}" if missing.any?
 
     return "Banned from events" if banned
 
-    date_of_birth = parse_date(row[:date_of_birth]) || existing_participant&.date_of_birth
-    if ParticipantEvent.new(event: event, participant: Participant.new(date_of_birth: date_of_birth)).too_old_for_event?
+    if ParticipantEvent.new(event: event, participant: Participant.new(date_of_birth: parse_date(row[:date_of_birth]))).too_old_for_event?
       return "19 or older during this event"
     end
 
@@ -95,17 +91,14 @@ class ProcessImportBatchJob < ApplicationJob
     email = row[:email]&.downcase&.strip
     return { imported: false, reason: "No email" } if email.blank?
 
-    existing_participant = Participant.find_by("LOWER(email) = ?", email)
-    existing_pe = existing_participant&.participant_events&.find_by(event: @event)
-
-    if existing_pe
+    if @event.participants.where("LOWER(participants.email) = ?", email).exists?
       return { imported: false, reason: "Already registered for this event" }
     end
 
     participant = nil
 
     ActiveRecord::Base.transaction do
-      participant = find_or_create_participant(row, existing_participant)
+      participant = create_participant(row)
       participant_event = create_participant_event(participant)
 
       create_accommodation(participant_event, row)
@@ -167,7 +160,9 @@ class ProcessImportBatchJob < ApplicationJob
     @batch.save!
   end
 
-  def find_or_create_participant(row, existing)
+  # Always a new participant holding only what the row says, even when Attend
+  # already knows the address (see Participant#take_over_registration!).
+  def create_participant(row)
     attrs = {
       legal_first_name: row[:legal_first_name],
       legal_last_name: row[:legal_last_name],
@@ -185,12 +180,7 @@ class ProcessImportBatchJob < ApplicationJob
       tshirt_size: normalize_tshirt_size(row[:tshirt_size])
     }.compact
 
-    if existing
-      existing.update!(attrs.except(:email))
-      existing
-    else
-      Participant.create!(attrs)
-    end
+    Participant.create!(attrs)
   end
 
   def create_participant_event(participant)
@@ -299,8 +289,11 @@ class ProcessImportBatchJob < ApplicationJob
       if parent_email_matches_participant?(row)
         add_error(row_number, row[:email], "Parent email is the same as the participant's email - guardian not created")
       else
-        guardian = find_or_create_guardian(row)
+        guardian = find_or_create_guardian(row, row_number)
         create_guardian_participant_event(participant_event, guardian)
+        if guardian.phone.present? && guardian.phone == participant_event.participant.phone
+          add_error(row_number, row[:email], "Parent phone is the same as the participant's phone - the parent can't sign in to their portal with it")
+        end
       end
     end
 
@@ -313,9 +306,11 @@ class ProcessImportBatchJob < ApplicationJob
     row[:parent_email].to_s.strip.downcase == row[:email].to_s.strip.downcase
   end
 
-  def find_or_create_guardian(row)
+  def find_or_create_guardian(row, row_number)
     email = row[:parent_email]&.downcase&.strip
-    guardian = Guardian.find_by("LOWER(email) = ?", email)
+    # Someone on file at another event isn't this import's to rewrite: they get
+    # a separate row here (Guardian.only_on_event).
+    guardian = Guardian.only_on_event(@event).find_by("LOWER(email) = ?", email)
 
     attrs = {
       legal_first_name: row[:parent_first_name],
@@ -325,7 +320,13 @@ class ProcessImportBatchJob < ApplicationJob
     }.compact
 
     if guardian
+      # The number belongs to another of their children here, which the model refuses.
+      if attrs[:phone] && attrs[:phone] != guardian.phone && guardian.participants.exists?(phone: attrs[:phone])
+        attrs.delete(:phone)
+        add_error(row_number, row[:email], "Parent phone is the same as another participant's phone - kept the parent's number on file")
+      end
       guardian.update!(attrs.except(:email))
+      Guardians::Update.tell_old_address(guardian.guardian_participant_events.first)
       guardian
     else
       Guardian.create!(attrs)

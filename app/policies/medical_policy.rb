@@ -1,6 +1,16 @@
 # frozen_string_literal: true
 
 class MedicalPolicy < ApplicationPolicy
+  FULL_DETAIL_ROLES = %w[safeguarding_lead event_admin limited].freeze
+
+  # The columns only show_full_details? opens, by model. What's left is the
+  # trimmed view (show_limited?), plus the practical arrangements on an
+  # accessibility record, which whoever runs logistics has to plan for.
+  FULL_DETAIL_FIELDS = {
+    "Medical" => %w[medical_conditions medications emergency_action_plan additional_notes],
+    "Accessibility" => %w[has_adhd has_autism has_dyslexia neurodivergent_notes]
+  }.freeze
+
   def show?
     can_view?
   end
@@ -20,7 +30,7 @@ class MedicalPolicy < ApplicationPolicy
     return true if user.global_admin?
     return false unless event
 
-    has_role?("safeguarding_lead", "event_admin", "limited")
+    has_role?(*FULL_DETAIL_ROLES)
   end
 
   # The trimmed-down medical view: allergies and dietary needs, no conditions
@@ -85,6 +95,8 @@ class MedicalPolicy < ApplicationPolicy
 
   def has_role?(*roles)
     return false unless event
+    # Series members act as event admins on every event in their series.
+    return true if roles.include?("event_admin") && user.series_member_for_event?(event)
 
     user.event_role_assignments.exists?(event: event, role: roles)
   end

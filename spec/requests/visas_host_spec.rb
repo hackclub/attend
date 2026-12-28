@@ -47,6 +47,28 @@ RSpec.describe "The visas.hackclub.com host", type: :request do
       expect(response.body).not_to include("Renamed Hackathon")
     end
 
+    it "says a withdrawn letter is no longer valid, also once a corrected one replaces it" do
+      send_letter
+      application.invalidate_letter!(by: reviewer, reason: "Wrong name")
+
+      post "/verify", params: { code: application.verification_code }
+      expect(response.body).to include("Letter Not Valid")
+      expect(response.body).not_to include("Wrong name")
+
+      withdrawn_code = application.verification_code
+      application.resubmit!({ full_name: "Ada Q. Example" })
+      post "/verify", params: { code: withdrawn_code }
+      expect(response.body).to include("Letter Not Valid")
+
+      send_letter
+      post "/verify", params: { code: withdrawn_code }
+      expect(response.body).to include("Letter Not Valid")
+      expect(response.body).not_to include("Ada Q. Example")
+
+      post "/verify", params: { code: application.verification_code }
+      expect(response.body).to include("Letter Verified", "Ada Q. Example")
+    end
+
     it "shows the same pending page for every application without a sent letter" do
       approved = create(:visa_letter_application, event: event).tap { |app| app.approve!(by: reviewer) }
       rejected = create(:visa_letter_application, event: event).tap { |app| app.reject!(by: reviewer, reason: "Wrong name", type: :hard) }

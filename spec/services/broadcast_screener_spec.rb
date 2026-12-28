@@ -1,4 +1,5 @@
 require "rails_helper"
+require "anthropic" # BroadcastScreener requires it on first use; the expectations below name it
 
 RSpec.describe BroadcastScreener do
   let(:event) { create(:event, name: "Lantern Hackathon") }
@@ -124,6 +125,14 @@ RSpec.describe BroadcastScreener do
       expect(request[:model]).to eq("claude-haiku-5-5")
       expect(request[:output_config][:format_][:type]).to eq(:json_schema)
       expect(request[:messages].sole[:content]).to include("Event: Lantern Hackathon", "<broadcast>", "{{first_name}}")
+    end
+
+    it "says which address the event sends from" do
+      event.update!(support_email: "lantern@hackclub.com")
+      client = fake_client_class.new(verdict: { hold: false, category: "ok", reason: "" })
+      screen("Doors open at 9am.", client: client)
+
+      expect(client.requests.sole[:messages].sole[:content]).to include("Sender address: lantern@hackclub.com")
     end
 
     it "clears a message the model doesn't hold" do

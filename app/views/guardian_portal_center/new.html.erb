@@ -14,7 +14,7 @@
   <%= portal_card class: "p-5 sm:p-6 mb-6" do %>
     <%= form_with url: guardian_portal_center_request_code_path, method: :post do |f| %>
       <%= portal_field "Email address or phone number", for: "contact", wrapper: false,
-            hint: "Use whichever one the event organizers have on file for you. For a phone number, include the country code — for example +1 555 555 5555." do %>
+            hint: "Use whichever one the event organizers have on file for you. For a phone number, include the country code — for example +1 555 555 5555. A phone number works once you've saved it in your portal; until then, use your email." do %>
         <%= f.text_field :contact, id: "contact", required: true, autofocus: true,
               autocomplete: "email",
               placeholder: "you@example.com",
@@ -34,7 +34,7 @@
   <%= portal_panel class: "p-5" do %>
     <h2 class="portal-heading text-sm mb-1">How this works</h2>
     <p class="portal-hint text-sm">
-      We send a 6-digit code to check it's really you. Once you enter it, you'll see every pending and
+      We send a one-time code to check it's really you. Once you enter it, you'll see every pending and
       completed portal for that email or phone number — no invite link needed.
     </p>
   <% end %>

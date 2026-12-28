@@ -154,20 +154,19 @@
                     <% end %>
                     <td><%= cs_badge(delivery.channel.titleize, channel_badge_colors[delivery.channel]) %></td>
                     <td class="cs-secondary">
-                      <%# For an SMS the identifier is the recipient's phone number, which
-                          PII-restricted roles don't get; an email address or Slack ID is
-                          fine for them. %>
-                      <% if can_view_participant_pii? || delivery.channel != "sms" %>
-                        <%= delivery.recipient_identifier %>
+                      <%# Phone numbers and guardian contact details are PII that restricted
+                          roles don't get (see MessageDelivery#contact_restricted?). %>
+                      <% if (identifier = delivery.recipient_identifier_for(show_pii: can_view_participant_pii?)) %>
+                        <%= identifier %>
                       <% else %>
                         <%= contact_hidden_placeholder %>
                       <% end %>
                     </td>
                     <td>
                       <%= cs_status(delivery_status_types.fetch(delivery.status, :info), delivery.status.titleize) %>
-                      <% if delivery.error_message.present? %>
-                        <div class="cs-small text-(--cs-error) truncate max-w-xs" title="<%= delivery.error_message %>">
-                          <%= truncate(delivery.error_message, length: 80) %>
+                      <% if (error_message = delivery.error_message_for(show_pii: can_view_participant_pii?)).present? %>
+                        <div class="cs-small text-(--cs-error) truncate max-w-xs" title="<%= error_message %>">
+                          <%= truncate(error_message, length: 80) %>
                         </div>
                       <% end %>
                     </td>

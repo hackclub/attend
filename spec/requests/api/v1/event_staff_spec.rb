@@ -73,7 +73,6 @@ RSpec.describe "Api::V1::EventStaff", type: :request do
       expect(response).to have_http_status(:created)
       body = JSON.parse(response.body)
       expect(body["staff_member"]).to include("role" => "ops")
-      expect(body["account_created"]).to be(false)
       expect(event.event_role_assignments.find_by(user: user)).to be_present
       expect(AuditLog.where(action: "add_team_member", event: event).count).to eq(1)
     end
@@ -87,7 +86,7 @@ RSpec.describe "Api::V1::EventStaff", type: :request do
           headers: headers
       }.to change(User, :count).by(1)
 
-      expect(JSON.parse(response.body)["account_created"]).to be(true)
+      expect(response).to have_http_status(:created)
       expect(User.find_by(email: "firsttimer@example.com").name).to eq("Firsttimer")
     end
 

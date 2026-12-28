@@ -78,7 +78,7 @@ RSpec.describe LinksToolbox do
 
     it "links the public profile of a participant who enabled one" do
       pe = create(:participant_event)
-      pe.participant.update!(public_profile_enabled: true, public_profile_slug: "zoe-h")
+      pe.participant.update!(public_profile_enabled: true, public_profile_name: "Zoe", public_profile_slug: "zoe-h")
 
       data = payload(run(:participant, { participant_id: pe.participant_id }, actor: admin))
 

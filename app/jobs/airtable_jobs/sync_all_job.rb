@@ -33,6 +33,8 @@ module AirtableJobs
 
       events.find_each do |event|
         sync_event(event)
+      rescue Airtable::OwnerAccessError => e
+        handle_lost_owner(event, e)
       rescue *CONFIG_ERRORS => e
         handle_config_error(event, e)
       rescue *TRANSIENT_ERRORS => e
@@ -64,6 +66,23 @@ module AirtableJobs
 
       recipient = notify_config_owner(event, error, mail: :sync_paused)
       report_to_sentry(event, error, recipient)
+    end
+
+    # Not a fault to report: the account's owner left the event. The people
+    # who run it now are told, not the one who left.
+    def handle_lost_owner(event, error)
+      Rails.logger.info("[AirtableSyncAll] Paused event #{event.id}: the Airtable account's owner has no access to it")
+      event.pause_airtable_sync!(error.message)
+
+      event_admins(event).each do |recipient|
+        AirtableMailer.sync_owner_left(event: event, recipient: recipient).deliver_later
+      end
+    end
+
+    # The series' members stand in for an event with no admins of its own.
+    def event_admins(event)
+      User.where(id: event.event_role_assignments.event_admin.select(:user_id)).presence ||
+        User.where(id: SeriesRoleAssignment.where(event_series_id: event.event_series_id).select(:user_id))
     end
 
     # A passing error keeps the schedule running. It is only worth a person's
@@ -107,7 +126,7 @@ module AirtableJobs
     # A broken mailer must not take the rest of the run down with it — this
     # method is already running inside the loop's rescue.
     def notify_config_owner(event, error, mail:, **details)
-      recipient = event.airtable_config_last_saved_by
+      recipient = event.airtable_sync_owner
       return nil if recipient&.email.blank?
 
       AirtableMailer.public_send(mail,

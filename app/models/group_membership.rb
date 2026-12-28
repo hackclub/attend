@@ -6,7 +6,9 @@ class GroupMembership < ApplicationRecord
   has_paper_trail
 
   belongs_to :group
-  belongs_to :participant_event
+  # Touched so a roster sync (`updated_since` on the participants API, which
+  # lists each person's groups) hears that someone joined or left a group.
+  belongs_to :participant_event, touch: true
 
   validates :group_id, uniqueness: { scope: :participant_event_id }
   validate :same_event

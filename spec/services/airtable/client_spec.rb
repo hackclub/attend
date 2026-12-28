@@ -70,6 +70,37 @@ RSpec.describe Airtable::Client do
       .to raise_error(Airtable::ConfigurationError, "Airtable API key is required")
   end
 
+  describe ".for_event" do
+    let(:event) { create(:event) }
+
+    # Stands in for a deployment that has app-wide credentials.
+    before do
+      allow(Rails.application.credentials).to receive(:dig).and_call_original
+      allow(Rails.application.credentials).to receive(:dig).with(:airtable, :api_key).and_return("shared-key")
+      allow(Rails.application.credentials).to receive(:dig).with(:airtable, :base_id).and_return("appShared")
+    end
+
+    it "never uses the app-wide key on a base the event chose" do
+      event.update!(airtable_base_id: "appElsewhere")
+
+      expect { described_class.for_event(event) }.to raise_error(Airtable::ConfigurationError, /isn't connected/)
+    end
+
+    it "uses the app-wide key with the app-wide base for an event configured neither way" do
+      request = stub_request(:get, "https://api.airtable.com/v0/appShared/Participants")
+        .with(headers: { "Authorization" => "Bearer shared-key" }).to_return(status: 200, body: '{"records":[]}')
+
+      described_class.for_event(event).list_records("Participants")
+
+      expect(request).to have_been_requested
+    end
+  end
+
+  it "refuses a base id that would change the request's path" do
+    expect { described_class.new(api_key: "key-test", base_id: "appTest/tblOther?") }
+      .to raise_error(Airtable::ConfigurationError, /should look like/)
+  end
+
   it "raises ForbiddenError on a 403" do
     stub_request(:post, sync_url).to_return(status: 403, body: "")
 

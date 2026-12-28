@@ -35,6 +35,17 @@ class VisaLetterMailer < ApplicationMailer
       subject: "Update on Your Visa Letter Application - #{@event.name}")
   end
 
+  # A sent letter withdrawn by staff (VisaLetterApplication#invalidate_letter!).
+  def letter_invalidated(application:)
+    setup(application)
+    @reason = application.rejection_reason
+    @can_reapply = application.soft_rejected?
+    @apply_url = visas_apply_url(@event.slug)
+
+    mail(to: application.email, from: @from, reply_to: @support_email,
+      subject: "Your Visa Letter Is No Longer Valid - #{@event.name}")
+  end
+
   # A hard rejection softened by staff: they can apply again after all.
   def rejection_downgraded(application:)
     setup(application)
@@ -51,7 +62,7 @@ class VisaLetterMailer < ApplicationMailer
     @support_email = @event.effective_support_email
     @apply_url = visas_apply_url(@event.slug, invite: invitation.token)
 
-    mail(to: invitation.email, from: "Hack Club #{@event.name} <#{@support_email}>", reply_to: @support_email,
+    mail(to: invitation.email, from: email_address_with_name(@support_email, "Hack Club #{@event.name}"), reply_to: @support_email,
       subject: "You're Invited to Apply for a Visa Letter - #{@event.name}")
   end
 
@@ -81,6 +92,6 @@ class VisaLetterMailer < ApplicationMailer
     @emailable = application
     @location = event_location(@event)
     @support_email = @event.effective_support_email
-    @from = "Hack Club #{@event.name} <#{@support_email}>"
+    @from = email_address_with_name(@support_email, "Hack Club #{@event.name}")
   end
 end

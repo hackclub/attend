@@ -1,0 +1,18 @@
+<h1>Your Visa Letter Is No Longer Valid</h1>
+
+<p>Hello <%= @application.full_name %>,</p>
+
+<p>The visa invitation letter we sent you for <strong><%= @event.name %></strong> (reference <%= @application.reference_number %>) has been withdrawn. Please don't use it: it will no longer be confirmed when it's checked.</p>
+
+<% if @reason.present? %>
+  <h2>Reason</h2>
+  <p><%= @reason %></p>
+<% end %>
+
+<% if @can_reapply %>
+  <h2>Correct Your Details</h2>
+  <p>Your application is open again with the details you sent before. Correct them and submit it, and we'll review it and send you a new letter.</p>
+  <p style="margin: 24px 0;"><%= mail_button "Correct My Application", @apply_url %></p>
+<% else %>
+  <p>If you believe this was done in error, please contact us at <%= mail_to @support_email %>.</p>
+<% end %>

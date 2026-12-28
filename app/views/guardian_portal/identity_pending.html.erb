@@ -1,0 +1,20 @@
+<% content_for :title, "Not open yet – Attend" %>
+
+<div class="w-full max-w-lg mx-auto">
+  <%= render "shared/portal_masthead" %>
+
+  <div class="mb-8">
+    <span class="portal-medallion portal-medallion-neutral mb-5">
+      <svg class="size-6" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"/>
+      </svg>
+    </span>
+
+    <h1 class="portal-title text-2xl mb-3">Your part isn't open yet</h1>
+    <p class="portal-body text-lg">
+      <%= @participant.preferred_name.presence || @participant.legal_first_name %> needs to verify their identity with
+      Hack Club Auth first. We'll email you when it's your turn, after they've submitted their registration
+      for <%= @event.name %>.
+    </p>
+  </div>
+</div>

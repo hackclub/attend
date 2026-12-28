@@ -6,12 +6,15 @@
 #   status = TrainingStatus.for_event(event)
 #   status.for(user).state  # => :trained, :expiring, :untrained or :not_required
 class TrainingStatus
-  Result = Data.define(:required, :missing, :lapsed, :expiring, :awards, :ineligible) do
+  Result = Data.define(:required, :missing, :lapsed, :expiring, :awards, :ineligible, :unconfirmed) do
+    def initialize(unconfirmed: false, **) = super
+
     # Ineligible beats everything: a "yes" declaration the Hack Club Safety
     # Team hasn't cleared (TrainingDisclosure) means they can't work the
     # event, whatever badges they hold.
     def state
-      if ineligible then :ineligible
+      if unconfirmed then :unconfirmed
+      elsif ineligible then :ineligible
       elsif required.empty? then :not_required
       elsif missing.any? then :untrained
       elsif expiring.any? then :expiring
@@ -30,6 +33,7 @@ class TrainingStatus
   end
 
   NOT_REQUIRED = Result.new(required: [], missing: [], lapsed: [], expiring: [], awards: [], ineligible: false)
+  UNCONFIRMED = NOT_REQUIRED.with(unconfirmed: true)
 
   # Staff by their event roles, volunteers as "volunteer", and the event's
   # series owners and organizers as "event_admin" — they act as event admins
@@ -38,19 +42,24 @@ class TrainingStatus
   # Ineligibility comes from criminal-record declarations, so it's only for
   # people who manage the event's staff: with include_ineligible: false,
   # everyone shows their training state as if they'd been cleared.
-  def self.for_event(event, include_ineligible: true)
+  #
+  # People who haven't confirmed they're working the event (AwaitsAcceptance)
+  # show as :unconfirmed and nothing more, unless include_unconfirmed is set for
+  # someone who may see them anyway.
+  def self.for_event(event, include_ineligible: true, include_unconfirmed: false)
     roles = Hash.new { |hash, key| hash[key] = [] }
     event.event_role_assignments.pluck(:user_id, :role).each { |user_id, role| roles[user_id] << role }
     event.event_volunteers.pluck(:user_id).each { |user_id| roles[user_id] << "volunteer" }
     series_member_ids(event).each { |user_id| roles[user_id] |= [ "event_admin" ] }
-    new(roles, include_ineligible: include_ineligible)
+    new(roles, include_ineligible: include_ineligible, unconfirmed_ids: include_unconfirmed ? [] : event.unconfirmed_worker_ids)
   end
 
-  def self.for_user_at_event(user, event)
+  # For the person themselves: what they still have to do.
+  def self.for_user_at_event(user, event, include_ineligible: false)
     roles = user.event_role_assignments.where(event: event).pluck(:role)
     roles << "volunteer" if event.event_volunteers.exists?(user: user)
     roles |= [ "event_admin" ] if user.series_member_for_event?(event)
-    new({ user.id => roles }).for(user)
+    new({ user.id => roles }, include_ineligible: include_ineligible).for(user)
   end
 
   def self.series_member_ids(event)
@@ -60,7 +69,8 @@ class TrainingStatus
   end
 
   # roles_by_user_id: { user_id => [role, ...] }
-  def initialize(roles_by_user_id, now: Time.current, include_ineligible: true)
+  def initialize(roles_by_user_id, now: Time.current, include_ineligible: true, unconfirmed_ids: [])
+    @unconfirmed_ids = unconfirmed_ids
     @roles_by_user_id = roles_by_user_id
     @now = now
     @include_ineligible = include_ineligible
@@ -73,7 +83,7 @@ class TrainingStatus
   def summary
     states = results.values.map(&:state)
     {
-      required: states.count { |state| state != :not_required },
+      required: states.count { |state| !state.in?(%i[not_required unconfirmed]) },
       untrained: states.count(:untrained),
       expiring: states.count(:expiring),
       ineligible: states.count(:ineligible)
@@ -93,6 +103,8 @@ class TrainingStatus
       ineligible_ids = @include_ineligible ? TrainingDisclosure.ineligible_user_ids(@roles_by_user_id.keys) : []
 
       @roles_by_user_id.to_h do |user_id, roles|
+        next [ user_id, UNCONFIRMED ] if @unconfirmed_ids.include?(user_id)
+
         required = badges.select { |badge| badge.required_for?(roles) }
         held = awards_by_user.fetch(user_id, [])
         current = required.filter_map { |badge| best_award(held, badge) { |award| award.current?(@now) } }

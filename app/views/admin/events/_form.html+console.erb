@@ -65,8 +65,10 @@
     <div class="cs-field-grid">
       <%= cs_form_field f, :location_city, label: "City", optional: true %>
       <%= cs_form_field f, :location_country, label: "Country", optional: true %>
-      <%= cs_form_field f, :timezone, label: "Time zone" do |aria| %>
-        <%= f.time_zone_select :timezone, nil, {}, class: "cs-select", **aria %>
+      <% if policy(event).change_dates? %>
+        <%= cs_form_field f, :timezone, label: "Time zone" do |aria| %>
+          <%= f.time_zone_select :timezone, nil, {}, class: "cs-select", **aria %>
+        <% end %>
       <% end %>
     </div>
   </div>
@@ -127,6 +129,7 @@
   }
 </script>
 
+<% if policy(event).change_dates? %>
 <%= cs_settings_form event, url: admin_event_path(event), tab: "general", multipart: true do |f| %>
 <section class="cs-container">
   <div class="cs-container-header">
@@ -147,6 +150,7 @@
   </div>
   <%= cs_settings_save f %>
 </section>
+<% end %>
 <% end %>
 
 <%= cs_settings_form event, url: admin_event_path(event), tab: "general", multipart: true do |f| %>

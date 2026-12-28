@@ -20,7 +20,7 @@
   <% if @existing&.rejected? %>
     <div class="portal-note portal-note-warn mb-6">
       <div class="text-sm portal-body">
-        <p class="font-semibold mb-1">Previous Rejection Reason</p>
+        <p class="font-semibold mb-1"><%= @existing.letter_invalidated? ? "Why Your Letter Was Withdrawn" : "Previous Rejection Reason" %></p>
         <p class="whitespace-pre-line mb-1"><%= @existing.rejection_reason %></p>
         <p>Please address the above concerns in your new application.</p>
       </div>

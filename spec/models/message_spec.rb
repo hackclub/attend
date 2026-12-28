@@ -439,7 +439,65 @@ RSpec.describe Message, type: :model, fiat_registrations: true do
     end
   end
 
+  describe "#recipients for specific_participants" do
+    let(:pe) { create(:participant_event, event: event, status: :complete) }
+
+    def picking(*participant_events)
+      message_for("specific_participants").tap do |message|
+        message.body = "<p>Hello</p>"
+        message.audience_filters = { "participant_event_ids" => participant_events.map(&:id) }
+      end
+    end
+
+    it "leaves out someone withdrawn or rejected after they were picked" do
+      staying = create(:participant_event, event: event, status: :complete)
+      message = picking(pe, staying)
+      message.save!
+      pe.set_by_staff!(:rejected)
+
+      expect(message.recipients).to contain_exactly(staying)
+
+      # Saving the same people again doesn't count as picking them anew.
+      message.update!(subject: "Edited", audience_filters: { "participant_event_ids" => [ pe.id, staying.id ] })
+      expect(message.recipients).to contain_exactly(staying)
+    end
+
+    it "keeps someone picked while already withdrawn or rejected" do
+      pe.set_by_staff!(:withdrawn)
+      message = picking(pe)
+
+      expect(message.recipients).to contain_exactly(pe)
+      message.save!
+      expect(Message.find(message.id).recipients).to contain_exactly(pe)
+    end
+  end
+
   describe "guardian audiences" do
+    it "leaves out guardians whose child's registration was withdrawn or rejected" do
+      active = create(:guardian_participant_event, participant_event: create(:participant_event, event: event, status: :awaiting_guardian))
+      %i[withdrawn rejected].each do |status|
+        create(:guardian_participant_event, participant_event: create(:participant_event, event: event, status: status))
+      end
+
+      %w[all_guardians guardians_pending].each do |audience|
+        expect(message_for(audience).recipients).to contain_exactly(active.guardian)
+        expect(message_for(audience).recipient_counts_by_event).to eq(event.id => 1)
+      end
+    end
+
+    it "keeps a guardian whose other child is still coming, naming only that child" do
+      guardian = create(:guardian)
+      coming = create(:participant_event, event: event, status: :complete, participant: create(:participant, legal_first_name: "Robin"))
+      rejected = create(:participant_event, event: event, status: :rejected, participant: create(:participant, legal_first_name: "Wren"))
+      [ coming, rejected ].each { |registration| create(:guardian_participant_event, guardian: guardian, participant_event: registration) }
+
+      message = message_for("all_guardians")
+      message.body = "<p>{{participant_first_name}}</p>"
+
+      expect(message.recipients).to contain_exactly(guardian)
+      expect(message.body_as_plain(recipient: guardian)).to eq("Robin")
+    end
+
     it "leaves out guardians who have finished everything for guardians_pending" do
       pending_link = create(:guardian_participant_event, participant_event: create(:participant_event, event: event))
       create(:guardian_participant_event, participant_event: create(:participant_event, event: event), status: :completed)

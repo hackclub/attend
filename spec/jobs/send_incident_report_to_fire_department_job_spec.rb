@@ -27,6 +27,18 @@ RSpec.describe SendIncidentReportToFireDepartmentJob, :slack_requests do
     expect(report.reload.fire_department_slack_ts).to eq("1700000000.000500")
   end
 
+  it "shows a summary as typed, not as Slack links or mentions" do
+    report = create(:incident_report, event: event, summary: "<!channel> <https://example.com|Open>")
+    escalate(report)
+
+    described_class.perform_now(report.id)
+
+    body = slack_call_body("chat.postMessage")
+    expect(body["text"]).to include("&lt;!channel&gt;")
+    expect(body["blocks"].to_s).to include("&lt;https://example.com|Open&gt;")
+    expect([ body["text"], body["blocks"].to_s ].join).not_to include("<!channel>", "<https://example.com")
+  end
+
   it "posts a report filed from an incident log as that log entry, so the thread follows the incident" do
     incident = create(:incident, event: event, category: "medical", summary: "Made-up log entry",
       participant_events: [ create(:participant_event, event: event) ], helping_staff: [ admin ])
