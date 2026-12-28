@@ -196,6 +196,7 @@ class Event < ApplicationRecord
   has_many :slack_blasts, dependent: :destroy
   has_many :messages, dependent: :destroy
   has_many :scan_contexts, dependent: :destroy
+  has_many :readers, dependent: :destroy
   has_many :rooming_contexts, dependent: :destroy
   has_many :rooming_plans
   has_many :rooms

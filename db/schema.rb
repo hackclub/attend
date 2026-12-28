@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_26_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_28_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -1184,6 +1184,55 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_26_120000) do
     t.index ["user_id"], name: "index_push_tokens_on_user_id"
   end
 
+  create_table "reader_pairings", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.string "device_code_digest", null: false
+    t.string "user_code", null: false
+    t.string "hardware"
+    t.string "serial"
+    t.string "firmware_version"
+    t.datetime "expires_at", null: false
+    t.datetime "last_polled_at"
+    t.datetime "approved_at"
+    t.datetime "denied_at"
+    t.datetime "collected_at"
+    t.uuid "reader_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["device_code_digest"], name: "index_reader_pairings_on_device_code_digest", unique: true
+    t.index ["expires_at"], name: "index_reader_pairings_on_expires_at"
+    t.index ["reader_id"], name: "index_reader_pairings_on_reader_id"
+    t.index ["user_code"], name: "index_reader_pairings_on_user_code", unique: true
+  end
+
+  create_table "readers", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "event_id", null: false
+    t.uuid "scan_context_id"
+    t.string "name", null: false
+    t.jsonb "settings", default: {}, null: false
+    t.uuid "paired_by_id"
+    t.datetime "paired_at", null: false
+    t.uuid "operator_id"
+    t.string "token_digest"
+    t.datetime "revoked_at"
+    t.uuid "revoked_by_id"
+    t.string "hardware"
+    t.string "serial"
+    t.string "firmware_version"
+    t.datetime "last_seen_at"
+    t.integer "queued_scans"
+    t.string "nfc_state"
+    t.bigint "uptime_seconds"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["event_id", "revoked_at"], name: "index_readers_on_event_id_and_revoked_at"
+    t.index ["event_id"], name: "index_readers_on_event_id"
+    t.index ["operator_id"], name: "index_readers_on_operator_id"
+    t.index ["paired_by_id"], name: "index_readers_on_paired_by_id"
+    t.index ["revoked_by_id"], name: "index_readers_on_revoked_by_id"
+    t.index ["scan_context_id"], name: "index_readers_on_scan_context_id"
+    t.index ["token_digest"], name: "index_readers_on_token_digest", unique: true
+  end
+
   create_table "registration_change_requests", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.datetime "created_at", null: false
     t.string "follow_up_reason"
@@ -1387,10 +1436,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_26_120000) do
     t.string "source", default: "qr"
     t.datetime "updated_at", null: false
     t.uuid "user_id", null: false
+    t.uuid "reader_id"
     t.index ["client_scan_id"], name: "index_scans_on_client_scan_id", unique: true, where: "(client_scan_id IS NOT NULL)"
     t.index ["id"], name: "index_scans_on_id", unique: true
     t.index ["participant_event_id", "scanned_at"], name: "index_scans_on_participant_event_id_and_scanned_at"
     t.index ["participant_event_id"], name: "index_scans_on_participant_event_id"
+    t.index ["reader_id"], name: "index_scans_on_reader_id"
     t.index ["scan_context_id"], name: "index_scans_on_scan_context_id"
     t.index ["user_id"], name: "index_scans_on_user_id"
   end
@@ -2156,6 +2207,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_26_120000) do
   add_foreign_key "passports", "users", column: "revoked_by_id"
   add_foreign_key "phone_numbers", "people", on_delete: :cascade
   add_foreign_key "push_tokens", "users"
+  add_foreign_key "reader_pairings", "readers", on_delete: :cascade
+  add_foreign_key "readers", "events", on_delete: :cascade
+  add_foreign_key "readers", "scan_contexts", on_delete: :nullify
+  add_foreign_key "readers", "users", column: "operator_id", on_delete: :nullify
+  add_foreign_key "readers", "users", column: "paired_by_id", on_delete: :nullify
+  add_foreign_key "readers", "users", column: "revoked_by_id", on_delete: :nullify
   add_foreign_key "registration_change_requests", "participant_events"
   add_foreign_key "registration_change_requests", "users", column: "requested_by_id"
   add_foreign_key "registration_change_requests", "users", column: "resolved_by_id"
@@ -2186,6 +2243,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_26_120000) do
   add_foreign_key "safeguarding_infos", "participant_events"
   add_foreign_key "scan_contexts", "events"
   add_foreign_key "scans", "participant_events"
+  add_foreign_key "scans", "readers", on_delete: :nullify
   add_foreign_key "scans", "scan_contexts"
   add_foreign_key "scans", "users"
   add_foreign_key "series_api_tokens", "event_series"

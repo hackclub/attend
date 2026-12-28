@@ -19,7 +19,8 @@ module Api
     # caller (e.g. Revoker) sends its own notification.
     #
     # Handles every token kind: GlobalApiToken, SeriesApiToken, EventApiToken,
-    # and the legacy single Event#api_key.
+    # the legacy single Event#api_key, and a check-in reader's token (which
+    # unpairs the reader).
     class TokenRevocationsController < ActionController::API
       # Deliberately no authenticate_token! — this endpoint is public by design.
 
@@ -72,6 +73,22 @@ module Api
             owner_email: owner || recipients.first,
             key_name: "#{series_token.name} (#{series.name})"
           }
+        end
+
+        if token.start_with?(Reader::TOKEN_PREFIX) && (reader = Reader.find_by_token(token))
+          # Unpairs it: the reader shows a pairing code again, and whoever is
+          # holding the leaked token has nothing.
+          reader.revoke!
+          event = reader.event
+          owner = (reader.operator || reader.paired_by)&.email
+          recipients = [ owner ].compact.presence || event_admin_emails(event)
+          name = "Reader: #{reader.name}"
+          send_email(recipients, token_name: name, kind: "event", event_name: event.name)
+          AuditLog.log!(
+            action: :unpair_reader, record: reader, actor: nil, event: event,
+            metadata: { reader_name: reader.name, via: "token_revocation" }
+          )
+          return { owner_email: owner || recipients.first, key_name: "#{name} (#{event.name})" }
         end
 
         if (event = Event.find_by_api_key(token))

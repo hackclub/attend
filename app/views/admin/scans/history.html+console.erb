@@ -119,7 +119,7 @@
               </div>
             </td>
             <td class="cs-secondary">
-              <%= worker_name(scan.user) %>
+              <%= scan_made_by(scan) %>
             </td>
             <td class="cs-secondary whitespace-nowrap">
               <%= cs_absolute_time_tag(scan.scanned_at, data: { controller: "cs-local-time" }) %>

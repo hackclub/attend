@@ -112,6 +112,11 @@ class User < ApplicationRecord
   has_many :event_api_tokens, dependent: :nullify
   has_many :series_api_tokens, dependent: :nullify
   has_many :global_api_tokens, dependent: :destroy
+  # A reader outlives the people named on it, but stops scanning without an
+  # operator (Reader#suspension_reason).
+  has_many :operated_readers, class_name: "Reader", foreign_key: :operator_id, inverse_of: :operator, dependent: :nullify
+  has_many :paired_readers, class_name: "Reader", foreign_key: :paired_by_id, inverse_of: :paired_by, dependent: :nullify
+  has_many :revoked_readers, class_name: "Reader", foreign_key: :revoked_by_id, inverse_of: :revoked_by, dependent: :nullify
   has_many :requested_registration_change_requests,
     class_name: "RegistrationChangeRequest",
     foreign_key: :requested_by_id,

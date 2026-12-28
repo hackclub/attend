@@ -8,6 +8,7 @@
   </div>
   <div class="cs-actions">
     <%= link_to "Manage contexts", admin_event_scan_contexts_path(current_event), class: "cs-btn" %>
+    <%= link_to "Readers", admin_event_readers_path(current_event), class: "cs-btn" %>
     <%= link_to "History", history_admin_event_scans_path(current_event), class: "cs-btn" %>
     <%= link_to scanner_admin_event_scans_path(current_event), class: "cs-btn cs-btn-primary" do %>
       <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -101,7 +102,7 @@
                 <p class="cs-small cs-muted">
                   <%= cs_relative_time(scan.scanned_at) %>
                   <% if scan.scan_context %>@ <%= scan.scan_context.name %><% end %>
-                  · by <%= worker_name(scan.user) %>
+                  · by <%= scan_made_by(scan) %>
                 </p>
               </div>
               <%= link_to "View", admin_event_participant_path(current_event, scan.participant_event), class: "cs-link" %>

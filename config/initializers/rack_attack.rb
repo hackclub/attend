@@ -8,6 +8,8 @@ class Rack::Attack
   # DB turned into slow (and eventually failing) liveness checks.
   safelist("health-check") { |req| req.path == "/up" }
 
+  READER_POLLING_PATHS = [ "/api/v1/reader_pairings/poll", "/api/v1/reader/heartbeat" ].freeze
+
   throttle("req/ip", limit: 300, period: 5.minutes) do |req|
     # The Slack events webhook is exempt: it's HMAC-authenticated (Slack
     # signing secret), Slack retries throttled deliveries (amplifying load),
@@ -19,6 +21,11 @@ class Rack::Attack
     # budget and lock the reader out of the app itself. It gets its own,
     # looser bucket below rather than no limit at all — it's public, and every
     # request through it costs us a call to Mintlify.
+    # A check-in reader polls every few seconds while it waits to be paired
+    # and sends a heartbeat every 15 once it is, and a venue's readers all
+    # share one address. Both have their own buckets below.
+    next if READER_POLLING_PATHS.include?(req.path) && req.post?
+
     req.ip unless req.path.start_with?("/assets", "/docs")
   end
 
@@ -84,6 +91,26 @@ class Rack::Attack
       token = req.get_header("HTTP_AUTHORIZATION").to_s.delete_prefix("Bearer ").strip
       Digest::SHA256.hexdigest(token) if token.present?
     end
+  end
+
+  # Check-in readers (see Reader and ReaderPairing). Starting a pairing takes
+  # no credential and makes a row each time, so it is the tight one.
+  throttle("api/reader_pairings/start", limit: 10, period: 1.minute) do |req|
+    req.ip if req.post? && req.path == "/api/v1/reader_pairings"
+  end
+
+  # Polls and heartbeats, by address: the secret is in the body or is a token
+  # we'd have to look up, and a forged one must not get a bucket of its own.
+  # Sized for a venue's worth of readers behind one address. Each pairing is
+  # also held to its own polling interval by ReaderPairing#poll!.
+  throttle("api/readers/polling", limit: 600, period: 1.minute) do |req|
+    req.ip if req.post? && READER_POLLING_PATHS.include?(req.path)
+  end
+
+  # Looking a pairing's short code up, on the web or from the app: a code is
+  # 8 characters and lasts 15 minutes, and this keeps anyone from guessing.
+  throttle("reader_pairings/code", limit: 20, period: 1.minute) do |req|
+    req.ip if req.path == "/readers/pair" || req.path.start_with?("/readers/pair/", "/api/v1/reader_pairings/")
   end
 
   # The hosted signing page, which takes its token in the path.

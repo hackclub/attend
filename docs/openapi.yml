@@ -16,7 +16,7 @@ info:
     Authorization: Bearer <token>
     ```
 
-    Five kinds of token are accepted:
+    Six kinds of token are accepted:
 
     - **Mobile token** — issued to a signed-in user by `POST /session`. Sets the
       current user. May return the response header
@@ -46,6 +46,11 @@ info:
       site. Your server gets one from `POST /events/{id}/registration_sessions`
       and it is the only credential the **Registration** endpoints accept. See
       [Build your own registration site](/whitelabel/overview).
+    - **Reader token** — the credential of one paired check-in reader
+      (`attn_rdr_…`), handed to the device once when a staff member approves
+      its pairing. It reaches three endpoints, for the reader's own event
+      only. See **What a reader token can do** below and the **Reader
+      Devices** section.
 
     Missing or invalid credentials return `401 { "error": "Unauthorized" }`.
 
@@ -74,6 +79,28 @@ info:
     Either key can be revoked without credentials by POSTing its own secret to
     `POST /tokens/revoke`; Attend emails the key's owner (or, if their account
     is gone, the series owners) when that happens.
+
+    ### What a reader token can do
+
+    A reader sits unattended at a door, so its token is built on the
+    assumption that it will leak one day. It is refused (`403`) on every
+    endpoint but these three, and on these for any event but its own:
+
+    | Endpoint | Reader token |
+    | --- | --- |
+    | `POST /reader/heartbeat` | ✅ reports in, and reads its own configuration |
+    | `GET /events/{id}/checkin_codes` | ✅ its own event |
+    | `POST /events/{id}/scans` | ✅ its own event, with a trimmed response |
+    | Everything else | ❌ `403` |
+
+    It cannot list participants, look anyone up, read a scan back, or reach
+    another event. A reader's scans are recorded under the staff member the
+    reader scans for (its **operator**: whoever paired it, until someone else
+    takes it over) and carry the reader that made them. If that person loses
+    their place at the event, the reader is **suspended**: its scans are
+    refused with `403` until another staff member takes it over. Unpairing a
+    reader revokes its token at once (`401` from then on), and so does POSTing
+    the token to `POST /tokens/revoke`.
 
     ## Conventions
 
@@ -126,6 +153,19 @@ tags:
     description: Staff notes on a participant's registration.
   - name: Scans
     description: QR / NFC / manual scans and check-in.
+  - name: Readers
+    description: >-
+      An event's check-in readers, for the staff who manage them: list them,
+      approve one that is asking to be paired, rename or move it, change what
+      its screen shows, unpair it. Called with a mobile token or a global API
+      token, never by the readers themselves.
+  - name: Reader Devices
+    description: >-
+      What a check-in reader calls. An unpaired reader starts a pairing and
+      shows the short code it is given; a staff member approves it; the reader
+      collects a token of its own and from then on reports in with a
+      heartbeat, which is also where it reads its event, scan point and
+      settings. A reader holds no configuration of its own.
   - name: Scan Contexts
     description: The scan stations configured for an event.
   - name: Stays
@@ -2066,7 +2106,9 @@ paths:
         href: /api-reference/scans/list-scans
       description: >-
         Recent scans for the event. Pass `since` for incremental sync
-        (oldest-first, up to 500); otherwise the latest 100 are returned.
+        (oldest-first, up to 500); otherwise the latest 100 are returned. A
+        scan made by a check-in reader carries the reader in `reader`, and
+        `scanned_by` is then the staff member the reader scans for.
       parameters:
         - $ref: "#/components/parameters/EventIdNumeric"
         - name: scan_context_id
@@ -2108,6 +2150,14 @@ paths:
         scans work regardless of the event's NFC badge issuance setting. The
         participant can also be identified by `participant_id` (matched as a
         participant_event id first, then a participant id).
+
+
+        **With a reader token** the scan is recorded under the reader's
+        operator and carries the reader. `scan_context_id` may be any scan
+        point of the reader's event and defaults to the reader's own;
+        `source: manual` is ignored. The response is the trimmed
+        `ReaderScanResponse`, never `ScanCreateResponse`. A reader paired to
+        another event, or a suspended one, gets `403`.
       parameters:
         - $ref: "#/components/parameters/EventIdNumeric"
       requestBody:
@@ -2136,10 +2186,15 @@ paths:
       responses:
         "200":
           description: >-
-            Scan recorded (or an existing scan returned when deduplicated).
+            Scan recorded (or an existing scan returned when deduplicated). A
+            reader token gets `ReaderScanResponse`; every other caller gets
+            `ScanCreateResponse`.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/ScanCreateResponse" }
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ScanCreateResponse"
+                  - $ref: "#/components/schemas/ReaderScanResponse"
         "404":
           description: Participant not found for this event.
           content:
@@ -2199,6 +2254,413 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+
+  /events/{event_id}/checkin_codes:
+    get:
+      tags: [Scans]
+      summary: Check-in code keys
+      x-mint:
+        href: /api-reference/scans/check-in-code-keys
+      description: >-
+        What a scanner needs to check signed check-in codes on the device with
+        no connection: the public keys, and the registrations whose tickets no
+        longer count. Ids and public keys only; nothing personal. Accepts a
+        reader token for the reader's own event.
+      parameters:
+        - $ref: "#/components/parameters/EventIdUuid"
+      responses:
+        "200":
+          description: Signing keys and cancelled registrations.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  signing:
+                    type: boolean
+                    description: Whether check-in codes are signed at all.
+                  keys:
+                    type: array
+                    description: Public keys a code may be signed with.
+                    items: { type: object }
+                  cancelled:
+                    type: array
+                    description: Registrations (participant_event ids) whose tickets no longer count.
+                    items: { type: string, format: uuid }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /events/{event_id}/readers:
+    get:
+      tags: [Readers]
+      summary: List readers
+      x-mint:
+        href: /api-reference/readers/list-readers
+      description: >-
+        The event's paired check-in readers, by name, with what each last
+        reported. Unpaired readers are not listed. Needs read access to the
+        event.
+      parameters:
+        - $ref: "#/components/parameters/EventIdUuid"
+      responses:
+        "200":
+          description: Readers.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  readers:
+                    type: array
+                    items: { $ref: "#/components/schemas/Reader" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [Readers]
+      summary: Pair a reader
+      x-mint:
+        href: /api-reference/readers/pair-a-reader
+      description: |
+        Approve the pairing a reader is showing the short code for, pairing it
+        to this event. The caller becomes the reader's operator: its scans are
+        recorded under their name. Needs write access to the event (any event
+        role but read-only).
+
+        Only approve a reader that is in front of you and showing this code.
+        Anyone can start a pairing and send its code to a staff member, so an
+        app should show the reader's reported details from
+        `GET /reader_pairings/{user_code}` and say this before approving.
+      parameters:
+        - $ref: "#/components/parameters/EventIdUuid"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_code, name]
+              properties:
+                user_code:
+                  type: string
+                  example: KQ7M-2XWP
+                  description: The code on the reader's screen. Case, hyphen and spaces are ignored.
+                name:
+                  type: string
+                  maxLength: 60
+                  example: Front door
+                scan_context_id:
+                  type: string
+                  format: uuid
+                  description: Defaults to the event's check-in scan point.
+                settings: { $ref: "#/components/schemas/ReaderSettings" }
+      responses:
+        "201":
+          description: Paired. The reader collects its token with its next poll.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reader: { $ref: "#/components/schemas/Reader" }
+        "404":
+          description: No reader is waiting with that code (unknown, expired, refused or already approved).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: >-
+            Missing name, a scan point of another event, an unknown or invalid
+            setting, or `show_freedom_waiver` switched on by someone who may
+            not.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /events/{event_id}/readers/{id}:
+    patch:
+      tags: [Readers]
+      summary: Update a reader
+      x-mint:
+        href: /api-reference/readers/update-a-reader
+      description: |
+        Rename a reader, move it to another scan point, change its settings,
+        take it over, or move it to another event. Send only what changes. The
+        reader picks the change up with its next heartbeat, within about 15
+        seconds. Needs write access to the event.
+
+        A reader that still reports `queued_scans` holds scans it has not
+        sent. They were made for its current event, so warn before moving it
+        to another event: Attend will refuse them there.
+      parameters:
+        - $ref: "#/components/parameters/EventIdUuid"
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+          description: Reader id.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 60 }
+                scan_context_id:
+                  type: string
+                  format: uuid
+                  description: A scan point of the reader's event.
+                settings:
+                  allOf: [{ $ref: "#/components/schemas/ReaderSettings" }]
+                  description: >-
+                    Merged into what is set. Send `null` for a key to clear it
+                    and give the device back its default.
+                take_over:
+                  type: boolean
+                  description: >-
+                    Make the caller the reader's operator, so its scans are
+                    recorded under their name. How a suspended reader is
+                    resumed.
+                move_to_event_id:
+                  type: string
+                  format: uuid
+                  description: >-
+                    Move the reader to another event the caller can also
+                    change. The caller becomes its operator, its scan point
+                    becomes that event's check-in point unless
+                    `scan_context_id` names another, and `show_freedom_waiver`
+                    is switched off unless the caller may switch it on there.
+                    The reader is then found under the new event.
+      responses:
+        "200":
+          description: The reader as it now stands.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reader: { $ref: "#/components/schemas/Reader" }
+        "422":
+          description: >-
+            Invalid name, scan point or setting, or `show_freedom_waiver`
+            switched on by someone who may not.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Readers]
+      summary: Unpair a reader
+      x-mint:
+        href: /api-reference/readers/unpair-a-reader
+      description: >-
+        Unpair the reader. Its token stops working with its next request, and
+        the reader goes back to showing a pairing code. Scans it has not sent
+        yet (`queued_scans`) are lost, so warn first. Needs write access to
+        the event.
+      parameters:
+        - $ref: "#/components/parameters/EventIdUuid"
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+          description: Reader id.
+      responses:
+        "200":
+          description: Unpaired.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Success" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /reader_pairings/{user_code}:
+    get:
+      tags: [Readers]
+      summary: Look up a pairing code
+      x-mint:
+        href: /api-reference/readers/look-up-a-pairing-code
+      description: >-
+        Which reader is asking to be paired with this code, as the reader
+        itself reported it (so not to be trusted as proof of anything). For
+        showing a staff member what they are about to approve. Needs a user
+        who can change at least one event.
+      parameters:
+        - name: user_code
+          in: path
+          required: true
+          schema: { type: string, example: KQ7M-2XWP }
+          description: The code on the reader's screen. Case, hyphen and spaces are ignored.
+      responses:
+        "200":
+          description: A reader is waiting with this code.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  pairing:
+                    type: object
+                    properties:
+                      user_code: { type: string, example: KQ7M-2XWP }
+                      hardware: { type: string, nullable: true, example: proxmobil3 }
+                      serial: { type: string, nullable: true }
+                      firmware_version: { type: string, nullable: true }
+                      expires_in: { type: integer, description: Seconds left to approve it. }
+        "404":
+          description: No reader is waiting with that code.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /reader_pairings:
+    post:
+      tags: [Reader Devices]
+      summary: Start a pairing
+      x-mint:
+        href: /api-reference/reader-devices/start-a-pairing
+      description: >-
+        An unpaired reader asks to be paired. Public — no bearer token — and
+        rate limited to 10 a minute per IP address. The reader shows
+        `user_code` and a QR code of `verification_url`, then polls with
+        `device_code`. What it reports about itself is shown to the staff
+        member approving it and is not trusted.
+      security: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                hardware: { type: string, example: proxmobil3 }
+                serial: { type: string }
+                firmware_version: { type: string }
+      responses:
+        "201":
+          description: Pairing started.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  device_code:
+                    type: string
+                    description: The reader's secret for this pairing. Opaque; never shown.
+                  user_code:
+                    type: string
+                    example: KQ7M-2XWP
+                    description: Eight characters from an alphabet with no look-alikes.
+                  verification_url:
+                    type: string
+                    example: https://attend.hackclub.com/readers/pair?code=KQ7M-2XWP
+                  expires_in: { type: integer, example: 900 }
+                  interval:
+                    type: integer
+                    example: 3
+                    description: Seconds to wait between polls.
+
+  /reader_pairings/poll:
+    post:
+      tags: [Reader Devices]
+      summary: Poll a pairing
+      x-mint:
+        href: /api-reference/reader-devices/poll-a-pairing
+      description: >-
+        Ask whether the pairing has been approved. Public — `device_code` is
+        the credential. The token is in exactly one answer: after it has been
+        collected the pairing answers `410`, as it does once it has expired or
+        been refused. A reader that gets `410` starts a new pairing.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device_code]
+              properties:
+                device_code: { type: string }
+      responses:
+        "200":
+          description: Still waiting, or paired.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, enum: [pending, paired] }
+                  token:
+                    type: string
+                    description: >-
+                      The reader's own token. Only with `paired`, and only
+                      this once: Attend keeps a digest.
+                  reader:
+                    allOf: [{ $ref: "#/components/schemas/ReaderDevice" }]
+                    description: Only with `paired`.
+                  interval:
+                    type: integer
+                    example: 15
+                    description: Only with `paired`. Seconds between heartbeats.
+        "410":
+          description: The pairing expired, was refused, was already collected, or never existed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          description: Polled sooner than 2 seconds after the last poll. `Retry-After` says how long to wait.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /reader/heartbeat:
+    post:
+      tags: [Reader Devices]
+      summary: Reader heartbeat
+      x-mint:
+        href: /api-reference/reader-devices/reader-heartbeat
+      description: >-
+        A paired reader reports in, every `interval` seconds, and is told its
+        whole configuration in return. Takes a reader token and nothing else.
+        `401` means the token is unknown or the reader was unpaired: the
+        reader forgets its token and starts a new pairing. Nothing else here
+        answers `401`, so a reader must not forget its token for any other
+        failure.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                firmware_version: { type: string }
+                queued_scans:
+                  type: integer
+                  description: Scans the reader holds and has not sent yet.
+                nfc: { type: string, enum: [starting, ready, offline] }
+                uptime_seconds: { type: integer }
+      responses:
+        "200":
+          description: The reader's configuration.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reader: { $ref: "#/components/schemas/ReaderDevice" }
+                  interval: { type: integer, example: 15 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: The token is not a reader's.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   /events/{event_id}/scan_contexts:
     get:
@@ -4486,8 +4948,9 @@ components:
       type: http
       scheme: bearer
       description: >-
-        Mobile token, global API token, series API key, or event API key. See
-        Authentication above for which endpoints each one reaches.
+        Mobile token, global API token, series API key, event API key, or a
+        check-in reader's token. See Authentication above for which endpoints
+        each one reaches.
     sessionCookie:
       type: apiKey
       in: cookie
@@ -5298,7 +5761,163 @@ components:
         scan_context:
           nullable: true
           allOf: [{ $ref: "#/components/schemas/ScanContext" }]
+        reader:
+          type: object
+          nullable: true
+          description: >-
+            The check-in reader that made the scan, or null when a person did.
+            `scanned_by` is then the staff member the reader scans for.
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string, example: Front door }
         created_at: { type: string, format: date-time }
+
+    ReaderSettings:
+      type: object
+      description: >-
+        What staff have set for a reader. Every key is optional: the device
+        keeps its own default for a key that is missing. Unknown keys are
+        refused.
+      properties:
+        brightness: { type: integer, minimum: 0, maximum: 10000 }
+        beep: { type: boolean }
+        offline:
+          type: string
+          enum: [queue, reject]
+          description: What the reader does with a scan when it has no connection.
+        show_group:
+          type: boolean
+          description: Show the person's groups. On unless switched off; has no effect at an event without groups.
+        show_freedom_waiver:
+          type: boolean
+          description: >-
+            Show whether the person holds a freedom waiver. Off unless
+            switched on, and only a safeguarding lead or a global admin may
+            switch it on (anyone who can change the reader may switch it
+            off). Has no effect at an event without freedom waivers.
+        result_seconds:
+          type: number
+          minimum: 0.5
+          maximum: 30
+          description: How long a scan result stays on screen.
+
+    ReaderDevice:
+      type: object
+      description: A reader as it is told about itself. Its whole configuration.
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, example: Front door }
+        event:
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+            slug: { type: string }
+            timezone: { type: string, example: America/New_York }
+        scan_context:
+          type: object
+          nullable: true
+          description: Null when the reader's scan point was deleted; staff must choose another.
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string, example: Check-in }
+            checks_in: { type: boolean }
+        settings:
+          allOf: [{ $ref: "#/components/schemas/ReaderSettings" }]
+          description: >-
+            `show_group` and `show_freedom_waiver` are always present and say
+            what the reader will actually be sent (false when the event does
+            not use them). The other keys are present only when staff set
+            them.
+        status:
+          type: string
+          enum: [active, suspended]
+          description: >-
+            `suspended` when the reader's scans would be refused, because
+            nobody who can change the event is answering for it.
+        status_message:
+          type: string
+          nullable: true
+          description: Why it is suspended, worded for the reader's public screen. Names nobody.
+
+    Reader:
+      type: object
+      description: A paired check-in reader, as staff see it.
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, example: Front door }
+        event_id: { type: string, format: uuid }
+        scan_context:
+          type: object
+          nullable: true
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string, example: Check-in }
+            checks_in: { type: boolean }
+        settings:
+          allOf: [{ $ref: "#/components/schemas/ReaderSettings" }]
+          description: Only the keys staff have set.
+        hardware: { type: string, nullable: true, example: proxmobil3 }
+        serial: { type: string, nullable: true }
+        firmware_version: { type: string, nullable: true }
+        paired_at: { type: string, format: date-time }
+        paired_by:
+          type: object
+          nullable: true
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+        operator:
+          type: object
+          nullable: true
+          description: Whose name the reader's scans are recorded under.
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+        status: { type: string, enum: [active, suspended] }
+        status_message: { type: string, nullable: true }
+        online:
+          type: boolean
+          description: Whether it reported in within the last minute.
+        last_seen_at: { type: string, format: date-time, nullable: true }
+        queued_scans:
+          type: integer
+          nullable: true
+          description: Scans it held and had not sent, as of `last_seen_at`.
+        nfc: { type: string, enum: [starting, ready, offline], nullable: true }
+        uptime_seconds: { type: integer, nullable: true }
+
+    ReaderScanResponse:
+      type: object
+      description: >-
+        What a check-in reader gets back for a scan: enough to say who it was
+        and nothing else. No email, phone, age, medical or safeguarding
+        detail, and no scan history.
+      properties:
+        success: { type: boolean, example: true }
+        outcome: { type: string, enum: [scanned, already_scanned] }
+        first_scan_in_context: { type: boolean }
+        first_scanned_at: { type: string, format: date-time }
+        deduplicated: { type: boolean }
+        participant:
+          type: object
+          properties:
+            participant_event_id: { type: string, format: uuid }
+            display_name: { type: string, example: Robin Hartley }
+            groups:
+              type: array
+              description: Empty unless the event uses groups and the reader's `show_group` is on.
+              items:
+                type: object
+                properties:
+                  name: { type: string }
+                  color: { type: string, nullable: true, example: "#ec3750" }
+            freedom_waiver_granted:
+              type: boolean
+              description: >-
+                Present only when the event uses freedom waivers and the
+                reader's `show_freedom_waiver` is on. A reader says nothing
+                when it is absent, never "No".
 
     ScanCreateResponse:
       type: object
