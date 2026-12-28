@@ -102,6 +102,14 @@ info:
     reader revokes its token at once (`401` from then on), and so does POSTing
     the token to `POST /tokens/revoke`.
 
+    A paired reader is rate limited on its own, not by IP address, because a
+    venue's readers share one: **300 scans a minute** per reader, enough to
+    send a queue built up offline in one go, and **60 other requests a
+    minute** per reader (heartbeats and check-in codes). Past either it gets
+    `429` until the minute is up; the two are counted apart, so a reader that
+    has used up its scans still reports in. An unknown or revoked token is
+    counted by IP address like any other request.
+
     ## Conventions
 
     - All timestamps are ISO 8601 strings and may be `null` where noted.
@@ -2490,7 +2498,8 @@ paths:
         Which reader is asking to be paired with this code, as the reader
         itself reported it (so not to be trusted as proof of anything). For
         showing a staff member what they are about to approve. Needs a user
-        who can change at least one event.
+        who can change at least one event. Limited to 20 lookups a minute per
+        IP address, so a code can't be guessed.
       parameters:
         - name: user_code
           in: path
@@ -2529,7 +2538,7 @@ paths:
         href: /api-reference/reader-devices/start-a-pairing
       description: >-
         An unpaired reader asks to be paired. Public — no bearer token — and
-        rate limited to 10 a minute per IP address. The reader shows
+        rate limited to 10 a minute per IP address (`429` past that). The reader shows
         `user_code` and a QR code of `verification_url`, then polls with
         `device_code`. What it reports about itself is shown to the staff
         member approving it and is not trusted.
@@ -2577,7 +2586,9 @@ paths:
         Ask whether the pairing has been approved. Public — `device_code` is
         the credential. The token is in exactly one answer: after it has been
         collected the pairing answers `410`, as it does once it has expired or
-        been refused. A reader that gets `410` starts a new pairing.
+        been refused. A reader that gets `410` starts a new pairing. Polls
+        are also limited to 600 a minute per IP address, across every reader
+        waiting behind it.
       security: []
       requestBody:
         required: true

@@ -3,12 +3,33 @@
 Rack::Attack.enabled = !Rails.env.local?
 
 class Rack::Attack
+  class Request
+    # The id of the paired check-in reader whose token this request carries,
+    # or nil. Looked up once a request, and only for a bearer token shaped
+    # like a reader's. A made-up or unpaired token names no reader, so it is
+    # counted by address like any other request and never gets a bucket of its
+    # own to fill.
+    def reader_id
+      return @reader_id if defined?(@reader_id)
+
+      token = get_header("HTTP_AUTHORIZATION").to_s.delete_prefix("Bearer ").strip
+      @reader_id = (Reader.find_by_token(token)&.id if token.start_with?(Reader::TOKEN_PREFIX))
+    rescue ActiveRecord::ActiveRecordError
+      # The request is about to fail on its own; count it by address.
+      @reader_id = nil
+    end
+
+    def reader_scan?
+      post? && path.match?(%r{\A/api/v1/events/[^/]+/scans\z})
+    end
+  end
+
   # Health probes hit /up every few seconds from the same node IPs. Counting
   # them means a cache-DB read + locked increment per probe, so a slow cache
   # DB turned into slow (and eventually failing) liveness checks.
   safelist("health-check") { |req| req.path == "/up" }
 
-  READER_POLLING_PATHS = [ "/api/v1/reader_pairings/poll", "/api/v1/reader/heartbeat" ].freeze
+  READER_PAIRING_POLL_PATH = "/api/v1/reader_pairings/poll".freeze
 
   throttle("req/ip", limit: 300, period: 5.minutes) do |req|
     # The Slack events webhook is exempt: it's HMAC-authenticated (Slack
@@ -21,12 +42,16 @@ class Rack::Attack
     # budget and lock the reader out of the app itself. It gets its own,
     # looser bucket below rather than no limit at all — it's public, and every
     # request through it costs us a call to Mintlify.
-    # A check-in reader polls every few seconds while it waits to be paired
-    # and sends a heartbeat every 15 once it is, and a venue's readers all
-    # share one address. Both have their own buckets below.
-    next if READER_POLLING_PATHS.include?(req.path) && req.post?
+    next if req.path.start_with?("/assets", "/docs")
 
-    req.ip unless req.path.start_with?("/assets", "/docs")
+    # A venue's check-in readers all share one address: twenty of them send
+    # 400 heartbeats in five minutes before anyone has scanned anything. A
+    # reader waiting to be paired is counted by address in its own bucket
+    # below, and a paired one is counted by reader instead of by address.
+    next if req.path == READER_PAIRING_POLL_PATH && req.post?
+    next if req.reader_id
+
+    req.ip
   end
 
   throttle("docs/ip", limit: 600, period: 5.minutes) do |req|
@@ -99,18 +124,42 @@ class Rack::Attack
     req.ip if req.post? && req.path == "/api/v1/reader_pairings"
   end
 
-  # Polls and heartbeats, by address: the secret is in the body or is a token
-  # we'd have to look up, and a forged one must not get a bucket of its own.
-  # Sized for a venue's worth of readers behind one address. Each pairing is
-  # also held to its own polling interval by ReaderPairing#poll!.
-  throttle("api/readers/polling", limit: 600, period: 1.minute) do |req|
-    req.ip if req.post? && READER_POLLING_PATHS.include?(req.path)
+  # Polls from readers waiting to be paired, by address: they have no token
+  # yet, and the secret they poll with is in the body. Sized for a venue's
+  # worth of readers behind one address. Each pairing is also held to its own
+  # polling interval by ReaderPairing#poll!.
+  throttle("api/reader_pairings/poll", limit: 600, period: 1.minute) do |req|
+    req.ip if req.post? && req.path == READER_PAIRING_POLL_PATH
+  end
+
+  # A paired reader is counted on its own, whatever address it calls from.
+  #
+  # Scans: live traffic is a tap every few seconds, but a reader that comes
+  # back online sends its whole queue one scan after another, a few hundred
+  # in seconds. 300 a minute lets that through in one go and still bounds a
+  # leaked token. A reader that is refused stops and tries again with its next
+  # heartbeat, giving up on a scan after 50 tries (about 12 minutes), so the
+  # window has to stay well under that: at a minute it costs four tries.
+  throttle("api/reader/scans", limit: 300, period: 1.minute) do |req|
+    req.reader_id if req.reader_scan?
+  end
+
+  # Everything else a reader sends: a heartbeat every 15 seconds and the
+  # check-in codes every 5 minutes, about 4 a minute. Kept apart from scans so
+  # a reader that has used up its scans still reports in, and still hears
+  # that it was unpaired or paused.
+  throttle("api/reader/requests", limit: 60, period: 1.minute) do |req|
+    req.reader_id unless req.reader_scan?
   end
 
   # Looking a pairing's short code up, on the web or from the app: a code is
   # 8 characters and lasts 15 minutes, and this keeps anyone from guessing.
+  # A reader's own polls share the API path's prefix and are not lookups.
   throttle("reader_pairings/code", limit: 20, period: 1.minute) do |req|
-    req.ip if req.path == "/readers/pair" || req.path.start_with?("/readers/pair/", "/api/v1/reader_pairings/")
+    web = req.path == "/readers/pair" || req.path.start_with?("/readers/pair/")
+    api = req.get? && req.path.start_with?("/api/v1/reader_pairings/")
+
+    req.ip if web || api
   end
 
   # The hosted signing page, which takes its token in the path.
