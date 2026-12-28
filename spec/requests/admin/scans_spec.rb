@@ -479,6 +479,18 @@ RSpec.describe "Admin::Scans", type: :request do
     end
   end
 
+  it "refuses a rejected registration" do
+    participant_event.update_columns(status: "rejected")
+
+    expect {
+      post admin_event_scans_path(event),
+        params: { participant_id: participant_event.id, scan_context_id: scan_context.id }, as: :json
+    }.not_to change(Scan, :count)
+
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(response.parsed_body["error"]).to start_with("This registration was rejected")
+  end
+
   # The service worker keeps this copy on the device for reloading offline,
   # so it must not carry anyone's name.
   it "renders the offline shell without the day's scans" do

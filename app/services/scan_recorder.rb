@@ -9,6 +9,15 @@ class ScanRecorder
     end
   end
 
+  # The registration was withdrawn or rejected, so its ticket no longer counts.
+  # An old unsigned code names the person, not the registration, so it finds
+  # one of these for someone who is only still going to a different event.
+  class InactiveRegistration < StandardError
+    def self.for(participant_event)
+      new("This registration was #{participant_event.status}. Check with the event team before letting them in.")
+    end
+  end
+
   Result = Data.define(:scan, :outcome, :first_scanned_at, :deduplicated, :time_adjusted) do
     def first_scan_in_context?
       outcome == "scanned"
@@ -45,6 +54,10 @@ class ScanRecorder
     participant_event.with_lock do
       existing_retry = retry_of_existing_scan
       return result_for(existing_retry) if existing_retry
+
+      # After the retry check: a scan recorded before they were withdrawn
+      # still answers its retries.
+      raise InactiveRegistration.for(participant_event) if participant_event.inactive?
 
       # Resolved under the lock, so scans sent without a device time are
       # ordered as they were recorded.
