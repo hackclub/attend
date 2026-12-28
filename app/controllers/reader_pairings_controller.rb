@@ -62,8 +62,9 @@ class ReaderPairingsController < ApplicationController
   def require_sign_in
     return if user_signed_in?
 
-    # Sign-in comes back here (OmniauthCallbacksController#after_sign_in_path).
-    store_location_for(:user, pair_reader_path(code: params[:code].presence)) if request.get?
+    # Sign-in comes back here (OmniauthCallbacksController#after_sign_in_path),
+    # to the page for the code, whichever request found them signed out.
+    store_location_for(:user, pair_reader_path(code: params[:code].presence))
     render :sign_in
   end
 
