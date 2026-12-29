@@ -23,4 +23,31 @@ RSpec.describe MedicalToolbox do
 
     expect(participant_event.medical.reload).to have_attributes(has_anaphylaxis_risk: true, section_response: "details")
   end
+
+  describe "who may update" do
+    def update_as(role)
+      create(:event_role_assignment, user: user, event: participant_event.event, role: role)
+      toolbox = described_class.new(params: {
+        "participant_event_id" => participant_event.id, "allergies" => "Peanuts"
+      })
+      rendered = nil
+      allow(toolbox).to receive(:current_user).and_return(user)
+      allow(toolbox).to receive(:render) { |json:| rendered = json }
+      toolbox.update
+      rendered
+    end
+
+    before { participant_event.create_medical!(medications: "Example tablets") }
+
+    it "refuses ops and limited staff, who can only read" do
+      %w[ops limited].each do |role|
+        expect { update_as(role) }.to raise_error(Pundit::NotAuthorizedError), role
+        expect(participant_event.medical.reload.allergies).to be_blank
+      end
+    end
+
+    it "lets a safeguarding lead update and answers with the full record" do
+      expect(update_as("safeguarding_lead")).to match(medical: hash_including(allergies: "Peanuts", medications: "Example tablets"))
+    end
+  end
 end

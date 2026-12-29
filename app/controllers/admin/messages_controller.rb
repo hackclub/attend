@@ -148,8 +148,12 @@ module Admin
             notice: "Message scheduled for #{@message.local_scheduled_at.strftime("%B %d, %Y at %l:%M %p %Z")}."
         elsif @message.errors.any?
           redirect_to edit_admin_event_message_path(current_event, @message), alert: @message.errors.full_messages.to_sentence
-        else
+        elsif @message.pending_review?
           redirect_to admin_event_message_path(current_event, @message), alert: @message.held_notice
+        else
+          # Someone edited or sent it while it was being screened.
+          redirect_to admin_event_message_path(current_event, @message),
+            alert: "This message changed while it was being scheduled. Check it and try again."
         end
       elsif @message.send!(sender: current_user)
         redirect_to admin_event_message_path(current_event, @message),

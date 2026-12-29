@@ -99,10 +99,11 @@ module Support
       # Fill in context the target never got, without overwriting a triage decision
       # someone already made on it.
       attributes[:event_id] = @source.event_id if @target.event_id.blank? && @source.event_id.present?
+      attributes[:sender_event_ids] = @target.sender_event_ids | @source.sender_event_ids
       attributes[:assigned_to_id] = @source.assigned_to_id if @target.assigned_to_id.blank? && @source.assigned_to_id.present?
       attributes[:twilio_to_number] = @source.twilio_to_number if @target.twilio_to_number.blank? && @source.twilio_to_number.present?
 
-      if @target.subject_type.blank? && @source.subject_type.present?
+      if @target.subject_type.blank? && @source.subject.present?
         attributes[:subject_type] = @source.subject_type
         attributes[:subject_id] = @source.subject_id
       end

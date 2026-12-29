@@ -1,0 +1,96 @@
+---
+title: "Documents and signing"
+description: "Send participants to the hosted signing page and bring them back."
+---
+
+Every event has a waiver, and some have more documents. Participants sign on a
+page Attend hosts, in the event's branding. Your site sends them there and
+gets them back.
+
+## See what there is to sign
+
+```http
+GET /registration/documents
+```
+
+```json
+{
+  "documents": {
+    "paused": false,
+    "needs_guardian_details": false,
+    "all_signed": false,
+    "documents": [
+      { "id": "waiver", "name": "Event Waiver", "kind": "waiver", "state": "ready", "participant_signed": false, "fully_signed": false }
+    ],
+    "optional_documents": []
+  }
+}
+```
+
+| `state` | Meaning |
+| --- | --- |
+| `preparing` | Being made ready. Takes a few seconds. |
+| `ready` | Can be signed now. |
+| `upload_required` | A paper document. The participant uploads a photo or scan on the signing page. |
+| `signed` | The participant has signed their part. |
+| `failed` | Preparing it failed. The signing page offers a retry. |
+| `paused` | The event isn't sending documents yet. Nothing to sign; submit without. |
+| `needs_guardian_details` | A minor has to save their guardian first. |
+
+`participant_signed` is the participant's part. For a minor, `fully_signed`
+turns true once their guardian has signed too, which happens in the guardian
+portal after the registration is submitted.
+
+## Start a signing session
+
+```http
+POST /registration/documents/signing_session
+```
+
+```json
+{ "return_url": "https://register.example.com/register/documents" }
+```
+
+```json
+{ "url": "https://attend.hackclub.com/sign/attr_…", "expires_at": "2026-10-01T15:00:00Z" }
+```
+
+Redirect the browser to `url` with a full page navigation. Don't open it in an
+iframe.
+
+- `return_url` has to be on one of the origins the event lists. Anything else
+  is refused with `return_url_not_allowed`.
+- The link works for 1 hour, and stops working when the participant goes back.
+  Ask for a new one each time.
+- The link is the whole credential for that page. Don't log it or put it in
+  analytics.
+
+## When they come back
+
+The participant lands on your `return_url`, whether they signed everything or
+chose to go back early. The address carries nothing about the outcome, so read
+`GET /registration/documents` again and go by `all_signed`.
+
+When everything is signed and the other sections are complete, the overview's
+`can_submit` turns true.
+
+## When to send them
+
+Sign before submitting. `next_action` says `sign_documents` when the other
+sections are done and something is waiting for a signature.
+
+If documents are `paused`, skip signing: the registration can be submitted,
+and Attend emails the participant when their documents are ready. They sign
+from that email, on Attend.
+
+## Optional documents
+
+`optional_documents` are ones the participant chooses, such as a waiver for a
+single activity.
+
+```http
+POST   /registration/documents/optional/{id}
+DELETE /registration/documents/optional/{id}
+```
+
+Adding one puts it in `documents`, where it needs signing like the rest.

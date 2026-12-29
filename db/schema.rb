@@ -10,13 +10,23 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_15_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_28_130000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
   enable_extension "pgcrypto"
   enable_extension "unaccent"
 
+
+  create_function :f_unaccent, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.f_unaccent(text)
+       RETURNS text
+       LANGUAGE sql
+       IMMUTABLE PARALLEL SAFE STRICT
+      AS $function$
+        SELECT public.unaccent('public.unaccent'::regdictionary, $1)
+      $function$
+  SQL
   create_table "accessibilities", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.text "communication_needs"
     t.datetime "created_at", null: false
@@ -526,6 +536,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_120000) do
     t.string "role", null: false
     t.datetime "updated_at", null: false
     t.uuid "user_id", null: false
+    t.boolean "pending_acceptance", default: false, null: false
     t.index ["event_id"], name: "index_event_role_assignments_on_event_id"
     t.index ["user_id", "event_id", "role"], name: "index_event_role_assignments_on_user_id_and_event_id_and_role", unique: true
     t.index ["user_id"], name: "index_event_role_assignments_on_user_id"
@@ -548,6 +559,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_120000) do
     t.uuid "event_id", null: false
     t.datetime "updated_at", null: false
     t.uuid "user_id", null: false
+    t.boolean "pending_acceptance", default: false, null: false
     t.index ["added_by_id"], name: "index_event_volunteers_on_added_by_id"
     t.index ["event_id", "user_id"], name: "index_event_volunteers_on_event_id_and_user_id", unique: true
     t.index ["user_id"], name: "index_event_volunteers_on_user_id"
@@ -601,6 +613,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_120000) do
     t.datetime "updated_at", null: false
     t.string "venue_name"
     t.datetime "waiver_dates_stale_since"
+    t.string "registration_site_origins", default: [], null: false, array: true
+    t.index "f_unaccent((((((COALESCE(name, ''::character varying))::text || ' '::text) || (COALESCE(location_city, ''::character varying))::text) || ' '::text) || (COALESCE(location_country, ''::character varying))::text)) gin_trgm_ops", name: "index_events_on_search_document", using: :gin
     t.index ["airtable_config_updated_by_id"], name: "index_events_on_airtable_config_updated_by_id"
     t.index ["event_series_id"], name: "index_events_on_event_series_id"
     t.index ["hotel_scan_context_id"], name: "index_events_on_hotel_scan_context_id"
@@ -685,6 +699,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_120000) do
     t.string "status", default: "pending"
     t.boolean "travel_permission"
     t.datetime "updated_at", null: false
+    t.datetime "invite_token_issued_at"
+    t.datetime "phone_confirmed_at"
     t.index ["guardian_id", "participant_event_id"], name: "index_guardian_participant_events_uniqueness", unique: true
     t.index ["guardian_id"], name: "index_guardian_participant_events_on_guardian_id"
     t.index ["invite_token_digest"], name: "index_guardian_participant_events_on_invite_token_digest"
@@ -709,6 +725,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_120000) do
     t.datetime "updated_at", null: false
     t.uuid "user_id"
     t.uuid "person_id"
+    t.index "f_unaccent((((((COALESCE(legal_first_name, ''::character varying))::text || ' '::text) || (COALESCE(legal_last_name, ''::character varying))::text) || ' '::text) || (COALESCE(email, ''::character varying))::text)) gin_trgm_ops", name: "index_guardians_on_search_document", using: :gin
     t.index ["email"], name: "index_guardians_on_email"
     t.index ["person_id"], name: "index_guardians_on_person_id"
     t.index ["phone"], name: "index_guardians_on_phone", where: "(phone IS NOT NULL)"
@@ -835,6 +852,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_120000) do
     t.text "summary", null: false
     t.datetime "updated_at", null: false
     t.uuid "user_id"
+    t.datetime "emergency_calls_placed_at"
+    t.string "emergency_calls_job_id"
     t.index ["created_at"], name: "index_incident_reports_on_created_at"
     t.index ["event_id"], name: "index_incident_reports_on_event_id"
     t.index ["incident_id"], name: "index_incident_reports_on_incident_id", unique: true
@@ -978,6 +997,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_120000) do
     t.string "token_digest", null: false
     t.datetime "updated_at", null: false
     t.uuid "user_id", null: false
+    t.datetime "signed_in_at"
     t.index ["token_digest"], name: "index_mobile_tokens_on_token_digest", unique: true
     t.index ["user_id", "revoked_at"], name: "index_mobile_tokens_on_user_id_and_revoked_at"
     t.index ["user_id"], name: "index_mobile_tokens_on_user_id"
@@ -1067,14 +1087,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_120000) do
     t.datetime "updated_at", null: false
     t.uuid "user_id"
     t.uuid "person_id"
+    t.string "public_profile_name"
+    t.boolean "public_profile_show_pronouns", default: false, null: false
+    t.index "f_unaccent((((((((COALESCE(legal_first_name, ''::character varying))::text || ' '::text) || (COALESCE(legal_last_name, ''::character varying))::text) || ' '::text) || (COALESCE(preferred_name, ''::character varying))::text) || ' '::text) || (COALESCE(email, ''::character varying))::text)) gin_trgm_ops", name: "index_participants_on_search_document", using: :gin
     t.index ["email"], name: "index_participants_on_email"
-    t.index ["email"], name: "index_participants_on_email_trgm", opclass: :gin_trgm_ops, using: :gin
-    t.index ["legal_first_name"], name: "index_participants_on_legal_first_name_trgm", opclass: :gin_trgm_ops, using: :gin
     t.index ["legal_last_name"], name: "index_participants_on_legal_last_name"
-    t.index ["legal_last_name"], name: "index_participants_on_legal_last_name_trgm", opclass: :gin_trgm_ops, using: :gin
     t.index ["person_id"], name: "index_participants_on_person_id"
     t.index ["phone"], name: "index_participants_on_phone", where: "(phone IS NOT NULL)"
-    t.index ["preferred_name"], name: "index_participants_on_preferred_name_trgm", opclass: :gin_trgm_ops, using: :gin
     t.index ["public_profile_slug"], name: "index_participants_on_public_profile_slug", unique: true
     t.index ["user_id"], name: "index_participants_on_user_id"
   end
@@ -1165,6 +1184,55 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_120000) do
     t.index ["user_id"], name: "index_push_tokens_on_user_id"
   end
 
+  create_table "reader_pairings", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.string "device_code_digest", null: false
+    t.string "user_code", null: false
+    t.string "hardware"
+    t.string "serial"
+    t.string "firmware_version"
+    t.datetime "expires_at", null: false
+    t.datetime "last_polled_at"
+    t.datetime "approved_at"
+    t.datetime "denied_at"
+    t.datetime "collected_at"
+    t.uuid "reader_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["device_code_digest"], name: "index_reader_pairings_on_device_code_digest", unique: true
+    t.index ["expires_at"], name: "index_reader_pairings_on_expires_at"
+    t.index ["reader_id"], name: "index_reader_pairings_on_reader_id"
+    t.index ["user_code"], name: "index_reader_pairings_on_user_code", unique: true
+  end
+
+  create_table "readers", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "event_id", null: false
+    t.uuid "scan_context_id"
+    t.string "name", null: false
+    t.jsonb "settings", default: {}, null: false
+    t.uuid "paired_by_id"
+    t.datetime "paired_at", null: false
+    t.uuid "operator_id"
+    t.string "token_digest"
+    t.datetime "revoked_at"
+    t.uuid "revoked_by_id"
+    t.string "hardware"
+    t.string "serial"
+    t.string "firmware_version"
+    t.datetime "last_seen_at"
+    t.integer "queued_scans"
+    t.string "nfc_state"
+    t.bigint "uptime_seconds"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["event_id", "revoked_at"], name: "index_readers_on_event_id_and_revoked_at"
+    t.index ["event_id"], name: "index_readers_on_event_id"
+    t.index ["operator_id"], name: "index_readers_on_operator_id"
+    t.index ["paired_by_id"], name: "index_readers_on_paired_by_id"
+    t.index ["revoked_by_id"], name: "index_readers_on_revoked_by_id"
+    t.index ["scan_context_id"], name: "index_readers_on_scan_context_id"
+    t.index ["token_digest"], name: "index_readers_on_token_digest", unique: true
+  end
+
   create_table "registration_change_requests", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.datetime "created_at", null: false
     t.string "follow_up_reason"
@@ -1184,6 +1252,25 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_120000) do
     t.index ["requested_by_id"], name: "index_registration_change_requests_on_requested_by_id"
     t.index ["resolved_by_id"], name: "index_registration_change_requests_on_resolved_by_id"
     t.index ["status", "created_at"], name: "index_registration_change_requests_on_status_and_created_at"
+  end
+
+  create_table "registration_tokens", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "participant_event_id", null: false
+    t.uuid "user_id", null: false
+    t.string "purpose", default: "api", null: false
+    t.string "token_digest", null: false
+    t.string "return_url"
+    t.uuid "event_api_token_id"
+    t.uuid "series_api_token_id"
+    t.datetime "expires_at", null: false
+    t.datetime "last_used_at"
+    t.datetime "revoked_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["expires_at"], name: "index_registration_tokens_on_expires_at"
+    t.index ["participant_event_id"], name: "index_registration_tokens_on_participant_event_id"
+    t.index ["token_digest"], name: "index_registration_tokens_on_token_digest", unique: true
+    t.index ["user_id"], name: "index_registration_tokens_on_user_id"
   end
 
   create_table "registration_transitions", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -1339,6 +1426,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_120000) do
     t.index ["event_id"], name: "index_scan_contexts_on_event_id"
   end
 
+  create_table "scan_removals", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "event_id", null: false
+    t.uuid "scan_id", null: false
+    t.datetime "created_at", null: false
+    t.index ["event_id", "created_at"], name: "index_scan_removals_on_event_id_and_created_at"
+  end
+
   create_table "scans", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.string "client_scan_id"
     t.datetime "client_scanned_at"
@@ -1349,10 +1443,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_120000) do
     t.string "source", default: "qr"
     t.datetime "updated_at", null: false
     t.uuid "user_id", null: false
+    t.uuid "reader_id"
     t.index ["client_scan_id"], name: "index_scans_on_client_scan_id", unique: true, where: "(client_scan_id IS NOT NULL)"
     t.index ["id"], name: "index_scans_on_id", unique: true
     t.index ["participant_event_id", "scanned_at"], name: "index_scans_on_participant_event_id_and_scanned_at"
     t.index ["participant_event_id"], name: "index_scans_on_participant_event_id"
+    t.index ["reader_id"], name: "index_scans_on_reader_id"
     t.index ["scan_context_id"], name: "index_scans_on_scan_context_id"
     t.index ["user_id"], name: "index_scans_on_user_id"
   end
@@ -1401,6 +1497,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_120000) do
     t.string "role", null: false
     t.datetime "updated_at", null: false
     t.uuid "user_id", null: false
+    t.boolean "pending_acceptance", default: false, null: false
     t.index ["event_series_id"], name: "index_series_role_assignments_on_event_series_id"
     t.index ["user_id", "event_series_id"], name: "index_series_role_assignments_on_user_id_and_event_series_id", unique: true
     t.index ["user_id"], name: "index_series_role_assignments_on_user_id"
@@ -1563,6 +1660,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_120000) do
     t.string "subject_type"
     t.string "twilio_to_number"
     t.datetime "updated_at", null: false
+    t.uuid "sender_event_ids", default: [], null: false, array: true
     t.index ["assigned_to_id"], name: "index_tickets_on_assigned_to_id"
     t.index ["channel", "phone_number", "status"], name: "idx_tickets_by_phone_chan_status"
     t.index ["closed_by_id"], name: "index_tickets_on_closed_by_id"
@@ -1603,7 +1701,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_120000) do
     t.string "scopes"
     t.string "token", null: false
     t.datetime "updated_at", null: false
+    t.string "family_id"
     t.index ["application_id"], name: "index_toolchest_oauth_access_tokens_on_application_id"
+    t.index ["family_id"], name: "index_toolchest_oauth_access_tokens_on_family_id"
     t.index ["refresh_token"], name: "index_toolchest_oauth_access_tokens_on_refresh_token", unique: true
     t.index ["token"], name: "index_toolchest_oauth_access_tokens_on_token", unique: true
   end
@@ -1888,6 +1988,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_120000) do
     t.datetime "updated_at", null: false
     t.string "verified_slack_id"
     t.uuid "person_id"
+    t.boolean "incident_reports_access", default: false, null: false
+    t.string "session_version"
+    t.index "f_unaccent((((((COALESCE(name, ''::character varying))::text || ' '::text) || (COALESCE(display_name, ''::character varying))::text) || ' '::text) || (COALESCE(email, ''::character varying))::text)) gin_trgm_ops", name: "index_users_on_search_document", using: :gin
     t.index ["email"], name: "index_users_on_email", unique: true
     t.index ["global_role"], name: "index_users_on_global_role"
     t.index ["hack_club_account_id"], name: "index_users_on_hack_club_account_id", unique: true
@@ -1939,6 +2042,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_120000) do
     t.uuid "user_id"
     t.string "verification_code", null: false
     t.uuid "visa_letter_invitation_id"
+    t.string "withdrawn_verification_codes", default: [], null: false, array: true
     t.index ["email"], name: "index_visa_letter_applications_on_email"
     t.index ["event_id", "status"], name: "index_visa_letter_applications_on_event_id_and_status"
     t.index ["event_id", "user_id"], name: "index_visa_letter_applications_on_event_id_and_user_id", unique: true, where: "(user_id IS NOT NULL)"
@@ -1947,6 +2051,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_120000) do
     t.index ["user_id"], name: "index_visa_letter_applications_on_user_id"
     t.index ["verification_code"], name: "index_visa_letter_applications_on_verification_code", unique: true
     t.index ["visa_letter_invitation_id"], name: "index_visa_letter_applications_on_visa_letter_invitation_id"
+    t.index ["withdrawn_verification_codes"], name: "index_visa_letter_applications_on_withdrawn_verification_codes", using: :gin
   end
 
   create_table "visa_letter_invitations", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -1975,6 +2080,38 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_120000) do
     t.datetime "updated_at", null: false
     t.index ["event_id"], name: "index_visa_letter_templates_on_event_id"
     t.index ["is_default"], name: "index_visa_letter_templates_one_global_default", unique: true, where: "(is_default AND (event_id IS NULL))"
+  end
+
+  create_table "webhook_deliveries", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "webhook_endpoint_id", null: false
+    t.string "event_type", null: false
+    t.jsonb "payload", default: {}, null: false
+    t.string "status", default: "pending", null: false
+    t.integer "attempts", default: 0, null: false
+    t.integer "response_code"
+    t.string "last_error"
+    t.datetime "delivered_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["created_at"], name: "index_webhook_deliveries_on_created_at"
+    t.index ["webhook_endpoint_id", "created_at"], name: "index_webhook_deliveries_on_webhook_endpoint_id_and_created_at"
+    t.index ["webhook_endpoint_id"], name: "index_webhook_deliveries_on_webhook_endpoint_id"
+  end
+
+  create_table "webhook_endpoints", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "event_id", null: false
+    t.uuid "user_id"
+    t.string "url", null: false
+    t.string "description"
+    t.text "secret", null: false
+    t.datetime "disabled_at"
+    t.string "disabled_reason"
+    t.integer "consecutive_failures", default: 0, null: false
+    t.datetime "last_success_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["event_id"], name: "index_webhook_endpoints_on_event_id"
+    t.index ["user_id"], name: "index_webhook_endpoints_on_user_id"
   end
 
   add_foreign_key "accessibilities", "participant_events"
@@ -2077,9 +2214,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_120000) do
   add_foreign_key "passports", "users", column: "revoked_by_id"
   add_foreign_key "phone_numbers", "people", on_delete: :cascade
   add_foreign_key "push_tokens", "users"
+  add_foreign_key "reader_pairings", "readers", on_delete: :cascade
+  add_foreign_key "readers", "events", on_delete: :cascade
+  add_foreign_key "readers", "scan_contexts", on_delete: :nullify
+  add_foreign_key "readers", "users", column: "operator_id", on_delete: :nullify
+  add_foreign_key "readers", "users", column: "paired_by_id", on_delete: :nullify
+  add_foreign_key "readers", "users", column: "revoked_by_id", on_delete: :nullify
   add_foreign_key "registration_change_requests", "participant_events"
   add_foreign_key "registration_change_requests", "users", column: "requested_by_id"
   add_foreign_key "registration_change_requests", "users", column: "resolved_by_id"
+  add_foreign_key "registration_tokens", "participant_events", on_delete: :cascade
+  add_foreign_key "registration_tokens", "users", on_delete: :cascade
   add_foreign_key "registration_transitions", "participant_events", on_delete: :cascade
   add_foreign_key "registration_transitions", "users", column: "actor_id", on_delete: :nullify
   add_foreign_key "room_assignments", "participant_events"
@@ -2104,7 +2249,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_120000) do
   add_foreign_key "rooms", "rooming_contexts"
   add_foreign_key "safeguarding_infos", "participant_events"
   add_foreign_key "scan_contexts", "events"
+  add_foreign_key "scan_removals", "events", on_delete: :cascade
   add_foreign_key "scans", "participant_events"
+  add_foreign_key "scans", "readers", on_delete: :nullify
   add_foreign_key "scans", "scan_contexts"
   add_foreign_key "scans", "users"
   add_foreign_key "series_api_tokens", "event_series"
@@ -2168,4 +2315,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_15_120000) do
   add_foreign_key "visa_letter_invitations", "events"
   add_foreign_key "visa_letter_invitations", "users", column: "issued_by_id", on_delete: :nullify
   add_foreign_key "visa_letter_templates", "events"
+  add_foreign_key "webhook_deliveries", "webhook_endpoints", on_delete: :cascade
+  add_foreign_key "webhook_endpoints", "events", on_delete: :cascade
+  add_foreign_key "webhook_endpoints", "users", on_delete: :nullify
 end

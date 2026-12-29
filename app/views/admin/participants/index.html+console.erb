@@ -1,7 +1,8 @@
 <% content_for :title, "Participants – #{current_event.name} – Attend" %>
 <% content_for :breadcrumbs, cs_event_breadcrumbs([ "Participants", nil ]) %>
 
-<div<% if current_event.slack_channel_id.present? %> data-controller="sync-slack" data-sync-slack-preview-url-value="<%= sync_slack_channel_preview_admin_event_participants_path(current_event) %>" data-sync-slack-form-url-value="<%= sync_slack_channel_admin_event_participants_path(current_event) %>"<% end %>>
+<% can_sync_slack = current_event.slack_channel_id.present? && policy(current_event).sync_slack_channel? %>
+<div<% if can_sync_slack %> data-controller="sync-slack" data-sync-slack-preview-url-value="<%= sync_slack_channel_preview_admin_event_participants_path(current_event) %>" data-sync-slack-form-url-value="<%= sync_slack_channel_admin_event_participants_path(current_event) %>"<% end %>>
   <% if current_event.slack_channel_id.present? %>
     <div data-controller="slack-sync-progress" data-slack-sync-progress-event-id-value="<%= current_event.id %>">
       <div data-slack-sync-progress-target="banner" class="hidden mb-5">
@@ -18,7 +19,7 @@
       <h1 class="cs-h1">Participants</h1>
     </div>
     <div class="cs-actions">
-      <% if current_event.slack_channel_id.present? %>
+      <% if can_sync_slack %>
         <button type="button" data-action="click->sync-slack#open" class="cs-btn">
           <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
@@ -136,7 +137,7 @@
          ["Incomplete onboarding", "incomplete_onboarding"],
          *(current_event.travel_enabled? ? [["Missing travel", "missing_travel"]] : []),
          ["Missing medical", "missing_medical"],
-         ["High support", "high_support"],
+         *(can_view_safeguarding? ? [["High support", "high_support"]] : []),
          ["Anaphylaxis risk", "anaphylaxis"],
          ["19+ during event", "over_age_limit"]
        ]
@@ -361,7 +362,7 @@
                     <% if pe.medical&.has_anaphylaxis_risk %>
                       <%= cs_badge("Anaphylaxis", "red") %>
                     <% end %>
-                    <% if pe.safeguarding_info&.high_support? %>
+                    <% if can_view_safeguarding? && pe.safeguarding_info&.high_support? %>
                       <%= cs_badge("High support", "blue") %>
                     <% end %>
                     <% if pe.participant.minor_on?(current_event.starts_at || Date.current) %>
@@ -393,7 +394,7 @@
     <% end %>
   </section>
 
-  <% if current_event.slack_channel_id.present? %>
+  <% if can_sync_slack %>
     <div data-sync-slack-target="modal" class="hidden cs-modal-overlay" data-action="click->sync-slack#closeOnBackdrop">
       <div class="cs-modal" role="dialog" aria-modal="true" aria-labelledby="sync-slack-title">
         <div class="cs-modal-header">
@@ -426,6 +427,7 @@
               </li>
             </ul>
             <p class="cs-small cs-muted">
+              Anyone banned is left out, and nobody is emailed twice in a day.
               Last performed <strong data-sync-slack-target="lastSync">never</strong>.
             </p>
           </div>

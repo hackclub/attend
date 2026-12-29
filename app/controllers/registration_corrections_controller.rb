@@ -101,9 +101,11 @@ class RegistrationCorrectionsController < ApplicationController
     end
   end
 
+  # Not the email: it's the one on their Hack Club account, which is the only
+  # place that checks it is theirs (see User#sync_email_to_participant).
   def contact_params
     params.require(:participant).permit(
-      :preferred_name, :pronouns, :email, :phone, :address_line_1, :address_line_2,
+      :preferred_name, :pronouns, :phone, :address_line_1, :address_line_2,
       :city, :state, :postal_code, :country_of_residence, :tshirt_size
     )
   end

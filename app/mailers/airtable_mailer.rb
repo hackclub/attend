@@ -29,6 +29,18 @@ class AirtableMailer < ApplicationMailer
     )
   end
 
+  # Sent to the event's current admins when the sync stops because the person
+  # whose Airtable account it uses no longer has access to the event.
+  def sync_owner_left(event:, recipient:)
+    prepare(event, recipient, nil)
+
+    mail(
+      to: recipient.email,
+      subject: "Airtable sync stopped for #{@event.name}",
+      reply_to: "attend@hackclub.com"
+    )
+  end
+
   private
 
   def prepare(event, recipient, error_message)

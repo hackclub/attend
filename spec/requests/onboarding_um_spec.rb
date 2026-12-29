@@ -30,7 +30,49 @@ RSpec.describe "Onboarding unaccompanied minor verification", type: :request do
     }
   end
 
+  def pdf_upload
+    Rack::Test::UploadedFile.new(StringIO.new(Prawn::Document.new.render), "application/pdf", original_filename: "booking.pdf")
+  end
+
   describe "PATCH /onboarding/travel" do
+    it "refuses a proof that isn't really an image or a PDF" do
+      patch onboarding_step_path(step: "travel", event_id: event.id), params: {
+        travel_inbound: plane_travel_params(um: true),
+        travel_outbound: plane_travel_params,
+        um_proof: fixture_file_upload("evidence.txt", "application/pdf")
+      }
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(response.body).to include("must be a photo")
+      expect(participant_event.reload.um_proof).not_to be_attached
+    end
+
+    it "refuses the id of a stored file in place of an upload" do
+      blob = ActiveStorage::Blob.create_and_upload!(io: StringIO.new("stored"), filename: "stored.pdf", content_type: "application/pdf")
+
+      patch onboarding_step_path(step: "travel", event_id: event.id), params: {
+        travel_inbound: plane_travel_params(um: true),
+        travel_outbound: plane_travel_params,
+        um_proof: blob.signed_id
+      }
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(participant_event.reload.um_proof).not_to be_attached
+    end
+
+    it "refuses a proof that is too large" do
+      stub_const("ParticipantEvent::UM_PROOF_MAX_BYTES", 100)
+
+      patch onboarding_step_path(step: "travel", event_id: event.id), params: {
+        travel_inbound: plane_travel_params(um: true),
+        travel_outbound: plane_travel_params,
+        um_proof: pdf_upload
+      }
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(participant_event.reload.um_proof).not_to be_attached
+    end
+
     it "blocks the step when UM is declared without proof" do
       patch onboarding_step_path(step: "travel", event_id: event.id), params: {
         travel_inbound: plane_travel_params(um: true),
@@ -46,7 +88,7 @@ RSpec.describe "Onboarding unaccompanied minor verification", type: :request do
       patch onboarding_step_path(step: "travel", event_id: event.id), params: {
         travel_inbound: plane_travel_params(um: true),
         travel_outbound: plane_travel_params,
-        um_proof: fixture_file_upload("evidence.txt", "application/pdf")
+        um_proof: pdf_upload
       }
 
       expect(response).to have_http_status(:redirect)
@@ -71,7 +113,7 @@ RSpec.describe "Onboarding unaccompanied minor verification", type: :request do
       patch onboarding_step_path(step: "travel", event_id: event.id), params: {
         travel_inbound: plane_travel_params(um: true),
         travel_outbound: plane_travel_params,
-        um_proof: fixture_file_upload("evidence.txt", "application/pdf")
+        um_proof: pdf_upload
       }
 
       participant_event.reload
@@ -86,8 +128,8 @@ RSpec.describe "Onboarding unaccompanied minor verification", type: :request do
       participant_event.travels.create!(direction: "outbound", mode: "plane")
       participant_event.update!(um_status: :pending, onboarding_step: 10)
       participant_event.um_proof.attach(
-        io: File.open(Rails.root.join("spec/fixtures/files/evidence.txt")),
-        filename: "evidence.txt",
+        io: StringIO.new(Prawn::Document.new.render),
+        filename: "booking.pdf",
         content_type: "application/pdf"
       )
       create(:guardian_participant_event, participant_event: participant_event)

@@ -1,5 +1,7 @@
 <% content_for :title, "Your portals – Attend" %>
 
+<%# The portal buttons skip Turbo: a full load leaves behind any analytics
+    script an earlier page started, which would otherwise see the portal's address. %>
 <div class="w-full max-w-2xl mx-auto">
   <%= render "shared/portal_masthead" %>
 
@@ -23,7 +25,8 @@
       </span>
       <h2 class="portal-heading text-lg mb-2">Nothing linked to this contact</h2>
       <p class="portal-body mb-6 mx-auto max-w-prose">
-        The event organizers may have a different email or phone number on file for you. Try another, or
+        The event organizers may have a different email or phone number on file for you, and a phone number
+        only works once you've saved it in your portal. Try another, or
         ask them which one they used.
       </p>
       <%= link_to "Try a different email or phone number", guardian_portal_center_path,
@@ -55,7 +58,7 @@
                 </p>
               <% end %>
             </div>
-            <%= button_to "Open portal", guardian_portal_center_open_path(id: gpe.id),
+            <%= button_to "Open portal", guardian_portal_center_open_path(id: gpe.id), data: { turbo: false },
                   class: "portal-btn portal-btn-primary shrink-0 w-full sm:w-auto" %>
           </li>
         <% end %>
@@ -85,12 +88,19 @@
                 <p class="portal-hint text-sm mt-0.5">Completed <%= gpe.completed_at.strftime("%B %-d, %Y") %></p>
               <% end %>
             </div>
-            <%= button_to "View", guardian_portal_center_open_path(id: gpe.id),
+            <%= button_to "View", guardian_portal_center_open_path(id: gpe.id), data: { turbo: false },
                   class: "portal-btn portal-btn-secondary shrink-0 w-full sm:w-auto" %>
           </li>
         <% end %>
       </ul>
     </section>
+  <% end %>
+
+  <% if verified_contact["contact_type"] == "phone" %>
+    <p class="portal-hint text-sm text-center mt-8">
+      Missing one? Your phone number only shows portals you've saved it in. Use your email address to see
+      the rest.
+    </p>
   <% end %>
 
   <p class="portal-hint text-sm text-center mt-8">

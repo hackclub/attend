@@ -56,7 +56,9 @@ export function createUi({ skin, signal, nfc }) {
     if (notRoomed) message += ` · no room in ${stay.name}`
     const detail = [stay && stay.room && `Room ${stay.room}`, status && `Status: ${status}`, data.scanned_by && `by ${data.scanned_by}`, time].filter(Boolean).join(" · ")
 
-    const flagged = ["Withdrawn", "Rejected"].includes(data.participant.display_status)
+    // Anyone whose registration isn't complete needs a look before they're let in.
+    const flagged = data.participant.display_status !== "Complete"
+    if (flagged) message += " · registration not complete"
     return { message, detail, tone: flagged || notRoomed || !firstScan ? "warning" : "success" }
   }
 

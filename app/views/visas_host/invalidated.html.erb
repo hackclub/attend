@@ -1,0 +1,16 @@
+<% content_for :title, "Letter Not Valid – Hack Club" %>
+<div class="card">
+  <div class="center">
+    <div class="icon icon-bad" aria-hidden="true">
+      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+    </div>
+    <h1 class="title-bad">Letter Not Valid</h1>
+    <p class="muted">The visa invitation letter with this verification code has been withdrawn by the event organizers and is no longer valid.</p>
+  </div>
+
+  <div class="alert" style="margin: 1.5rem 0 0;">
+    <p style="margin: 0;">Please don't rely on this letter. If you have questions about it, contact the event organizers.</p>
+  </div>
+
+  <p class="center" style="margin: 1.5rem 0 0;"><%= link_to "Verify Another Letter", visas_host_verify_path %></p>
+</div>

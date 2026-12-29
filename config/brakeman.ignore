@@ -63,6 +63,10 @@
     {
       "fingerprint": "8bf2e05cebbd678f24ba4a714dbb7a2b5744fe81df9487ec5b72e0188c77a5e7",
       "note": "Intentional: badge.hackclub.com/t/:slack_id IS a redirect service. The target is set by the badge's owner and BadgeRedirect validates it as an http(s) URL with a host, so no javascript:/data: scheme can get through. Host-scoped to the badge domain so it is never reachable on attend.hackclub.com."
+    },
+    {
+      "fingerprint": "e02a28918781f2d195b04cf4ac2aaf6447e8200ad34c24c53efc73d411cb3762",
+      "note": "Intentional: the hosted signing page sends the participant back to the event's own registration site. return_url is only stored after Event#registration_site_url? matches it against the origins the event lists, and load_signing_context checks it again on every request, so it can't point anywhere the event hasn't listed."
     }
   ],
   "updated": "2026-08-17",

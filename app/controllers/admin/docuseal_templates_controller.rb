@@ -35,6 +35,12 @@ module Admin
         client = Docuseal::Client.for(@event)
         template = client.get_template(template_id)
 
+        if Docuseal::DefaultTemplateSetup.made_for_another_event?(template, @event)
+          redirect_to admin_event_documents_path(@event),
+                      alert: "Template #{template_id} belongs to another event. Use this event's own template."
+          return
+        end
+
         update_template_config({
           "template_snapshot" => {
             "synced_at" => Time.current.iso8601,

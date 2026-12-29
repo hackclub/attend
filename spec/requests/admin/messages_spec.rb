@@ -418,6 +418,34 @@ RSpec.describe "Admin::Messages", type: :request do
         expect(queries_for_show).to eq(baseline)
       end
     end
+
+    context "for a PII-restricted role" do
+      let(:limited) do
+        create(:user, email: "limited-messages@example.com").tap do |u|
+          EventRoleAssignment.create!(user: u, event: event, role: "limited")
+        end
+      end
+
+      before { sign_in limited }
+
+      it "hides guardian emails and phone numbers but keeps attendee emails" do
+        guardian = create(:guardian, email: "made-up-guardian@example.com")
+        MessageDelivery.create!(message: message, guardian: guardian, channel: "email", recipient_email: guardian.email,
+          status: "failed", error_message: "Invalid 'To' address: 'made-up-guardian@example.com'")
+        MessageDelivery.create!(message: message, guardian: guardian, channel: "sms", recipient_phone: "+12025559876",
+          status: "delivered", delivered_at: 30.minutes.ago)
+        participant_event = create(:participant_event, event: event, status: :complete)
+        MessageDelivery.create!(message: message, participant_event: participant_event, channel: "email",
+          recipient_email: "made-up-attendee@example.com", status: "delivered", delivered_at: 30.minutes.ago)
+
+        get admin_event_message_path(event, message)
+
+        expect(response).to have_http_status(:ok)
+        expect(response.body).not_to include("made-up-guardian@example.com")
+        expect(response.body).not_to include("+12025559876")
+        expect(response.body).to include("made-up-attendee@example.com")
+      end
+    end
   end
 
   describe "GET preview" do

@@ -58,9 +58,10 @@ module Admin
     end
 
     # The NFC bridge refuses to write a tag without a URI record, so every
-    # passport gets one. Mirrors event badges when the user has a Slack ID.
+    # passport gets one. Mirrors event badges when the user has a Slack ID, but
+    # never one typed into their staff settings, which could be anyone's.
     def passport_badge_url
-      slack_user_id = @user.slack_user_id.presence || @user.participant&.slack_user_id.presence
+      slack_user_id = @user.verified_slack_id.presence || @user.participant&.slack_user_id.presence
       slack_user_id ? "https://badge.hackclub.com/t/#{slack_user_id}" : root_url
     end
 

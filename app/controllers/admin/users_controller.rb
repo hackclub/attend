@@ -2,13 +2,13 @@ module Admin
   class UsersController < BaseController
     global_page
     before_action :require_global_admin
-    before_action :set_user, only: [ :show, :edit, :update ]
+    before_action :set_user, only: [ :show, :edit, :update, :sign_out_everywhere ]
 
     def index
       scope = User.all
 
       if params[:search].present?
-        scope = scope.where("email ILIKE :term OR name ILIKE :term", term: search_like(params[:search]))
+        scope = scope.trigram_search(params[:search])
       end
 
       if params[:role].present?
@@ -36,7 +36,7 @@ module Admin
       # only exists on User.
       @unlinked_participants =
         if params[:search].present? && params[:role].blank?
-          unlinked_participants_matching(search_like(params[:search]))
+          unlinked_participants_matching(params[:search])
         else
           []
         end
@@ -86,11 +86,13 @@ module Admin
       end
     end
 
-    private
-
-    def search_like(term)
-      "%#{ActiveRecord::Base.sanitize_sql_like(term)}%"
+    def sign_out_everywhere
+      @user.end_all_sessions!
+      AuditLog.log!(action: "sign_out_everywhere", record: @user, actor: current_user, metadata: admin_audit_metadata)
+      redirect_to admin_user_path(@user), notice: "#{@user.display_name_or_fallback} is signed out everywhere."
     end
+
+    private
 
     def load_participant_events
       @participant_records = @user.participant_records.includes(participant_events: :event).to_a
@@ -123,7 +125,7 @@ module Admin
 
     UNLINKED_PARTICIPANT_LIMIT = 25
 
-    def unlinked_participants_matching(term)
+    def unlinked_participants_matching(query)
       # `user_id` only gets filled in when someone runs through onboarding, so a
       # null there doesn't mean "no account" — the person may well have signed
       # in and be listed in the table above. Match on the email instead, or the
@@ -133,11 +135,7 @@ module Admin
         .where.not(
           "EXISTS (SELECT 1 FROM users WHERE LOWER(users.email) = LOWER(participants.email))"
         )
-        .where(
-          "email ILIKE :term OR preferred_name ILIKE :term " \
-          "OR CONCAT(legal_first_name, ' ', legal_last_name) ILIKE :term",
-          term: term
-        )
+        .trigram_search_ranked(query)
         .includes(participant_events: :event)
         .order(:email)
         .limit(UNLINKED_PARTICIPANT_LIMIT)
@@ -149,12 +147,25 @@ module Admin
     end
 
     def user_params
-      params.require(:user).permit(:global_role, :display_name, :avatar, :remove_avatar)
+      permitted = [ :global_role, :display_name, :avatar, :remove_avatar ]
+      permitted << :incident_reports_access if can_grant_incident_reports_access?(@user)
+      params.require(:user).permit(*permitted)
     end
 
     def user_create_params
-      params.require(:user).permit(:email, :name, :global_role)
+      permitted = [ :email, :name, :global_role ]
+      permitted << :incident_reports_access if can_grant_incident_reports_access?(nil)
+      params.require(:user).permit(*permitted)
     end
+
+    # Only someone who can already open reports to HQ hands that access out,
+    # or any global admin could switch it on for themselves. Nobody changes
+    # their own, so the last person with access can't lock everyone out by
+    # accident.
+    def can_grant_incident_reports_access?(user)
+      current_user.incident_reports_access? && (user.nil? || user.new_record? || user != current_user)
+    end
+    helper_method :can_grant_incident_reports_access?
 
     def require_global_admin
       unless current_user.global_admin?

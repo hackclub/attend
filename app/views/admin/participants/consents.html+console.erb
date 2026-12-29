@@ -1,5 +1,9 @@
 <% content_for :title, "Consents – #{@participant_event.participant.display_name} – #{current_event.name} – Attend" %>
 
+<%# Roles that can't see phone numbers and birthdays learn that a document is
+    signed without being handed the file, which has both in it. %>
+<% can_open_documents = policy(@participant_event).open_consent_documents? %>
+<% document_hidden = tag.span("Hidden", class: "cs-muted italic", title: "Signed documents carry contact details that are hidden for your role") %>
 <div>
   <%= render "header" %>
 
@@ -147,12 +151,14 @@
                 <% end %>
               </td>
               <td class="text-right">
-                <% if consent.physical_uploaded? %>
+                <% if !can_open_documents && (consent.physical_uploaded? || signed_document_labels(consent, "View document").any?) %>
+                  <%= document_hidden %>
+                <% elsif consent.physical_uploaded? %>
                   <div class="space-y-1">
                     <% consent.physical_uploads.each_with_index do |upload, i| %>
                       <div>
                         <%= link_to "View upload#{" #{i + 1}" if consent.physical_uploads.size > 1}",
-                            viewable_upload_path(upload), target: "_blank",
+                            consent_upload_admin_event_participant_path(current_event, @participant_event, consent_id: consent.id, upload_id: upload.id), target: "_blank",
                             class: "cs-link" %>
                       </div>
                     <% end %>
@@ -265,12 +271,14 @@
                 <% end %>
               </td>
               <td class="text-right">
-                <% if consent&.physical_uploaded? %>
+                <% if !can_open_documents && consent && (consent.physical_uploaded? || signed_document_labels(consent, "View document").any?) %>
+                  <%= document_hidden %>
+                <% elsif consent&.physical_uploaded? %>
                   <div class="space-y-1">
                     <% consent.physical_uploads.each_with_index do |upload, i| %>
                       <div>
                         <%= link_to "View upload#{" #{i + 1}" if consent.physical_uploads.size > 1}",
-                            viewable_upload_path(upload), target: "_blank",
+                            consent_upload_admin_event_participant_path(current_event, @participant_event, consent_id: consent.id, upload_id: upload.id), target: "_blank",
                             class: "cs-link" %>
                       </div>
                     <% end %>

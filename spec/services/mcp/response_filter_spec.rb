@@ -70,6 +70,24 @@ RSpec.describe Mcp::ResponseFilter do
       expect(result[:notes]).to eq("On AA1234 arriving 14:05, seat 12F")
     end
 
+    it "redacts a phone number that ends a sentence or follows an abbreviation" do
+      result = described_class.call({ body: "Ring 555-010-0123. Or tel.555-010-0124." })
+
+      expect(result[:body]).to eq("Ring [redacted]. Or tel.[redacted].")
+    end
+
+    # Ids are random hex, so now and then a stretch of one is all digits.
+    it "leaves a record id alone when part of it looks like a phone number" do
+      ids = %w[12345678-abcd-4abc-8abc-abcdefabcdef abcdefab-1234-4567-8abc-abcdefabcdef
+        abcdefab-abcd-4abc-8abc-123456789012 12345678-1234-4123-8123-123456789012]
+
+      ids.each do |id|
+        url = "https://attend.example.com/admin/events/assemble/participants/#{id}/edit"
+        expect(described_class.call({ id: id, url: url, body: "See #{id}, or ring 555-010-0123." }))
+          .to eq({ id: id, url: url, body: "See #{id}, or ring [redacted]." })
+      end
+    end
+
     it "walks nested hashes and arrays" do
       result = described_class.call({
         registrations: [

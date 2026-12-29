@@ -69,7 +69,8 @@
             </button>
           </div>
           <div class="max-h-48 overflow-y-auto divide-y divide-(--cs-border-divider-secondary)" data-multiselect-target="list">
-            <% current_event.participant_events.includes(:participant).order("participants.legal_first_name").each do |pe| %>
+            <% participant_events = current_user.can_view_participants?(current_event) ? current_event.participant_events : ParticipantEvent.none %>
+            <% participant_events.includes(:participant).order("participants.legal_first_name").each do |pe| %>
               <label class="flex items-center gap-2.5 px-3 py-2 cursor-pointer hover:bg-(--cs-bg-hover)"
                      data-name="<%= pe.participant.display_name.downcase %> <%= pe.participant.email.downcase %>">
                 <input type="checkbox"
@@ -89,7 +90,7 @@
         </div>
       </div>
 
-      <% staff_users = current_event.event_role_assignments.includes(:user).map(&:user).uniq.sort_by { |u| u.display_name_or_fallback } %>
+      <% staff_users = current_event.event_role_assignments.includes(:user).map(&:user).uniq.sort_by { |u| worker_name(u) } %>
       <div class="cs-field" data-controller="multiselect">
         <p class="cs-field-label">Staff who helped<span class="cs-field-optional hidden" data-incident-medical-target="medicalOnly"> - required for medical incidents</span></p>
         <div class="border border-(--cs-border-input) rounded-(--cs-radius-item) overflow-hidden">
@@ -117,7 +118,7 @@
           <div class="max-h-48 overflow-y-auto divide-y divide-(--cs-border-divider-secondary)" data-multiselect-target="list">
             <% staff_users.each do |user| %>
               <label class="flex items-center gap-2.5 px-3 py-2 cursor-pointer hover:bg-(--cs-bg-hover)"
-                     data-name="<%= user.display_name_or_fallback.downcase %> <%= user.email.downcase %>">
+                     data-name="<%= worker_name(user).downcase %> <%= user.email.downcase %>">
                 <input type="checkbox"
                        name="incident[helping_staff_ids][]"
                        value="<%= user.id %>"
@@ -125,13 +126,15 @@
                        class="size-4 shrink-0 accent-(--cs-accent)"
                        data-multiselect-target="checkbox"
                        data-action="change->multiselect#updateCount">
-                <% if user.avatar_displayable? %>
+                <% if current_event.worker_hidden_from?(user, current_user) %>
+                  <span class="cs-avatar" aria-hidden="true">?</span>
+                <% elsif user.avatar_displayable? %>
                   <%= image_tag user.avatar.variant(resize_to_fill: [32, 32]), class: "cs-avatar", alt: "" %>
                 <% else %>
                   <span class="cs-avatar" aria-hidden="true"><%= user.initials %></span>
                 <% end %>
                 <span class="flex-1 min-w-0">
-                  <span class="block truncate"><%= user.display_name_or_fallback %></span>
+                  <span class="block truncate"><%= worker_name(user) %></span>
                   <span class="block truncate cs-small cs-muted"><%= user.email %></span>
                 </span>
               </label>

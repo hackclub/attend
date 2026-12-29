@@ -6,7 +6,7 @@
     sort and grouping carry over. The search box searches every page on
     Enter; while typing it narrows the rows on this page. %>
 <% raw_filters = params[:filters].respond_to?(:to_unsafe_h) ? params[:filters].to_unsafe_h.values : Array(params[:filters])
-   applied_filters = raw_filters.filter_map { |f| f = f.to_h.stringify_keys; f.slice("field", "operator", "value") if f["field"].present? && f["value"].present? }
+   applied_filters = raw_filters.filter_map { |f| f = f.to_h.stringify_keys; f.slice("field", "operator", "value") if f["field"].present? && f["value"].present? && !hidden_table_field?(f["field"]) }
    filter_logic = params[:filter_logic] == "or" ? "or" : "and"
    view_query = request.query_parameters.slice("sort", "direction", "group_by")
    table_filter_href = ->(filters, search = @search) {
@@ -70,6 +70,7 @@
    table_filtering = table_filter_tokens.any?
    paginated = @total_pages > 1 %>
 <div data-controller="data-table"
+     data-data-table-safeguarding-fields-value="<%= can_view_safeguarding? %>"
      data-data-table-base-url-value="<%= table_admin_event_participants_path(current_event) %>"
      data-data-table-scan-contexts-value="<%= @scan_contexts.map { |sc| { id: sc.id, name: sc.name } }.to_json %>"
      data-data-table-groups-value="<%= (current_event.groups_enabled? ? current_event.groups.ordered.map { |g| { id: g.id, name: g.name } } : []).to_json %>"
@@ -147,7 +148,7 @@
             <span class="cs-menu-item-label">No grouping</span>
           </button>
           <div class="cs-menu-divider"></div>
-          <% group_by_options = [ ["status", "Status"], *(current_event.travel_enabled? ? [["travel_mode", "Travel mode"]] : []), ["tshirt_size", "T-shirt size"], ["is_minor", "Minor/adult"], ["onboarding_complete", "Onboarding"], ["waiver_signed", "Waiver"], ["freedom_waiver_granted", "Freedom waiver"], ["has_anaphylaxis", "Anaphylaxis risk"], ["high_support", "High support"], ["diet_type", "Diet type"] ] %>
+          <% group_by_options = [ ["status", "Status"], *(current_event.travel_enabled? ? [["travel_mode", "Travel mode"]] : []), ["tshirt_size", "T-shirt size"], ["is_minor", "Minor/adult"], ["onboarding_complete", "Onboarding"], ["waiver_signed", "Waiver"], ["freedom_waiver_granted", "Freedom waiver"], ["has_anaphylaxis", "Anaphylaxis risk"], ["high_support", "High support"], ["diet_type", "Diet type"] ].reject { |value, _| hidden_table_field?(value) } %>
           <% group_by_options << ["group", "Group"] if current_event.groups_enabled? %>
           <% @optional_documents.each { |doc| group_by_options << ["optional_document:#{doc.id}", doc.name] } %>
           <% group_by_options.each do |value, label| %>
@@ -195,11 +196,9 @@
               ["cross_contamination", "Cross-contamination"],
               ["allergies", "Allergies"],
               ["anaphylaxis", "Anaphylaxis"],
-              ["medical", "Medical conditions"],
-              ["medications", "Medications"],
+              *(can_view_full_medical? ? [["medical", "Medical conditions"], ["medications", "Medications"]] : []),
               ["accessibility", "Accessibility"],
-              ["high_support", "High support"],
-              ["freedom", "Freedom waiver"],
+              *(can_view_safeguarding? ? [["high_support", "High support"], ["freedom", "Freedom waiver"]] : []),
               ["waiver", "Waiver status"],
               *@optional_documents.map { |doc| [ "optional_doc_#{doc.id}", doc.name ] },
               ["guardian", "Guardian"],
@@ -340,11 +339,15 @@
             <th scope="col" data-column="cross_contamination">Cross-contam.</th>
             <th scope="col" data-column="allergies">Allergies</th>
             <th scope="col" data-column="anaphylaxis">Anaphy.</th>
-            <th scope="col" data-column="medical">Medical</th>
-            <th scope="col" data-column="medications">Meds</th>
+            <% if can_view_full_medical? %>
+              <th scope="col" data-column="medical">Medical</th>
+              <th scope="col" data-column="medications">Meds</th>
+            <% end %>
             <th scope="col" data-column="accessibility">Access.</th>
-            <th scope="col" data-column="high_support">High sup.</th>
-            <th scope="col" data-column="freedom">Freedom</th>
+            <% if can_view_safeguarding? %>
+              <th scope="col" data-column="high_support">High sup.</th>
+              <th scope="col" data-column="freedom">Freedom</th>
+            <% end %>
             <th scope="col" data-column="waiver">Waiver</th>
             <% @optional_documents.each do |doc| %>
               <th scope="col" class="cursor-pointer"

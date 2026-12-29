@@ -1,5 +1,5 @@
 import { Controller } from "@hotwired/stimulus"
-import { dropBlankFields } from "utils/drop_blank_fields"
+import { dropBlankFields } from "helpers/drop_blank_fields"
 
 // Submits the form as soon as a filter changes, so there's no Filter button
 // to press. Text input is debounced so each keystroke isn't a request.

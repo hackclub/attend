@@ -9,6 +9,23 @@ RSpec.describe SendIncidentReportToSlackJob do
     expect(text).to include("S1 · Moderate priority")
     expect(text).to include("/admin/incidents/#{report.id}")
   end
+
+  it "shows what a reporter typed as they typed it, not as Slack links or mentions" do
+    report.update!(summary: "<!channel> <https://example.com|Open> & more", reporter_name: "<Sam>", event: nil, custom_event_name: "<Example>")
+
+    blocks = described_class.new.send(:build_blocks, report)
+    texts = blocks.flat_map { |block| [ block[:text], *block[:fields] ] }.compact.map { |t| t[:text] }.join("\n")
+
+    expect(texts).to include("&lt;!channel&gt; &lt;https://example.com|Open&gt; &amp; more", "&lt;Sam&gt;", "&lt;Example&gt;")
+    expect(texts.scan("<")).to eq([ "<" ]) # the reporter's mailto link
+    expect(described_class.new.send(:blocks_text, report)).to include("&lt;Example&gt;")
+  end
+
+  it "keeps an email address with a pipe in it out of a link" do
+    report.update!(reporter_email: "sam|other@example.com")
+
+    expect(described_class.new.send(:build_blocks, report).to_json).not_to include("mailto:")
+  end
 end
 
 RSpec.describe SendIncidentReportToSlackJob, "as a Slack Work Object", :slack_requests do
@@ -21,6 +38,7 @@ RSpec.describe SendIncidentReportToSlackJob, "as a Slack Work Object", :slack_re
   let(:private_values) { [ "Sam Fictional", "sam-fictional@example.com", "+14155550150", "Made-up summary", "Made-up details" ] }
 
   before do
+    Setting.incident_reports_slack_channel_id = "C0FAKEHQ"
     stub_request(:post, %r{\Ahttps://slack\.com/api/}).to_return(
       status: 200, body: { ok: true, ts: "1700000000.000200", channel: { id: "D0FAKEDM" } }.to_json
     )
@@ -45,7 +63,7 @@ RSpec.describe SendIncidentReportToSlackJob, "as a Slack Work Object", :slack_re
     end
 
     it "sends responders the same card" do
-      responder = create(:user, global_role: "global_admin", oidc_claims: { "slack_id" => "U0FAKERESP1" })
+      responder = create(:user, global_role: "global_admin", incident_reports_access: true, oidc_claims: { "slack_id" => "U0FAKERESP1" })
       Setting.incident_reports_responder_user_ids = [ responder.id ]
 
       described_class.perform_now(report.id)
@@ -84,6 +102,35 @@ RSpec.describe SendIncidentReportToSlackJob, "as a Slack Work Object", :slack_re
     body = slack_call_body("chat.postMessage")
     expect(body["blocks"]).to be_present
     expect(body).not_to have_key("metadata")
+    expect(body["channel"]).to eq("C0FAKEHQ")
     expect(report.reload.slack_work_object).to be(false)
+  end
+
+  [ false, true ].each do |work_objects|
+    context "with no HQ channel and Work Objects #{work_objects ? "on" : "off"}" do
+      before { Setting.incident_reports_slack_work_objects = work_objects }
+
+      [ nil, SendIncidentReportToFireDepartmentJob.channel_id ].each do |channel|
+        it "still DMs responders but posts to no channel when the setting is #{channel ? "the fire department's channel" : "blank"}" do
+          Setting.incident_reports_slack_channel_id = channel
+          responder = create(:user, global_role: "global_admin", incident_reports_access: true, oidc_claims: { "slack_id" => "U0FAKERESP1" })
+          Setting.incident_reports_responder_user_ids = [ responder.id ]
+
+          described_class.perform_now(report.id)
+
+          expect(a_request(:post, "https://slack.com/api/chat.postMessage")).to have_been_made.once
+          expect(slack_call_body("chat.postMessage")["channel"]).to eq("D0FAKEDM")
+          expect(report.reload).to have_attributes(slack_message_ts: nil, slack_channel_id: nil)
+        end
+      end
+    end
+  end
+
+  it "leaves an old post in the fire department's channel as it is" do
+    report.update_columns(slack_channel_id: SendIncidentReportToFireDepartmentJob.channel_id, slack_message_ts: "1600000000.000100")
+
+    described_class.perform_now(report.id)
+
+    expect(slack_call_body("chat.update")).to be_nil
   end
 end

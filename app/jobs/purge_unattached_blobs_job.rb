@@ -1,5 +1,5 @@
 # Deletes stored files nothing ever attached. Direct uploads (see
-# utils/direct_upload.js) create the blob before the form is submitted, so a
+# helpers/direct_upload.js) create the blob before the form is submitted, so a
 # photo picked on a form that's then abandoned is left in the bucket with no
 # record pointing at it. Staged headshots and message-editor images schedule
 # their own purge after a day; this sweeps up everything else.

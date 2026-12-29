@@ -56,3 +56,11 @@ else
 
   Rails.logger&.warn("[passkit] no :passkit credentials — wallet passes are disabled") unless ENV["SECRET_KEY_BASE_DUMMY"]
 end
+
+# The gem's own dashboard (/passkit/dashboard) sits beside the public API that
+# Wallet calls. Its default is an HTTP Basic login against two settings Attend
+# never fills in, so replace that with being signed in as a global admin; for
+# anyone else the pages don't exist.
+Passkit.configuration.authenticate_dashboard_with do
+  head :not_found unless request.env["warden"]&.user(:user)&.global_admin?
+end

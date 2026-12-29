@@ -63,16 +63,14 @@ RSpec.describe "MCP tools that run operations", type: :toolbox do
     expect(AuditLog.sole.action).to eq("resend_guardian_invite")
   end
 
-  # MCP's resend emails the link already out there again; the admin UI's
-  # rotates it. Pinned as found.
-  it "keeps the guardian's existing link working on a resend" do
+  it "replaces the guardian's existing link on a resend" do
     old_token = link.generate_invite_token!
 
     call_tool("participant_events_resend_guardian_invite",
       params: { "participant_event_id" => participant_event.id, "guardian_participant_event_id" => link.id }, as: auth)
 
-    expect(link.reload.invite_token).to eq(old_token)
-    expect(AuditLog.sole.metadata).to include("token_rotated" => false)
+    expect { GuardianParticipantEvent.find_by_invite_token!(old_token) }.to raise_error(ActiveRecord::RecordNotFound)
+    expect(AuditLog.sole.metadata).to include("token_rotated" => true)
   end
 
   it "holds a guardian correction to event admins" do

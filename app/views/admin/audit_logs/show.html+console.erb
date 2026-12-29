@@ -58,55 +58,64 @@
       <div class="cs-container-header cs-container-header-divided">
         <h2 class="cs-h2">Changes</h2>
       </div>
-      <div class="divide-y divide-(--cs-border-divider-secondary)">
-        <% audit_changed_field_pairs(@audit_log.changed_fields).each do |field, old_value, new_value| %>
-          <div class="px-5 py-4">
-            <div class="cs-kv-label mb-2"><%= audit_field_label(field) %></div>
-            <% if @audit_log.action == "create" %>
-              <div class="rounded px-3 py-2 border border-(--cs-success) bg-(--cs-success-bg)">
-                <%= audit_format_value(field, new_value) %>
-              </div>
-            <% elsif @audit_log.action == "destroy" %>
-              <div class="rounded px-3 py-2 border border-(--cs-error) bg-(--cs-error-bg) line-through">
-                <%= audit_format_value(field, old_value) %>
-              </div>
-            <% else %>
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div>
-                  <div class="cs-small cs-secondary mb-1">Before</div>
-                  <div class="rounded px-3 py-2 border border-(--cs-error) bg-(--cs-error-bg)">
-                    <%= audit_format_value(field, old_value) %>
+      <% if @record_in_reach %>
+        <div class="divide-y divide-(--cs-border-divider-secondary)">
+          <% audit_changed_field_pairs(@audit_log.changed_fields).each do |field, old_value, new_value| %>
+            <div class="px-5 py-4">
+              <div class="cs-kv-label mb-2"><%= audit_field_label(field) %></div>
+              <% if @audit_log.action == "create" %>
+                <div class="rounded px-3 py-2 border border-(--cs-success) bg-(--cs-success-bg)">
+                  <%= audit_format_value(field, new_value) %>
+                </div>
+              <% elsif @audit_log.action == "destroy" %>
+                <div class="rounded px-3 py-2 border border-(--cs-error) bg-(--cs-error-bg) line-through">
+                  <%= audit_format_value(field, old_value) %>
+                </div>
+              <% else %>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <div class="cs-small cs-secondary mb-1">Before</div>
+                    <div class="rounded px-3 py-2 border border-(--cs-error) bg-(--cs-error-bg)">
+                      <%= audit_format_value(field, old_value) %>
+                    </div>
+                  </div>
+                  <div>
+                    <div class="cs-small cs-secondary mb-1">After</div>
+                    <div class="rounded px-3 py-2 border border-(--cs-success) bg-(--cs-success-bg)">
+                      <%= audit_format_value(field, new_value) %>
+                    </div>
                   </div>
                 </div>
-                <div>
-                  <div class="cs-small cs-secondary mb-1">After</div>
-                  <div class="rounded px-3 py-2 border border-(--cs-success) bg-(--cs-success-bg)">
-                    <%= audit_format_value(field, new_value) %>
-                  </div>
-                </div>
-              </div>
-            <% end %>
-          </div>
-        <% end %>
-      </div>
-      <div class="cs-container-footer">
-        <details class="cs-expandable">
-          <summary>Show raw JSON</summary>
-          <div class="cs-expandable-content">
-            <pre class="cs-copy-value block rounded p-3 bg-(--cs-bg-shaded) border border-(--cs-border-divider-secondary) overflow-x-auto"><%= JSON.pretty_generate(@audit_log.changed_fields) %></pre>
-          </div>
-        </details>
-      </div>
+              <% end %>
+            </div>
+          <% end %>
+        </div>
+        <div class="cs-container-footer">
+          <details class="cs-expandable">
+            <summary>Show raw JSON</summary>
+            <div class="cs-expandable-content">
+              <pre class="cs-copy-value block rounded p-3 bg-(--cs-bg-shaded) border border-(--cs-border-divider-secondary) overflow-x-auto"><%= JSON.pretty_generate(@audit_log.changed_fields) %></pre>
+            </div>
+          </details>
+        </div>
+      <% else %>
+        <div class="cs-container-body">
+          <p><%= @audit_log.changed_fields.keys.map { |field| audit_field_label(field) }.to_sentence %></p>
+          <p class="cs-small cs-muted mt-2">The values aren't shown because this record isn't only this event's, or is no longer part of a registration here.</p>
+        </div>
+      <% end %>
     </section>
   <% end %>
 
-  <% if @audit_log.metadata.present? %>
+  <%# A form posts back the values it didn't change as well. %>
+  <% metadata = @record_in_reach ? @audit_log.metadata : @audit_log.metadata&.except("params") %>
+  <% if metadata.present? %>
     <section class="cs-container">
       <div class="cs-container-header">
         <h2 class="cs-h2">Metadata</h2>
       </div>
       <div class="cs-container-body">
-        <pre class="cs-copy-value block rounded p-4 bg-(--cs-bg-shaded) overflow-x-auto"><%= JSON.pretty_generate(@audit_log.metadata) %></pre>
+        <pre class="cs-copy-value block rounded p-4 bg-(--cs-bg-shaded) overflow-x-auto"><%= JSON.pretty_generate(metadata) %></pre>
       </div>
     </section>
   <% end %>

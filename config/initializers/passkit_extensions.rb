@@ -53,7 +53,7 @@ module PasskitGeneratorExtensions
 
     barcodes = @pass.barcodes || []
     if barcodes.empty?
-      pass[:barcode] = @pass.barcode
+      pass[:barcode] = @pass.barcode if @pass.barcode
     else
       pass[:barcodes] = @pass.barcodes
     end
@@ -101,7 +101,32 @@ module PasskitGeneratorExtensions
   end
 end
 
+# The download link in "Add to Apple Wallet". The gem encrypts a payload that
+# names the classes to load and a method to call, without anything to show it
+# wasn't altered. Attend only ever hands out one kind of pass, so its links are
+# just a signed, expiring reference to the registration, good for nothing else.
+module PasskitPayloadExtensions
+  PURPOSE = :apple_wallet_pass
+
+  def encrypted(pass_class, generator = nil, collection_name = nil)
+    unless pass_class == Passkit::EventTicket && generator.is_a?(ParticipantEvent) && collection_name.nil?
+      raise ArgumentError, "wallet links are only for a registration's event ticket"
+    end
+
+    generator.signed_id(purpose: PURPOSE, expires_in: Passkit::PayloadGenerator::VALIDITY)
+  end
+end
+
 module PasskitPassesControllerExtensions
+  # Where a link made by PasskitPayloadExtensions lands. A link outlives the
+  # page it was on, so the registration is checked again when it is used.
+  def create
+    return head(:forbidden) unless @participant_event.confirmed?
+
+    pkpass = Passkit::Factory.create_pass("Passkit::EventTicket", @participant_event)
+    send_pass_file(pkpass, type: "application/vnd.apple.pkpass")
+  end
+
   # A pass whose participant event is gone can never be built again, so tell
   # Wallet it's gone. Since 0.9 the gem answers If-Modified-Since with a 304
   # before building (which used to be our own shortcut here), and a pass with
@@ -125,6 +150,12 @@ module PasskitPassesControllerExtensions
   end
 
   private
+
+  # Runs before create, under the gem's name for it.
+  def decrypt_payload
+    @participant_event = ParticipantEvent.find_signed(params[:payload], purpose: PasskitPayloadExtensions::PURPOSE)
+    head :not_found unless @participant_event
+  end
 
   # Anything this doesn't find (no header, a bad token) falls through to the
   # gem, which rejects it.
@@ -179,6 +210,7 @@ Rails.application.config.after_initialize do
 
   Passkit::Generator.prepend(PasskitGeneratorExtensions)
   Passkit::Pass.prepend(PasskitPassExtensions)
+  Passkit::PayloadGenerator.singleton_class.prepend(PasskitPayloadExtensions)
   Passkit::Api::V1::PassesController.prepend(PasskitPassesControllerExtensions)
   Passkit::Api::V1::RegistrationsController.prepend(PasskitRegistrationsControllerExtensions)
 end

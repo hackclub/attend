@@ -1,7 +1,7 @@
 require "rails_helper"
 
 RSpec.describe "Passkit pass files", type: :request do
-  let(:participant_event) { create(:participant_event) }
+  let(:participant_event) { complete_registration(create(:participant_event)) }
   let(:tmp_folder) { Pathname.new(Dir.mktmpdir) }
 
   before do
@@ -29,6 +29,27 @@ RSpec.describe "Passkit pass files", type: :request do
     end
 
     expect(Dir.children(tmp_folder)).to be_empty
+  end
+
+  it "refuses a download link once the registration is no longer confirmed" do
+    payload = Passkit::PayloadGenerator.encrypted(Passkit::EventTicket, participant_event)
+    participant_event.set_by_staff!(:rejected)
+
+    get "/passkit/api/v1/passes/#{payload}"
+
+    expect(response).to have_http_status(:forbidden)
+    expect(Passkit::Pass.count).to eq(0)
+  end
+
+  it "voids a pass already in Wallet, and takes its code off, once the registration is no longer confirmed" do
+    pass = Passkit::Pass.create!(klass: "Passkit::EventTicket", generator: participant_event)
+    expect(Passkit::Generator.new(pass).pass_json).to include(voided: false, barcodes: [ a_hash_including(message: CheckinCode.for(participant_event)) ])
+
+    participant_event.set_by_staff!(:withdrawn)
+    voided = Passkit::Generator.new(Passkit::Pass.find(pass.id)).pass_json
+
+    expect(voided).to include(voided: true)
+    expect(voided).not_to include(:barcode, :barcodes)
   end
 
   it "sends a pass Wallet fetches and leaves nothing in tmp/passkit" do

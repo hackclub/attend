@@ -118,6 +118,7 @@
               consent: doc[:consent],
               participant_event: @participant_event,
               upload_url: onboarding_physical_document_upload_path(consent_id: doc[:consent].id, event_id: current_event.id),
+              view_url_for: ->(upload) { dashboard_physical_upload_path(@participant_event, doc[:custom_document], upload_id: upload.id) },
               remove_url_for: ->(upload) { onboarding_remove_physical_upload_path(consent_id: doc[:consent].id, upload_id: upload.id, event_id: current_event.id) } %>
         </div>
       <% end %>

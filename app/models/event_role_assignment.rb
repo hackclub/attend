@@ -1,4 +1,6 @@
 class EventRoleAssignment < ApplicationRecord
+  include AwaitsAcceptance
+
   self.implicit_order_column = "created_at"
 
   has_paper_trail
@@ -25,7 +27,11 @@ class EventRoleAssignment < ApplicationRecord
   # deliberately NOT restricted for the same reason. Enforced through
   # User#can_view_participant_pii?, which every surface that renders or exports
   # those fields checks.
-  PII_RESTRICTED_ROLES = %w[limited].freeze
+  #
+  # read_only is listed too, though it isn't meant to see participants at all
+  # (User#can_view_participants?): should a page forget to ask that, these
+  # details still stay hidden.
+  PII_RESTRICTED_ROLES = %w[limited read_only].freeze
 
   # Human-readable permission breakdown for each role, surfaced when adding or
   # reviewing staff. Keep in sync with the Pundit policies that enforce access.
@@ -49,7 +55,7 @@ class EventRoleAssignment < ApplicationRecord
       can: [
         "View and edit travel and accommodation",
         "Manage groups and rooming",
-        "View limited medical info (allergies, dietary needs)",
+        "View limited medical info (allergies, dietary needs, access arrangements)",
         "View consents and notes",
         "Withdraw and reinstate participants",
         "Manage integrations: waivers, custom documents, Airtable sync"
@@ -78,6 +84,7 @@ class EventRoleAssignment < ApplicationRecord
         "See exact dates of birth",
         "See any address, at home or for travel pickup",
         "See phone numbers, other than an emergency contact one",
+        "Open signed waivers and documents, which have those details in them",
         "See a guardian email address, or edit guardian details",
         "Work the support inbox",
         "Manage integrations: waivers, custom documents, API tokens",
@@ -105,11 +112,11 @@ class EventRoleAssignment < ApplicationRecord
       label: "Read Only",
       summary: "View-only access — cannot make changes.",
       can: [
-        "View participant details and event data",
-        "View consents"
+        "View the event itself"
       ],
       cannot: [
         "Make any changes",
+        "See participants, their details, or their travel",
         "Access safeguarding records"
       ]
     }
@@ -134,6 +141,27 @@ class EventRoleAssignment < ApplicationRecord
     return nil if event.event_series_id.blank?
 
     SeriesRoleAssignment.find_by(user_id: user_id, event_series_id: event.event_series_id)&.role
+  end
+
+  # Changes the role and, like remove!, revokes the API keys the person issued
+  # for the event if they no longer run it. Returns the keys it revoked, or nil
+  # when the role can't be saved (see errors).
+  def change_role(new_role)
+    transaction do
+      event.revoke_api_tokens_issued_by_former_admin!(user) if update(role: new_role)
+    end
+  end
+
+  # Takes this role away for good and, once the person no longer runs the
+  # event, revokes the API keys they issued for it: a key acts for the event
+  # without asking who made it, so it would outlast their access. Returns the
+  # keys it revoked. Not a callback, as deleting an account leaves its keys
+  # working (see User#event_api_tokens).
+  def remove!
+    transaction do
+      destroy!
+      event.revoke_api_tokens_issued_by_former_admin!(user)
+    end
   end
 
   private

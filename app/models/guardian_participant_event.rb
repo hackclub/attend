@@ -54,10 +54,33 @@ class GuardianParticipantEvent < ApplicationRecord
       token = SecureRandom.urlsafe_base64(32)
       update!(
         invite_token_ciphertext: token,
-        invite_token_digest: Digest::SHA256.hexdigest(token)
+        invite_token_digest: Digest::SHA256.hexdigest(token),
+        invite_token_issued_at: Time.current
       )
       token
     end
+  end
+
+  # The token for a link that is going out now. Every send carries a new one and
+  # the link before it stops working, so an old copy never comes back to life.
+  # The exception is a link minted or used in the last hour: emails that go out
+  # together share it, and a guardian isn't cut off half way through a form.
+  def renew_invite_token!
+    with_lock do
+      in_use = invite_token.present? && !invite_expired? &&
+        [ invite_token_issued_at, invite_last_used_at ].compact.any? { |time| time > INVITE_RENEWAL_GRACE.ago }
+      unless in_use
+        revoke_invite_token! if invite_token.present?
+        generate_invite_token!
+      end
+      update!(invite_token_sent_at: Time.current)
+      invite_token
+    end
+  end
+
+  # The token of a link that works right now, minting one only when there is none.
+  def live_invite_token!
+    invite_token.present? && !invite_expired? ? invite_token : renew_invite_token!
   end
 
   # Kills the current portal link outright: the digest is what
@@ -67,6 +90,7 @@ class GuardianParticipantEvent < ApplicationRecord
     update!(
       invite_token_ciphertext: nil,
       invite_token_digest: nil,
+      invite_token_issued_at: nil,
       invite_token_sent_at: nil,
       invite_last_used_at: nil
     )
@@ -75,18 +99,15 @@ class GuardianParticipantEvent < ApplicationRecord
   # Handing this link to someone counts as sending it: an unstamped invite is
   # treated as dead by #invite_expired?, so an admin copying a link out of the
   # participant page would otherwise paste a URL that 404s on arrival. Only
-  # stamp a link that is actually dead: refreshing a live invite every time
-  # would write (and record a PaperTrail version) for nothing.
+  # a link that is actually dead is replaced: refreshing a live invite every
+  # time would write (and record a PaperTrail version) for nothing.
   #
   # This mints and stamps, so it is for POSTs and jobs. Pages render
   # #portal_url, which never writes, and send staff here (through
   # Admin::ParticipantsController#guardian_portal_link) when it has nothing
   # live to show.
   def invite_url
-    token = generate_invite_token!
-    update!(invite_token_sent_at: Time.current) if invite_expired?
-
-    portal_url_for(token)
+    portal_url_for(live_invite_token!)
   end
 
   # The portal link, when there is one that works right now. nil when no token
@@ -101,6 +122,13 @@ class GuardianParticipantEvent < ApplicationRecord
 
   INVITE_VALIDITY = 7.days
 
+  # However steadily it is used, a link stops working this long after it was
+  # minted. A guardian who is still going gets a new one from the expired page.
+  INVITE_MAX_LIFETIME = 30.days
+
+  # See #renew_invite_token!.
+  INVITE_RENEWAL_GRACE = 1.hour
+
   # Bump at most hourly. The window is measured in days, so stamping every
   # request would buy no useful precision and add a write to each page load.
   INVITE_USE_TOUCH_INTERVAL = 1.hour
@@ -114,6 +142,9 @@ class GuardianParticipantEvent < ApplicationRecord
   def invite_expired?
     last_active_at = [ invite_token_sent_at, invite_last_used_at ].compact.max
     return true if last_active_at.nil?
+
+    issued_at = invite_token_issued_at || invite_token_sent_at
+    return true if issued_at && issued_at < INVITE_MAX_LIFETIME.ago
 
     last_active_at < INVITE_VALIDITY.ago
   end
@@ -133,6 +164,22 @@ class GuardianParticipantEvent < ApplicationRecord
     status == "completed"
   end
 
+  # The registrations whose portals a verified phone number opens. Participants
+  # and staff type a guardian's number in, so having it on file proves nothing:
+  # it counts for a registration once the guardian has saved it through that
+  # registration's own link, and never when it's the participant's number too.
+  scope :opened_by_phone, ->(phone) {
+    joins(:guardian, participant_event: :participant)
+      .where.not(phone_confirmed_at: nil)
+      .merge(Guardian.where(phone: phone))
+      .merge(Participant.where.not(phone: phone).or(Participant.where(phone: nil)))
+  }
+
+  # Whether other registrations (siblings, other events) use the same guardian row.
+  def guardian_shared?
+    self.class.where(guardian_id: guardian_id).where.not(id: id).exists?
+  end
+
   def self.find_by_invite_token!(token)
     digest = Digest::SHA256.hexdigest(token)
     # The guardian portal reads guardian, participant_event, participant, and
@@ -143,6 +190,14 @@ class GuardianParticipantEvent < ApplicationRecord
       .find_by!(invite_token_digest: digest)
     raise ActiveRecord::RecordNotFound, "Invite has expired" if record.invite_expired?
     record
+  end
+
+  # The registration an expired link was for. It opens nothing; it's only good
+  # for asking for a fresh link (GuardianFreshLinksController). nil for a link
+  # that still works, and for one that was replaced or revoked.
+  def self.find_by_expired_token(token)
+    record = find_by(invite_token_digest: Digest::SHA256.hexdigest(token.to_s))
+    record if record&.invite_expired? && (record.invite_token_sent_at || record.invite_last_used_at)
   end
 
   private

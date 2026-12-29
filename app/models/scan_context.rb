@@ -8,6 +8,8 @@ class ScanContext < ApplicationRecord
 
   event_local_times :starts_at, :ends_at, flag: :times_in_event_zone
   has_many :scans, dependent: :destroy
+  # A reader whose scan point is deleted waits until staff give it another.
+  has_many :readers, dependent: :nullify
   # The stay this is the arrival point for, if any: its numbers count only
   # people with a room in that stay.
   has_one :rooming_context, dependent: nil

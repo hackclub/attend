@@ -119,12 +119,15 @@ module Admin
     end
 
     def series_params
-      params.require(:event_series).permit(
+      permitted = params.require(:event_series).permit(
         :name, :slug, :description, :contact_email, :logo, :banner,
-        :registration_note, :address_note, :tshirt_note, :hide_privacy_notes, :hide_invitation_letter,
+        :registration_note, :address_note, :tshirt_note, :hide_privacy_notes, :hide_invitation_letter, :emails_paused,
         :github_linking, :itch_linking, :github_help_url, :itch_help_url,
         brand: BrandTheme::FIELDS
       )
+      # Global admins only, as on an event (Admin::EventsController#event_params).
+      permitted = permitted.except(:emails_paused) unless current_user.global_admin?
+      permitted
     end
   end
 end

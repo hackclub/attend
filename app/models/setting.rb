@@ -135,12 +135,15 @@ class Setting < ApplicationRecord
       get(INCIDENT_REPORTS_RESPONDER_USER_IDS).to_s.split(",").map(&:strip).reject(&:blank?)
     end
 
-    # The selected responder users (preserving any that are still global admins).
+    # The selected responders who can still open the reports they're told
+    # about: someone who loses incident report access stops getting the
+    # emails, Slack DMs and emergency calls too, without anyone having to
+    # edit this list.
     def incident_responders
       ids = incident_reports_responder_user_id_list
       return User.none if ids.empty?
 
-      User.where(id: ids)
+      User.with_incident_reports_access.where(id: ids)
     end
 
     # Recipient lists derived from responder profiles.
@@ -237,6 +240,19 @@ class Setting < ApplicationRecord
 
     def admin_help_slack_channel_id=(channel_id)
       set(ADMIN_HELP_SLACK_CHANNEL_ID, channel_id.to_s.strip)
+    end
+
+    # Every channel Attend itself posts to or keeps members in, including any
+    # that already holds incident reports. An event's participants must never
+    # be invited to one of these (Event#slack_channel_for_invites).
+    def internal_slack_channel_ids
+      [
+        admin_help_slack_channel_id, DEFAULT_ADMIN_HELP_SLACK_CHANNEL_ID,
+        org_support_slack_channel_id, DEFAULT_ORG_SUPPORT_SLACK_CHANNEL_ID,
+        SendIncidentToSlackJob::CONDUCT_CHANNEL_ID,
+        SendIncidentReportToSlackJob.channel_id,
+        *IncidentReport.where.not(slack_channel_id: nil).distinct.pluck(:slack_channel_id)
+      ].compact_blank.map { |id| id.strip.upcase }.uniq
     end
 
     # Counts from the last full sync, e.g. { "at" => ..., "added" => 3 }.

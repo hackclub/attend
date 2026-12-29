@@ -21,7 +21,7 @@ Almost every endpoint takes a bearer token:
 Authorization: Bearer <token>
 ```
 
-There are four kinds, and which one you hold decides what you can reach:
+There are six kinds, and which one you hold decides what you can reach:
 
 | Token | Sets a current user | Reach |
 | --- | --- | --- |
@@ -29,6 +29,8 @@ There are four kinds, and which one you hold decides what you can reach:
 | Global API token | Yes | Its owner's full access, or only the scopes it was issued with |
 | Series API key | No | Every event in one series, and creating new events in it |
 | Event API key | No | One event, and only the endpoints that don't need a user |
+| Registration token | The participant | One participant's own registration for one event, for 2 hours |
+| Reader token | The staff member the reader scans for | One check-in reader: its heartbeat, and check-in codes and recording scans for its own event |
 
 The **API reference** tab notes which tokens each endpoint accepts, and which
 scopes apply.
@@ -37,7 +39,9 @@ scopes apply.
 
 Mobile tokens come from `POST /session`. Series and event keys are issued from
 the Attend dashboard by someone who owns the series or administers the event.
-Global API tokens are issued by a superadmin.
+Global API tokens are issued by a superadmin. A reader token is handed to a
+check-in reader once, when a staff member approves the pairing code on its
+screen.
 
 ## Setting up an event end to end
 
@@ -73,6 +77,13 @@ curl -X POST https://attend.hackclub.com/api/v1/events/sunbeam-summer/setup/comp
 Participants are then invited with `POST /events/{id}/participants`, corrected
 with `PATCH /events/{id}/participants/{id}` (which also withdraws and reinstates
 them), and removed from the event with `DELETE` on the same path.
+
+## Running your own registration site
+
+An event can put its own site in front of registration: participants sign in
+with Hack Club Auth and fill in their details on a site you design, and Attend
+stores everything, emails guardians, hosts signing and tracks status. Start
+with [Build your own registration site](/whitelabel/overview).
 
 ## Rate limits and errors
 

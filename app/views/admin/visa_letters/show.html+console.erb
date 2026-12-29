@@ -18,7 +18,7 @@
               form: { class: "contents", data: { turbo_confirm: "Resend the visa letter to #{@application.email}?" } } %>
       <% end %>
       <% if @application.letter_pdf.attached? %>
-        <%= link_to "Download letter", letter_path.call(:letter), class: "cs-btn" %>
+        <%= link_to @application.letter_sent? ? "Download letter" : "Download withdrawn letter", letter_path.call(:letter), class: "cs-btn" %>
       <% end %>
     </div>
   </div>
@@ -102,7 +102,13 @@
         </div>
         <% if @application.rejected? %>
           <div class="col-span-full">
-            <dt class="cs-kv-label"><%= @application.hard_rejected? ? "Rejection Reason · Hard Reject (Permanent)" : "Rejection Reason · Soft Reject (Can Reapply)" %></dt>
+            <dt class="cs-kv-label">
+              <% if @application.letter_invalidated? %>
+                <%= @application.hard_rejected? ? "Letter Invalidated · Permanent" : "Letter Invalidated · Can Correct and Resubmit" %>
+              <% else %>
+                <%= @application.hard_rejected? ? "Rejection Reason · Hard Reject (Permanent)" : "Rejection Reason · Soft Reject (Can Reapply)" %>
+              <% end %>
+            </dt>
             <dd class="cs-kv-value whitespace-pre-line"><%= @application.rejection_reason %></dd>
           </div>
         <% end %>
@@ -133,7 +139,7 @@
       <div class="cs-container-header">
         <div>
           <h2 class="cs-h2">Review Application</h2>
-          <p class="cs-container-description">Generates the letter from the event's template and emails it to <%= @application.email %>. Check the name matches their passport first: it can't change once the letter is sent.</p>
+          <p class="cs-container-description">Generates the letter from the event's template and emails it to <%= @application.email %>. Check the name matches their passport first: once the letter is sent, fixing it means invalidating it and having them resubmit.</p>
         </div>
       </div>
       <div class="cs-container-body">
@@ -187,6 +193,45 @@
     </section>
   <% end %>
 
+  <% if @application.letter_sent? %>
+    <section class="cs-container">
+      <div class="cs-container-header">
+        <div>
+          <h2 class="cs-h2">Invalidate Letter</h2>
+          <p class="cs-container-description">For a letter with a mistake in it, or one that shouldn't have been issued. It stops being confirmed at visas.hackclub.com/verify, they can't download it again, and they're emailed the reason. To correct it, let them resubmit: their form reopens with their details, and approving it again issues a new letter under the same reference number.</p>
+        </div>
+      </div>
+      <%= form_with url: letter_path.call(:invalidate), method: :post do %>
+        <div class="cs-container-body space-y-5">
+          <%= cs_field id: "invalidation_reason", label: "Reason (required)", description: "Shown to the applicant in the email, e.g. \"Your name doesn't match your passport.\"" do |aria| %>
+            <%= text_area_tag :invalidation_reason, nil, rows: 3, class: "cs-input", **aria %>
+          <% end %>
+          <%= cs_field id: "invalidation_type", label: "Afterwards", group: true do %>
+            <div class="space-y-3">
+              <div class="cs-option">
+                <%= radio_button_tag :invalidation_type, "soft", true %>
+                <div>
+                  <%= label_tag :invalidation_type_soft, "Let them correct and resubmit", class: "cs-option-label" %>
+                  <p class="cs-option-description">Their application goes back to them to fix, then to review</p>
+                </div>
+              </div>
+              <div class="cs-option">
+                <%= radio_button_tag :invalidation_type, "hard", false %>
+                <div>
+                  <%= label_tag :invalidation_type_hard, "Withdraw it for good", class: "cs-option-label" %>
+                  <p class="cs-option-description">They can't apply again unless you invite them</p>
+                </div>
+              </div>
+            </div>
+          <% end %>
+          <div class="flex justify-end">
+            <%= button_tag "Invalidate Letter", class: "cs-btn cs-btn-full",
+                  data: { turbo_confirm: "Invalidate this letter? It will stop verifying, and #{@application.email} will be emailed." } %>
+          </div>
+        </div>
+      <% end %>
+    </section>
+  <% end %>
 
   <section class="cs-container">
     <div class="cs-container-header">

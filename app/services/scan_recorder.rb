@@ -9,6 +9,15 @@ class ScanRecorder
     end
   end
 
+  # The registration was withdrawn or rejected, so its ticket no longer counts.
+  # An old unsigned code names the person, not the registration, so it finds
+  # one of these for someone who is only still going to a different event.
+  class InactiveRegistration < StandardError
+    def self.for(participant_event)
+      new("This registration was #{participant_event.status}. Check with the event team before letting them in.")
+    end
+  end
+
   Result = Data.define(:scan, :outcome, :first_scanned_at, :deduplicated, :time_adjusted) do
     def first_scan_in_context?
       outcome == "scanned"
@@ -31,7 +40,9 @@ class ScanRecorder
 
   # `client_scanned_at` and `client_sent_at` are the device's own claims;
   # ScanTimestamp decides how far they are believed.
-  def initialize(participant_event:, user:, scan_context:, client_scan_id:, source:, client_scanned_at: nil, client_sent_at: nil)
+  # `reader` is the check-in reader the scan came from, if one made it; `user`
+  # is then the staff member answering for that reader.
+  def initialize(participant_event:, user:, scan_context:, client_scan_id:, source:, client_scanned_at: nil, client_sent_at: nil, reader: nil)
     @participant_event = participant_event
     @user = user
     @scan_context = scan_context
@@ -39,6 +50,7 @@ class ScanRecorder
     @source = source
     @client_scanned_at = client_scanned_at
     @client_sent_at = client_sent_at
+    @reader = reader
   end
 
   def call
@@ -46,12 +58,17 @@ class ScanRecorder
       existing_retry = retry_of_existing_scan
       return result_for(existing_retry) if existing_retry
 
+      # After the retry check: a scan recorded before they were withdrawn
+      # still answers its retries.
+      raise InactiveRegistration.for(participant_event) if participant_event.inactive?
+
       # Resolved under the lock, so scans sent without a device time are
       # ordered as they were recorded.
       timestamp = ScanTimestamp.resolve(client_scanned_at: client_scanned_at, client_sent_at: client_sent_at)
       earliest = earliest_scan
       scan = participant_event.scans.create!(
         user: user,
+        reader: reader,
         scan_context: scan_context,
         scanned_at: timestamp.scanned_at,
         client_scan_id: client_scan_id,
@@ -83,7 +100,7 @@ class ScanRecorder
 
   private
 
-  attr_reader :participant_event, :user, :scan_context, :client_scan_id, :source, :client_scanned_at, :client_sent_at
+  attr_reader :participant_event, :user, :scan_context, :client_scan_id, :source, :client_scanned_at, :client_sent_at, :reader
 
   def context_scans
     participant_event.scans.where(scan_context: scan_context)

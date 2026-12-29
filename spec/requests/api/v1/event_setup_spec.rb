@@ -111,6 +111,36 @@ RSpec.describe "Api::V1::EventSetup", type: :request do
     end
   end
 
+  describe "who may configure waivers" do
+    def staff_headers(role)
+      user_headers(create(:event_role_assignment, event: event, user: create(:user), role: role).user)
+    end
+
+    %w[limited safeguarding_lead read_only].each do |role|
+      it "refuses #{role} staff, as the web's waivers step does" do
+        event.update!(docuseal_waiver_template_id: "77")
+        expect(Docuseal::DefaultTemplateSetup).not_to receive(:new)
+
+        [ { mode: "manual", docuseal_waiver_template_id: "903" }, { mode: "manual", docuseal_waiver_template_id: "" }, { mode: "auto" } ].each do |params|
+          put "/api/v1/events/#{event.id}/setup/waivers", params: params, headers: staff_headers(role)
+
+          expect(response).to have_http_status(:forbidden)
+        end
+        expect(event.reload.docuseal_waiver_template_id).to eq("77")
+      end
+    end
+
+    it "lets ops and series members set the templates" do
+      [ staff_headers("ops"), user_headers(series_owner) ].each_with_index do |headers, index|
+        put "/api/v1/events/#{event.id}/setup/waivers",
+          params: { mode: "manual", docuseal_waiver_template_id: "90#{index}" }, headers: headers
+
+        expect(response).to have_http_status(:ok)
+        expect(event.reload.docuseal_waiver_template_id).to eq("90#{index}")
+      end
+    end
+  end
+
   describe "POST /api/v1/events/:event_id/setup/complete" do
     it "flips the event out of draft" do
       post "/api/v1/events/#{event.id}/setup/complete", headers: series_key_headers

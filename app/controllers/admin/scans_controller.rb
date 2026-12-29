@@ -7,6 +7,7 @@ module Admin
     CLIENT_SCAN_ID_FORMAT = /\A[A-Za-z0-9_-]{16,64}\z/
 
     before_action :require_event_selected
+    before_action :require_participant_access
     before_action :set_scan, only: [ :update ]
     before_action :require_global_admin, only: [ :update ]
 
@@ -41,13 +42,12 @@ module Admin
       end
 
       @recent_scans = all_scans
-        .includes(:user, :scan_context, :participant, participant_event: :participant)
+        .includes(:user, :reader, :scan_context, :participant, participant_event: :participant)
         .recent
         .limit(10)
 
       @top_staff_today = today_scans
-        .joins(:user)
-        .group("users.id", "users.name", "users.email")
+        .group(:user)
         .order(Arel.sql("COUNT(*) DESC"))
         .limit(5)
         .count
@@ -64,7 +64,7 @@ module Admin
       else
         Scan.for_event(current_event)
           .where(scanned_at: event_today)
-          .includes(:user, :scan_context, :participant, participant_event: :participant)
+          .includes(:user, :reader, :scan_context, :participant, participant_event: :participant)
           .recent
           .limit(50)
       end
@@ -183,6 +183,9 @@ module Admin
       rescue ScanRecorder::ClientScanIdConflict => error
         render json: { error: error.message }, status: :conflict
         return
+      rescue ScanRecorder::InactiveRegistration => error
+        render json: { error: error.message }, status: :unprocessable_entity
+        return
       end
 
       scan = result.scan
@@ -222,7 +225,7 @@ module Admin
         client_scan_id: scan.client_scan_id,
         deduplicated: result.deduplicated?,
         first_scan_in_context: first_scan_in_context,
-        scanned_by: scan.user.display_name_or_fallback,
+        scanned_by: helpers.worker_name(scan.user),
         scanned_at: scan.scanned_at.iso8601,
         # True when the device's time for the scan was out of bounds and the
         # server's was recorded instead.
@@ -266,7 +269,7 @@ module Admin
 
     def history
       @scans = Scan.for_event(current_event)
-        .includes(:user, :scan_context, :participant, participant_event: :participant)
+        .includes(:user, :reader, :scan_context, :participant, participant_event: :participant)
         .recent
 
       if params[:search].present?
@@ -338,6 +341,12 @@ module Admin
     # than the UTC one, which ends in the afternoon or evening at a US event.
     def event_today
       Time.current.in_time_zone(current_event.event_time_zone).all_day
+    end
+
+    # Every page here names people who are registered, which opening the event
+    # isn't enough for: read-only staff can do that.
+    def require_participant_access
+      authorize current_event, :view_participants?
     end
 
     def set_scan

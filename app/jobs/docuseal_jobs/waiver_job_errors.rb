@@ -42,6 +42,19 @@ module DocusealJobs
       mark_consent_failed!("template_not_configured: no #{kind.to_s.humanize(capitalize: false)} template is set for this event")
     end
 
+    def foreign_template?(template, consent)
+      Docuseal::DefaultTemplateSetup.made_for_another_event?(template, consent.participant_event.event)
+    end
+
+    def fail_foreign_template!(consent, template_id)
+      Rails.logger.error(
+        "[#{self.class.name}] DocuSeal template #{template_id} was made for another event " \
+        "(event #{consent.participant_event.event_id}); consent #{consent.id} marked failed"
+      )
+      mark_consent_failed!("template_from_another_event: DocuSeal template #{template_id} was made for another event",
+        template_id: template_id)
+    end
+
     def fail_missing_template!(consent, template_id)
       Rails.logger.error(
         "[#{self.class.name}] DocuSeal template #{template_id} not found on #{consent.docuseal_host.presence || 'the default host'} " \

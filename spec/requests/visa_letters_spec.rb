@@ -249,6 +249,22 @@ RSpec.describe "Asking for a visa letter", type: :request do
         expect(application.rejection_reason).to be_nil
       end
 
+      it "lets them correct a letter staff invalidated, prefilled with what they sent" do
+        application.update!(full_name: "Ada Exampel")
+        application.approve!(by: create(:user))
+        application.issue_letter!
+        application.invalidate_letter!(by: create(:user), reason: "The name doesn't match your passport.")
+
+        get visas_application_path(application)
+        expect(response.body).to include("Visa Letter Withdrawn", "Correct My Application")
+
+        get visas_apply_path(event.slug)
+        expect(response.body).to include("Why Your Letter Was Withdrawn", 'value="Ada Exampel"')
+
+        expect { apply }.not_to change(VisaLetterApplication, :count)
+        expect(application.reload).to have_attributes(status: "pending", full_name: "Ada Example")
+      end
+
       it "doesn't say the name they're correcting came from their Hack Club account" do
         application.update!(full_name: "Ada Exampel")
         application.reject!(by: create(:user), reason: "The name doesn't match your passport.")

@@ -216,4 +216,29 @@ RSpec.describe ScanRecorder do
 
     expect { record_scan }.to raise_error(ActiveRecord::RecordInvalid)
   end
+
+  %w[withdrawn rejected].each do |status|
+    it "refuses a #{status} registration" do
+      participant_event.update_columns(status: status)
+
+      expect { record_scan }.to raise_error(ScanRecorder::InactiveRegistration, /was #{status}/)
+      expect(participant_event.scans).to be_empty
+    end
+  end
+
+  it "still answers a retry of a scan recorded before they were withdrawn" do
+    first = record_scan
+    participant_event.update_columns(status: "withdrawn")
+
+    retried = described_class.call(
+      participant_event: participant_event,
+      user: user,
+      scan_context: scan_context,
+      client_scan_id: client_scan_id,
+      source: "qr"
+    )
+
+    expect(retried.scan).to eq(first.scan)
+    expect(retried.deduplicated?).to be(true)
+  end
 end

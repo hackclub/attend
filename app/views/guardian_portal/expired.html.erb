@@ -12,18 +12,27 @@
 
     <h1 class="portal-title text-2xl mb-3">This link has expired</h1>
     <p class="portal-body text-lg">
-      Guardian links stop working after 7 days. Nothing you filled in is lost — you just need a fresh
+      Guardian links stop working after 7 days without use. Nothing you filled in is lost — you just need a fresh
       way in.
     </p>
   </div>
 
   <%= portal_card tag: :section, class: "p-5 sm:p-6 mb-6" do %>
-    <h2 class="portal-heading text-base mb-1">Get back in now</h2>
+    <h2 class="portal-heading text-base mb-1">Get a fresh link</h2>
+    <p class="portal-hint text-sm mb-4">
+      We'll send a new link to the contact details we already hold for you.
+    </p>
+    <%= button_to "Send me a fresh link", guardian_portal_fresh_link_path(token: @token),
+          data: { turbo: false }, class: "portal-btn portal-btn-primary w-full sm:w-auto" %>
+  <% end %>
+
+  <%= portal_card tag: :section, class: "p-5 sm:p-6 mb-6" do %>
+    <h2 class="portal-heading text-base mb-1">Or get back in now</h2>
     <p class="portal-hint text-sm mb-4">
       Verify your email address or phone number and we'll reopen this portal straight away — no need to
       wait for another email.
     </p>
-    <%= portal_button "Find my portals", variant: :primary, href: guardian_portal_center_path, class: "w-full sm:w-auto" %>
+    <%= portal_button "Find my portals", variant: :secondary, href: guardian_portal_center_path, class: "w-full sm:w-auto" %>
   <% end %>
 
   <%= portal_card tag: :section, class: "p-5 sm:p-6 mb-6" do %>

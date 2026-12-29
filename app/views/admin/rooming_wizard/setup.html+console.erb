@@ -1,4 +1,5 @@
 <% content_for :title, "Rooming wizard: Room setup – Attend" %>
+<% sibling_groups = SiblingGroup.for_event(@event).preload(participants: :participant_events).order(:created_at).to_a %>
 <% estimated_rooms = (@participant_stats[:total].to_f / (@rooming_plan.room_capacity || 2)).ceil %>
 
 <%= render layout: "wizard", locals: {
@@ -243,7 +244,7 @@
         <% end %>
 
         <div id="sibling_groups_list">
-          <% SiblingGroup.includes(:participants).joins(participants: :participant_events).where(participant_events: { event_id: @event.id }).distinct.each do |group| %>
+          <% sibling_groups.each do |group| %>
             <%= render partial: "admin/sibling_groups/sibling_group", locals: { sibling_group: group } %>
           <% end %>
         </div>
@@ -278,7 +279,7 @@
                 <input type="checkbox" name="participant_ids[]" value="<%= participant.id %>" data-sibling-participant aria-describedby="sibling-group-participants-description">
                 <span class="cs-option-label">
                   <%= participant.full_name %>
-                  <% if participant.sibling_groups.any? %>
+                  <% if participant.sibling_groups.intersect?(sibling_groups) %>
                     <span class="cs-muted">(already in a group)</span>
                   <% end %>
                 </span>

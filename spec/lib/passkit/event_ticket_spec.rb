@@ -5,16 +5,17 @@ RSpec.describe Passkit::EventTicket do
   let(:event) { participant_event.event }
   let(:pass) { described_class.new(participant_event) }
   let(:tmp_path) { Dir.mktmpdir }
+  # A cache of this example's own: the real one (tmp/passkit_images) is shared
+  # with every other process of a parallel run, which must not be emptied
+  # under them.
+  let(:image_cache) { Pathname(Dir.mktmpdir) }
+
+  before { stub_const("Passkit::EventTicket::IMAGE_CACHE", image_cache) }
 
   after do
     FileUtils.remove_entry(tmp_path)
-    FileUtils.rm_rf(described_class::IMAGE_CACHE)
+    FileUtils.remove_entry(image_cache)
   end
-
-  # Smallest valid PNG (1x1 transparent pixel)
-  ONE_PIXEL_PNG = Base64.decode64(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
-  ).freeze
 
   describe "#add_other_files" do
     it "does nothing when the event has no banner" do

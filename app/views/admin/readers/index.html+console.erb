@@ -1,0 +1,104 @@
+<% content_for :title, "Readers – #{current_event.name} – Attend" %>
+<% content_for :breadcrumbs, cs_event_breadcrumbs([ "Check-ins", admin_event_scans_path(current_event) ], [ "Readers", nil ]) %>
+
+<div class="cs-header">
+  <div class="cs-header-text">
+    <h1 class="cs-h1">Readers <span class="cs-counter">(<%= @readers.size %>)</span></h1>
+    <p class="cs-description">Self-service check-in readers paired to <%= current_event.name %>. Each takes its scan point and settings from here.</p>
+  </div>
+  <div class="cs-actions">
+    <%= link_to "Pair a reader", pair_reader_path, class: "cs-btn cs-btn-primary" %>
+  </div>
+</div>
+
+<div class="cs-stack">
+  <% suspended = @readers.select(&:suspended?) %>
+  <% if suspended.any? %>
+    <%= cs_alert :warning, title: "#{suspended.map(&:name).to_sentence} #{suspended.one? ? "has" : "have"} stopped scanning" do %>
+      <p>A reader records its scans under the staff member who paired it, and stops when that person can no longer change this event. Take it over to record its scans under your name.</p>
+    <% end %>
+  <% end %>
+
+  <section class="cs-container">
+    <div class="cs-container-header cs-container-header-divided">
+      <h2 class="cs-h2">Paired readers</h2>
+    </div>
+    <% if @readers.any? %>
+      <div class="cs-table-wrap">
+        <table class="cs-table">
+          <thead>
+            <tr>
+              <th scope="col">Name</th>
+              <th scope="col">Scan point</th>
+              <th scope="col">Status</th>
+              <th scope="col">Last seen</th>
+              <th scope="col">Firmware</th>
+              <th scope="col" class="text-right">Queued scans</th>
+              <th scope="col"><span class="sr-only">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <% @readers.each do |reader| %>
+              <tr>
+                <td>
+                  <span class="whitespace-nowrap font-bold"><%= reader.name %></span>
+                  <div class="cs-small cs-muted"><%= [ reader.hardware, reader.serial ].compact_blank.join(" · ").presence || "No serial reported" %></div>
+                </td>
+                <td class="whitespace-nowrap">
+                  <% if reader.scan_context %>
+                    <%= reader.scan_context.name %>
+                  <% else %>
+                    <%= cs_status :warning, "None: its scan point was deleted" %>
+                  <% end %>
+                </td>
+                <td class="whitespace-nowrap">
+                  <% if reader.suspended? %>
+                    <%= cs_status :warning, "Suspended" %>
+                  <% elsif reader.last_seen_at.nil? %>
+                    <%= cs_status :pending, "Not reported in yet" %>
+                  <% elsif reader.online? %>
+                    <%= cs_status :success, "Online" %>
+                    <% if reader.nfc_state.present? && reader.nfc_state != "ready" %>
+                      <div class="cs-small cs-muted">NFC <%= reader.nfc_state %></div>
+                    <% end %>
+                  <% else %>
+                    <%= cs_status :stopped, "Offline" %>
+                  <% end %>
+                </td>
+                <td class="whitespace-nowrap">
+                  <%= reader.last_seen_at ? cs_relative_time(reader.last_seen_at) : tag.span("—", class: "cs-muted") %>
+                </td>
+                <td class="whitespace-nowrap"><%= reader.firmware_version.presence || tag.span("—", class: "cs-muted") %></td>
+                <td class="whitespace-nowrap tabular-nums text-right">
+                  <% if reader.queued_scans? %>
+                    <%= cs_badge(reader.queued_scans.to_s, "blue") %>
+                  <% else %>
+                    <%= reader.queued_scans || tag.span("—", class: "cs-muted") %>
+                  <% end %>
+                </td>
+                <td class="whitespace-nowrap">
+                  <div class="flex items-center justify-end gap-1">
+                    <% if reader.suspended? %>
+                      <%= button_to "Take over", take_over_admin_event_reader_path(current_event, reader), method: :post, class: "cs-btn cs-btn-link" %>
+                    <% end %>
+                    <%= link_to "Edit", edit_admin_event_reader_path(current_event, reader), class: "cs-btn cs-btn-link" %>
+                    <%= button_to "Unpair", admin_event_reader_path(current_event, reader), method: :delete, class: "cs-btn cs-btn-link",
+                          form: { data: { turbo_confirm: reader_unpair_confirmation(reader) } } %>
+                  </div>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+    <% else %>
+      <div class="cs-empty">
+        <p class="cs-empty-title">No readers paired</p>
+        <p>Turn a reader on, then scan the QR code on its screen with your phone, or type its code.</p>
+        <div class="cs-actions">
+          <%= link_to "Pair a reader", pair_reader_path, class: "cs-btn" %>
+        </div>
+      </div>
+    <% end %>
+  </section>
+</div>

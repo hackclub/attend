@@ -61,14 +61,21 @@ class ApplicationToolbox < Toolchest::Toolbox
 
   def anonymized? = mcp_connection&.anonymize? || false
 
-  # Whether this account may see participants' exact dates of birth, addresses,
-  # and phone numbers. Participants here aren't scoped to one event, so a
-  # PII-restricted role on one event doesn't hide anything for someone who is
-  # ops elsewhere.
-  def view_pii?
-    return @view_pii if defined?(@view_pii)
+  # Whether this account may see the exact date of birth, address and phone
+  # numbers behind one registration. The role held on its event decides, as it
+  # does in the admin and the API.
+  def view_registration_pii?(participant_event)
+    current_user&.can_view_participant_pii?(participant_event.event) || false
+  end
 
-    @view_pii = current_user&.can_view_participant_pii? || false
+  # The same for a participant, who has no event of their own: one of the
+  # registrations this call can see has to allow it. A role on an event they
+  # aren't registered for counts for nothing.
+  def view_participant_pii?(participant)
+    return true if global_admin?
+
+    participant.participant_events.where(event_id: participant_viewer_events.select(:id)).includes(:event)
+      .any? { |registration| view_registration_pii?(registration) }
   end
 
   # nil means "no connection-level restriction" — every event the user can reach.
@@ -78,10 +85,11 @@ class ApplicationToolbox < Toolchest::Toolbox
     @permitted_event_ids = mcp_connection&.permitted_event_ids
   end
 
-  # The events this call may touch: the user's own access, narrowed by whatever
-  # the connection was scoped to.
-  def accessible_events
-    scope = global_admin? ? Event.all : current_user.assigned_events
+  # The events whose participants this call may look at: the user's own (see
+  # User#participant_viewer_events, which leaves read-only staff out), narrowed
+  # by whatever the connection was scoped to.
+  def participant_viewer_events
+    scope = current_user.participant_viewer_events
     permitted_event_ids ? scope.where(id: permitted_event_ids) : scope
   end
 
@@ -212,19 +220,38 @@ class ApplicationToolbox < Toolchest::Toolbox
     names.presence || [ "no events" ]
   end
 
+  # One page of an ordered scope, from a tool's limit and offset params, plus the
+  # paging keys to merge into its response. A client passes next_offset back as
+  # offset until it comes back nil. The id breaks ties, so rows that share a
+  # timestamp don't repeat or go missing between pages.
+  def paginate(scope, max:)
+    limit = (params[:limit].presence || declared_default(:limit) || max).to_i.clamp(1, max)
+    offset = [ params[:offset].to_i, 0 ].max
+    total = scope.count
+    records = scope.order(scope.klass.arel_table[:id].asc).limit(limit).offset(offset).to_a
+    next_offset = offset + records.size
+    [ records, { total: total, offset: offset, next_offset: (next_offset if records.any? && next_offset < total) } ]
+  end
+
+  # A param's declared default. Toolchest only advertises it in the schema, so a
+  # call that leaves the param out arrives without it.
+  def declared_default(name)
+    param = @_tool_definition&.params&.find { |definition| definition.name.to_sym == name }
+    param.default if param&.has_default?
+  end
+
   # Who is acting, for app/operations. One per tool call: it remembers what
   # operations audited, and audit_write! stands down when they have.
   #
   # Authorization goes back through #authorize! so the connection's event
-  # allowlist is checked alongside Pundit, and PII access is judged the way
-  # #view_pii? judges it (a role on any event), not per event.
+  # allowlist is checked alongside Pundit. PII access is judged by the role on
+  # Current.event, so a tool sets that before asking for this.
   def operation_context
     @operation_context ||= Operation::Context.new(
       surface: :mcp,
       user: current_user,
       event: Current.event,
       anonymized: anonymized?,
-      pii_scope: :any,
       authorizer: ->(record, query) { authorize!(record, query) },
       metadata: mcp_audit_metadata
     )

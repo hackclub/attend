@@ -103,7 +103,7 @@
               <ul class="space-y-1">
                 <% @incident_report.attachments.each do |attachment| %>
                   <li>
-                    <%= link_to rails_blob_path(attachment, disposition: "attachment"), class: "cs-link" do %>
+                    <%= link_to admin_incident_report_attachment_path(@incident_report, attachment), class: "cs-link" do %>
                       <%= attachment.filename %>
                     <% end %>
                     <span class="cs-small cs-muted">(<%= number_to_human_size(attachment.byte_size) %>)</span>
@@ -207,7 +207,7 @@
                     <ul class="mt-2 space-y-1 text-sm">
                       <% comment.attachments.each do |attachment| %>
                         <li>
-                          <%= link_to rails_blob_path(attachment, disposition: "attachment"), class: "cs-link" do %>
+                          <%= link_to admin_incident_report_attachment_path(@incident_report, attachment), class: "cs-link" do %>
                             <%= attachment.filename %>
                           <% end %>
                           <span class="cs-small cs-muted">(<%= number_to_human_size(attachment.byte_size) %>)</span>

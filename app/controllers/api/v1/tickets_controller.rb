@@ -8,6 +8,9 @@ module Api
     # current_user.participant.participant_events, so a user can only ever see
     # their own tickets.
     class TicketsController < BaseController
+      include RefusesBannedUsers
+
+      before_action :refuse_banned_user
       before_action :require_participant!
       before_action :set_ticket, only: [ :show, :google_wallet ]
 
@@ -26,6 +29,10 @@ module Api
       # Google Wallet save URL generation hits Google's Walletobjects API, so it
       # is kept on-tap rather than computed for every ticket in the index.
       def google_wallet
+        unless @ticket.confirmed?
+          return render json: { error: "This ticket is available once the registration is complete" }, status: :forbidden
+        end
+
         url = ::GoogleWallet::EventTicket.new(@ticket).save_url
         render json: { url: url }
       rescue StandardError => e
@@ -82,16 +89,16 @@ module Api
           checked_in: participant_event.checked_in?,
           attendee_name: participant.display_name,
           # QR payload the scanner reads (same value the website encodes).
-          qr_payload: CheckinCode.for(participant_event),
+          qr_payload: (CheckinCode.for(participant_event) if confirmed),
           short_code: participant.id.split("-").first.upcase,
-          apple_wallet_url: apple_wallet_url(participant_event),
+          apple_wallet_url: (apple_wallet_url(participant_event) if confirmed),
           onboarding_url: onboarding_url_for(event),
           event: event_json(event)
         }
 
         if detailed
-          json[:can_download_ticket] = true
-          json[:can_download_excuse_letter] = true
+          json[:can_download_ticket] = confirmed
+          json[:can_download_excuse_letter] = confirmed
           json[:travel_inbound] = travel_json(participant_event.travel_inbound)
           json[:messages] = messages_json(participant_event)
         end

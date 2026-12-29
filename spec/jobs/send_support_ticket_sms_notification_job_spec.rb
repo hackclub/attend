@@ -2,7 +2,7 @@ require "rails_helper"
 
 RSpec.describe SendSupportTicketSmsNotificationJob do
   let(:twilio) { instance_double(TwilioService) }
-  let(:assignee) { User.create!(email: "assignee-sms@example.com", name: "Assignee", phone_number: "+14155550190") }
+  let(:assignee) { User.create!(email: "assignee-sms@example.com", name: "Assignee", phone_number: "+14155550190", global_role: "global_admin") }
   let(:ticket) { Ticket.create!(channel: "whatsapp", phone_number: "+14155550111", status: "open") }
   let(:message) do
     TicketMessage.create!(ticket: ticket, direction: "inbound", channel: "whatsapp", body: "Help please", sent_at: Time.current)
@@ -47,6 +47,14 @@ RSpec.describe SendSupportTicketSmsNotificationJob do
       described_class.perform_now(message.id, "assigned_reply")
 
       expect(twilio).to have_received(:send_message).with(hash_including(to: "+14155550190", sms_body: a_string_including("new reply"), source: "Staff notifications"))
+    end
+
+    it "skips an assignee who can no longer open the ticket" do
+      assignee.update!(global_role: "no_role")
+
+      described_class.perform_now(message.id, "assigned_reply")
+
+      expect(twilio).not_to have_received(:send_message)
     end
 
     it "skips when the assignee has no phone" do

@@ -21,7 +21,7 @@ module Api
       before_action :require_user!
 
       def index
-        events = if current_user.global_admin?
+        events = if current_user.global_admin? || current_user.global_read_only?
           Event.all
         else
           current_user.assigned_events
@@ -59,9 +59,19 @@ module Api
           can_view_participants: can_view_participants?(event),
           can_view_sensitive_data: can_view_sensitive_data?(event),
           can_view_incidents: can_view_incidents?(event),
+          # Check-in readers (Api::V1::ReadersController). Every caller the
+          # event is listed for may list its readers; these say what else
+          # they may do. A server that doesn't manage readers sends neither.
+          can_manage_readers: can_manage_readers?(event),
+          can_show_freedom_waiver_on_readers: can_show_freedom_waiver_on_readers?(event),
           # Whether the event runs travel at all, so a client can hide travel
           # screens for events that never collect it.
-          travel_enabled: event.travel_enabled?
+          travel_enabled: event.travel_enabled?,
+          # Likewise for groups and freedom waivers: at an event without
+          # them, a reader's show_group and show_freedom_waiver settings do
+          # nothing. Neither says anything about a person.
+          groups_enabled: event.groups_enabled?,
+          freedom_waivers_enabled: event.freedom_waivers_enabled?
         }
       end
 
@@ -100,6 +110,26 @@ module Api
         roles_for(event).include?("safeguarding_lead")
       end
 
+      # Mirrors User#can_change_event?, the rule for pairing, changing and
+      # unpairing a reader: any role but read-only.
+      def can_manage_readers?(event)
+        return true if current_user.global_admin?
+        return true if series_member?(event)
+
+        roles_for(event).any? { |role| role != "read_only" }
+      end
+
+      # Mirrors Reader.may_show_freedom_waiver?: whoever may see who holds a
+      # freedom waiver (SafeguardingInfoPolicy#show_full_details?), which is
+      # safeguarding leads and global admins. The same people as
+      # can_view_sensitive_data today, kept apart so neither has to follow
+      # the other.
+      def can_show_freedom_waiver_on_readers?(event)
+        return true if current_user.global_admin?
+
+        roles_for(event).include?("safeguarding_lead")
+      end
+
       # Mirrors IncidentPolicy#has_any_role?: a role on the event itself.
       # Series membership alone doesn't open the incident log.
       def can_view_incidents?(event)
@@ -112,8 +142,10 @@ module Api
         event.event_series_id.present? && member_series_ids.include?(event.event_series_id)
       end
 
+      # Global read-only staff hold read_only on every event (User#event_roles_for).
       def roles_for(event)
-        roles_by_event_id.fetch(event.id, [])
+        roles = roles_by_event_id.fetch(event.id, [])
+        current_user.global_read_only? ? roles | [ "read_only" ] : roles
       end
 
       def roles_by_event_id

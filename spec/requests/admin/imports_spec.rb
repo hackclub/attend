@@ -75,10 +75,24 @@ RSpec.describe "Admin CSV import", type: :request do
     expect(CGI.unescapeHTML(response.body)).to include("CSV UTF-8")
   end
 
+  it "previews someone Attend already knows like anyone else" do
+    create(:participant, email: "known@example.com", date_of_birth: 30.years.ago)
+
+    upload("Email,First Name,Last Name\nknown@example.com,,\n")
+    follow_redirect!
+    expect(controller.instance_variable_get(:@skipped_rows).sole[:reason]).to eq("Missing first name and last name")
+
+    upload("Email,First Name,Last Name\nknown@example.com,Kit,Known\n")
+    follow_redirect!
+    expect(controller.instance_variable_get(:@valid_rows).pluck(:email)).to eq([ "known@example.com" ])
+  end
+
   it "previews the rows the job would reject, with the reason" do
     create(:participant_event, participant: create(:participant, email: "registered@example.com"), event: event)
+    create(:participant, email: "registered@example.com")
     create(:ban, email: "banned@example.com")
-    create(:guardian, email: "known-parent@example.com")
+    create(:guardian_participant_event, guardian: create(:guardian, email: "known-parent@example.com"),
+      participant_event: create(:participant_event, event: event))
 
     upload("Email,First Name,Last Name,Birthday,Parent Email,Parent First Name,Parent Last Name,Emergency Contact First Name,Emergency Contact Phone\n" \
            "registered@example.com,Re,Gistered,,,,,,\n" \
@@ -105,5 +119,20 @@ RSpec.describe "Admin CSV import", type: :request do
       "self@example.com" => "Same email as row 10"
     )
     expect(controller.instance_variable_get(:@valid_rows).pluck(:email)).to eq([ "known@example.com", "self@example.com" ])
+  end
+
+  it "cancels an import that hasn't started, and leaves one that has alone" do
+    upload("Email,First Name,Last Name\nada@example.com,Ada,Lovelace\n")
+    waiting = last_batch
+    delete cancel_admin_event_import_path(event.slug, waiting)
+    expect(ImportBatch.exists?(waiting.id)).to be(false)
+
+    upload("Email,First Name,Last Name\nada@example.com,Ada,Lovelace\n")
+    running = last_batch
+    running.update!(status: :importing)
+    delete cancel_admin_event_import_path(event.slug, running)
+
+    expect(response).to redirect_to(progress_admin_event_import_path(event.slug, running))
+    expect(running.reload.rows_data.pluck("email")).to eq([ "ada@example.com" ])
   end
 end

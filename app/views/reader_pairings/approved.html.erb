@@ -1,0 +1,27 @@
+<% content_for :title, "Reader paired – Attend" %>
+
+<div class="w-full max-w-lg mx-auto">
+  <div class="mb-6">
+    <h1 class="portal-title text-2xl mb-3"><%= @reader.name %> is paired</h1>
+    <p class="portal-body text-lg">
+      It will pick this up in a few seconds and start scanning for <strong><%= @event.name %></strong><% if @reader.scan_context %> at <strong><%= @reader.scan_context.name %></strong><% end %>.
+    </p>
+  </div>
+
+  <div class="portal-note portal-note-info mb-6">
+    <svg class="portal-note-icon" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" aria-hidden="true">
+      <path stroke-linecap="round" stroke-linejoin="round" d="M11.25 11.25l.041-.02a.75.75 0 0 1 1.063.852l-.708 2.836a.75.75 0 0 0 1.063.852l.041-.021M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9-3.75h.008v.008H12V8.25Z"/>
+    </svg>
+    <p class="portal-body text-sm">
+      Its scans are recorded under your name. If you leave the event's team, the reader stops scanning
+      until another staff member takes it over.
+    </p>
+  </div>
+
+  <div class="flex flex-col sm:flex-row gap-3">
+    <% if current_user.admin? %>
+      <%= link_to "Manage readers", admin_event_readers_path(@event), class: "portal-btn portal-btn-primary w-full sm:w-auto" %>
+    <% end %>
+    <%= link_to "Pair another reader", pair_reader_path, class: "portal-btn portal-btn-secondary w-full sm:w-auto" %>
+  </div>
+</div>

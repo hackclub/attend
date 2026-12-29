@@ -33,7 +33,7 @@ module Support
         **@attributes
       )
 
-      materialize_into_open_ticket(log)
+      materialize_into_open_ticket(log) unless log.kept_from_support?
 
       log
     end

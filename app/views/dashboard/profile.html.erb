@@ -69,6 +69,12 @@
           Connections
         </a>
       <% end %>
+      <a href="#sessions" class="flex shrink-0 items-center gap-2.5 rounded-lg px-3 py-1.5 text-sm font-medium text-(--text) hover:bg-(--bg-elev-2) hover:text-(--text-strong) transition-colors">
+        <svg class="size-4 text-(--text-muted)" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/>
+        </svg>
+        Sessions
+      </a>
       <a href="#appearance" class="flex shrink-0 items-center gap-2.5 rounded-lg px-3 py-1.5 text-sm font-medium text-(--text) hover:bg-(--bg-elev-2) hover:text-(--text-strong) transition-colors">
         <svg class="size-4 text-(--text-muted)" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21a4 4 0 01-4-4V5a2 2 0 012-2h4a2 2 0 012 2v12a4 4 0 01-4 4zm0 0h12a2 2 0 002-2v-4a2 2 0 00-2-2h-2.343M11 7.343l1.657-1.657a2 2 0 012.828 0l2.829 2.829a2 2 0 010 2.828l-8.486 8.485M7 17h.01"/>
@@ -157,7 +163,7 @@
                 <% else %>
                   <% slack_url = slack_oauth_url_for_user(current_user) %>
                   <% if slack_url %>
-                    <%= link_to slack_url, class: "inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#4A154B] text-white text-sm font-semibold rounded-lg hover:bg-[#3e1240] transition-colors" do %>
+                    <%= link_to slack_url, data: { turbo: false }, class: "inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#4A154B] text-white text-sm font-semibold rounded-lg hover:bg-[#3e1240] transition-colors" do %>
                       <svg class="size-4" viewBox="0 0 24 24" fill="currentColor"><path d="M5.042 15.165a2.528 2.528 0 0 1-2.52 2.523A2.528 2.528 0 0 1 0 15.165a2.527 2.527 0 0 1 2.522-2.52h2.52v2.52zM6.313 15.165a2.527 2.527 0 0 1 2.521-2.52 2.527 2.527 0 0 1 2.521 2.52v6.313A2.528 2.528 0 0 1 8.834 24a2.528 2.528 0 0 1-2.521-2.522v-6.313zM8.834 5.042a2.528 2.528 0 0 1-2.521-2.52A2.528 2.528 0 0 1 8.834 0a2.528 2.528 0 0 1 2.521 2.522v2.52H8.834zM8.834 6.313a2.528 2.528 0 0 1 2.521 2.521 2.528 2.528 0 0 1-2.521 2.521H2.522A2.528 2.528 0 0 1 0 8.834a2.528 2.528 0 0 1 2.522-2.521h6.312zM18.956 8.834a2.528 2.528 0 0 1 2.522-2.521A2.528 2.528 0 0 1 24 8.834a2.528 2.528 0 0 1-2.522 2.521h-2.522V8.834zM17.688 8.834a2.528 2.528 0 0 1-2.523 2.521 2.527 2.527 0 0 1-2.52-2.521V2.522A2.527 2.527 0 0 1 15.165 0a2.528 2.528 0 0 1 2.523 2.522v6.312zM15.165 18.956a2.528 2.528 0 0 1 2.523 2.522A2.528 2.528 0 0 1 15.165 24a2.527 2.527 0 0 1-2.52-2.522v-2.522h2.52zM15.165 17.688a2.527 2.527 0 0 1-2.52-2.523 2.526 2.526 0 0 1 2.52-2.52h6.313A2.527 2.527 0 0 1 24 15.165a2.528 2.528 0 0 1-2.522 2.523h-6.313z"/></svg>
                       Connect Slack
                     <% end %>
@@ -175,9 +181,17 @@
       <section id="public-profile" class="scroll-mt-8">
         <h2 class="border-b border-(--border-soft) pb-3 text-xl font-semibold text-(--text-strong)">Public profile</h2>
         <p class="mt-3 text-sm text-(--text-muted)">
-          Optionally share a public page with your name and the Hack Club events you've been to.
+          Optionally share a public page with the Hack Club events you've been to.
           It's off by default, only shows events you checked in at after they've ended, and is hidden from search engines.
         </p>
+        <p class="mt-3 text-sm text-(--text-muted)">When it's on, anyone with the link sees:</p>
+        <ul class="mt-1 list-disc pl-5 text-sm text-(--text-muted) space-y-0.5">
+          <li>the name you choose below, never your legal name unless you type it in</li>
+          <li>your pronouns, if you tick "Show my pronouns"</li>
+          <li>your bio, location and links, if you fill them in</li>
+          <li>your photo, if you tick "Show my photo"</li>
+          <li>the past events ticked below, including ones you staffed<% if @participant.hca_verified? %>, and that you're verified with Hack Club<% end %></li>
+        </ul>
         <div class="mt-4 overflow-hidden rounded-2xl border border-(--border-card) bg-(--bg-elev)">
           <%= form_with model: @participant, url: dashboard_public_profile_path, method: :patch, class: "px-6 py-5 space-y-5" do |f| %>
             <label class="flex items-start gap-3 cursor-pointer">
@@ -196,12 +210,24 @@
             <% end %>
 
             <div>
+              <%= f.label :public_profile_name, "Name to show", class: "block text-sm font-medium text-(--text-strong) mb-1" %>
+              <%= f.text_field :public_profile_name, maxlength: 100, placeholder: @participant.preferred_name.presence, class: "w-full rounded-lg border border-(--border-card) bg-(--bg-app) px-3 py-2 text-sm text-(--text-strong) focus:outline-none focus:ring-2 focus:ring-[#ec3750]/40" %>
+              <p class="text-xs text-(--text-faint) mt-1">
+                <% if @participant.preferred_name.present? %>
+                  Leave blank to show your preferred name, <%= @participant.preferred_name %>.
+                <% else %>
+                  Needed to make your profile public. A first name or nickname is fine.
+                <% end %>
+              </p>
+            </div>
+
+            <div>
               <%= f.label :public_profile_slug, "Profile URL", class: "block text-sm font-medium text-(--text-strong) mb-1" %>
               <div class="flex items-center gap-1">
                 <span class="text-sm text-(--text-muted) whitespace-nowrap"><%= request.host_with_port %>/p/</span>
                 <%= f.text_field :public_profile_slug, placeholder: "your-name", class: "w-full rounded-lg border border-(--border-card) bg-(--bg-app) px-3 py-2 text-sm text-(--text-strong) focus:outline-none focus:ring-2 focus:ring-[#ec3750]/40" %>
               </div>
-              <p class="text-xs text-(--text-faint) mt-1">Lowercase letters, numbers, and hyphens. Leave blank to generate one from your name.</p>
+              <p class="text-xs text-(--text-faint) mt-1">Lowercase letters, numbers, and hyphens. Leave blank to generate one from the name you show.</p>
             </div>
 
             <div>
@@ -241,6 +267,14 @@
             </div>
 
             <label class="flex items-start gap-3 cursor-pointer">
+              <%= f.check_box :public_profile_show_pronouns, class: "mt-0.5 size-4 rounded border-(--border-card) accent-[#ec3750]" %>
+              <span>
+                <span class="block text-sm font-medium text-(--text-strong)">Show my pronouns</span>
+                <span class="block text-sm text-(--text-muted)"><% if @participant.pronouns.present? %>Display <%= @participant.pronouns %>, from your registration, next to your name.<% else %>Display the pronouns from your registration, if you add them.<% end %></span>
+              </span>
+            </label>
+
+            <label class="flex items-start gap-3 cursor-pointer">
               <%= f.check_box :public_profile_show_photo, class: "mt-0.5 size-4 rounded border-(--border-card) accent-[#ec3750]" %>
               <span>
                 <span class="block text-sm font-medium text-(--text-strong)">Show my photo</span>
@@ -257,7 +291,7 @@
                     <div class="absolute inset-0 flex items-center justify-center text-(--text-muted) text-lg font-semibold" aria-hidden="true">
                       <%= @participant.display_name.to_s.first&.upcase %>
                     </div>
-                    <%= image_tag current_photo, alt: "", class: "absolute inset-0 size-full object-cover" %>
+                    <%= image_tag (current_photo == @participant.public_profile_photo ? dashboard_public_profile_photo_path : current_photo), alt: "", class: "absolute inset-0 size-full object-cover" %>
                   </div>
                 <% end %>
                 <div class="min-w-0">
@@ -377,12 +411,8 @@
           <% else %>
             <div class="px-6 py-5">
               <p class="text-sm text-(--text)">
-                Badge links are keyed to your Slack account, and Attend doesn't have a Slack ID for you yet.
-                <% if @participant %>
-                  Connect Slack under <a href="#account" class="font-medium text-(--text-link) hover:underline">Account</a> and this section will fill in.
-                <% else %>
-                  Sign in again once your <a href="https://auth.hackclub.com" target="_blank" rel="noopener noreferrer" class="font-medium text-(--text-link) hover:underline">Hack Club Auth</a> account is linked to Slack, and this section will fill in.
-                <% end %>
+                Badge links are keyed to your Slack account, and your Hack Club account isn't linked to one yet.
+                Sign in again once your <a href="https://auth.hackclub.com" target="_blank" rel="noopener noreferrer" class="font-medium text-(--text-link) hover:underline">Hack Club Auth</a> account is linked to Slack, and this section will fill in.
               </p>
             </div>
           <% end %>
@@ -648,6 +678,21 @@
         <% end %>
       </section>
       <% end %>
+
+      <!-- Sessions -->
+      <section id="sessions" class="scroll-mt-8">
+        <h2 class="border-b border-(--border-soft) pb-3 text-xl font-semibold text-(--text-strong)">Sessions</h2>
+        <div class="mt-4 flex flex-col gap-3 rounded-2xl border border-(--border-card) bg-(--bg-elev) px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
+          <p class="text-sm text-(--text-muted)">
+            Lost a phone, or left yourself signed in somewhere? This signs you out of Attend on every browser
+            and phone, this one included<%= ", and disconnects apps connected through MCP" if @show_mcp_connections %>.
+          </p>
+          <%= button_to "Sign out everywhere", dashboard_sessions_path,
+                method: :delete,
+                form: { data: { turbo_confirm: "Sign out of Attend everywhere?" } },
+                class: "shrink-0 cursor-pointer rounded-lg border border-(--border-card) px-4 py-2 text-sm font-medium text-(--text) hover:bg-(--bg-elev-2) transition-colors" %>
+        </div>
+      </section>
 
       <!-- Appearance -->
       <section id="appearance" class="scroll-mt-8">

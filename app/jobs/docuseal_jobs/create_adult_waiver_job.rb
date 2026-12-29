@@ -19,6 +19,8 @@ module DocusealJobs
       return fail_unconfigured_template!(consent, :adult_waiver) if template_id.blank?
 
       template = client.get_template(template_id)
+      return fail_foreign_template!(consent, template_id) if foreign_template?(template, consent)
+
       submitter_roles = template["submitters"]&.map { |s| s["name"] } || []
       template_fields = template["fields"]&.map { |f| f["name"] } || []
 

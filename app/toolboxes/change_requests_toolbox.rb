@@ -1,4 +1,6 @@
 class ChangeRequestsToolbox < ApplicationToolbox
+  include ToolInput
+
   # Registration change requests: what participants file from their dashboard
   # when they need a guardian replaced, their signed identity (legal name, date
   # of birth) corrected, or support. Staff review them on the admin change
@@ -12,10 +14,12 @@ class ChangeRequestsToolbox < ApplicationToolbox
     param :status, :string, "Filter by status", enum: %w[pending approved follow_up_needed dismissed], optional: true
     param :participant_event_id, :string, "Only requests for this registration", optional: true
     param :limit, :integer, "Max results (default 50, max 200)", optional: true, default: 50
+    param :offset, :integer, "Skip this many: pass the last response's next_offset for the next page", optional: true, default: 0
   end
   def index
     require_event!
     authorize! current_event, :show?
+    check_choice!(params, :status, RegistrationChangeRequest.statuses.keys)
 
     scope = policy_scope(RegistrationChangeRequest)
       .joins(:participant_event)
@@ -24,12 +28,12 @@ class ChangeRequestsToolbox < ApplicationToolbox
       .pending_first
     scope = scope.where(status: params[:status]) if params[:status].present?
     scope = scope.where(participant_event_id: params[:participant_event_id]) if params[:participant_event_id].present?
-    limit = params[:limit].to_i.clamp(1, 200)
+    requests, paging = paginate(scope, max: 200)
 
     render json: {
       event: current_event.name,
-      total: scope.count,
-      change_requests: scope.limit(limit).map { |r| serialize_request(r) }
+      **paging,
+      change_requests: requests.map { |r| serialize_request(r) }
     }
   end
 
@@ -53,6 +57,7 @@ class ChangeRequestsToolbox < ApplicationToolbox
   def approve
     load_request!
     authorize! @change_request, :approve?
+    refuse_identity_change_outside_connection!
 
     # Approve updates @change_request in place; reloading it would clear the
     # previous_changes the audit log reads.
@@ -114,6 +119,16 @@ class ChangeRequestsToolbox < ApplicationToolbox
     Current.event = @change_request.participant_event.event
   end
 
+  # A new legal name or birthday goes on the participant, so it reaches every
+  # event they are registered for, not just this request's.
+  def refuse_identity_change_outside_connection!
+    return if permitted_event_ids.nil? || !@change_request.signed_identity?
+    return unless @change_request.participant.registered_outside?(Event.where(id: permitted_event_ids))
+
+    halt error: "This participant is also registered for an event this connection can't reach, so it can't " \
+      "change their identity. Review the request in Attend instead."
+  end
+
   def serialize_request(r, full: false)
     pe = r.participant_event
     data = {
@@ -131,7 +146,7 @@ class ChangeRequestsToolbox < ApplicationToolbox
     return data unless full
 
     data.merge(
-      requested_changes: redact_requested_changes(r.requested_changes),
+      requested_changes: redact_requested_changes(r),
       requester_note: r.requester_note,
       staff_response: r.staff_response,
       follow_up_reason: r.follow_up_reason
@@ -139,9 +154,9 @@ class ChangeRequestsToolbox < ApplicationToolbox
   end
 
   # Guardian contact details and dates of birth are PII.
-  def redact_requested_changes(changes)
-    return changes if view_pii?
+  def redact_requested_changes(request)
+    return request.requested_changes if view_registration_pii?(request.participant_event)
 
-    (changes || {}).except(*SensitiveFields.names(models: [ Participant, Guardian ], kinds: %i[phone birth_date]))
+    (request.requested_changes || {}).except(*SensitiveFields.names(models: [ Participant, Guardian ], kinds: %i[phone birth_date]))
   end
 end

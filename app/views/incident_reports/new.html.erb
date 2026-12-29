@@ -105,6 +105,7 @@
       <%= button_to user_hack_club_omniauth_authorize_path,
             method: :post,
             data: { turbo: false },
+            form: { id: "incident-login", data: { action: "submit->incident-report#saveForLogin" } },
             class: "shrink-0 text-sm portal-btn-secondary border font-medium px-3 py-1.5 rounded-lg transition-colors" do %>
         Log in with Hack Club
       <% end %>
@@ -175,13 +176,11 @@
 
         <div data-incident-report-target="loginPrompt" class="hidden mt-2 bg-amber-50 border border-amber-200 rounded-md px-3 py-2 text-sm text-amber-900 flex items-center justify-between gap-3">
           <span>Logging in lets us link this report to your Hack Club account. Your progress on this form will be saved.</span>
-          <%= button_to user_hack_club_omniauth_authorize_path,
-                method: :post,
-                data: { turbo: false },
-                form: { class: "shrink-0" },
-                class: "shrink-0 text-sm bg-white border border-amber-300 hover:border-amber-400 text-amber-900 font-medium px-3 py-1.5 rounded-lg" do %>
+          <%# Submits the login form above: a form can't sit inside this one. %>
+          <button type="submit" form="incident-login" data-turbo="false"
+                  class="shrink-0 text-sm bg-white border border-amber-300 hover:border-amber-400 text-amber-900 font-medium px-3 py-1.5 rounded-lg">
             Log in
-          <% end %>
+          </button>
         </div>
       </div>
 

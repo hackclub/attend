@@ -2,12 +2,31 @@ require "rails_helper"
 
 RSpec.describe Participant, type: :model do
   describe "public profile" do
-    it "generates a slug from the display name when enabled" do
+    it "generates a slug from the name chosen for the page" do
+      participant = create(:participant, preferred_name: "Grace")
+
+      participant.update!(public_profile_enabled: true, public_profile_name: "Amazing Grace")
+
+      expect(participant.public_profile_slug).to eq("amazing-grace")
+      expect(participant.public_profile_display_name).to eq("Amazing Grace")
+    end
+
+    it "can't be turned on with only a legal name on file" do
       participant = create(:participant, legal_first_name: "Grace", legal_last_name: "Hopper")
 
-      participant.update!(public_profile_enabled: true)
+      expect(participant.update(public_profile_enabled: true, public_profile_name: " ")).to be(false)
+      expect(participant.errors[:public_profile_name]).to be_present
 
-      expect(participant.public_profile_slug).to eq("grace-hopper")
+      expect(participant.update(public_profile_enabled: true, public_profile_name: "Gracie")).to be(true)
+      expect(participant.update(public_profile_name: "")).to be(false)
+    end
+
+    it "keeps working for a profile turned on before there was a name to choose, without the legal name" do
+      participant = create(:participant, legal_first_name: "Grace", legal_last_name: "Hopper", public_profile_slug: "ghopper")
+      participant.update_columns(public_profile_enabled: true)
+
+      expect(participant.update(public_profile_bio: "Hi!")).to be(true)
+      expect(participant.public_profile_display_name).to eq("Hack Clubber")
     end
 
     it "prefers the preferred name for slug generation" do
@@ -19,8 +38,8 @@ RSpec.describe Participant, type: :model do
     end
 
     it "suffixes the slug on collision" do
-      create(:participant, public_profile_enabled: true, legal_first_name: "Grace", legal_last_name: "Hopper")
-      participant = create(:participant, legal_first_name: "Grace", legal_last_name: "Hopper")
+      create(:participant, public_profile_enabled: true, preferred_name: "Grace Hopper")
+      participant = create(:participant, preferred_name: "Grace Hopper")
 
       participant.update!(public_profile_enabled: true)
 

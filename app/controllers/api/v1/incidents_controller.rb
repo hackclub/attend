@@ -22,7 +22,9 @@ module Api
       end
 
       # What the new and edit forms offer: the scale, the pick lists, and the
-      # people on this event an incident can name.
+      # people on this event an incident can name. Any role may log an incident,
+      # but read-only staff don't see who is registered, so they get no
+      # participants to pick from.
       def options
         authorize Incident, :create?
 
@@ -34,11 +36,11 @@ module Api
           default_visible_to_roles: Incident::DEFAULT_VISIBLE_TO_ROLES,
           default_severity: IncidentLevel::DEFAULT,
           emergency_level: IncidentLevel::EMERGENCY,
-          participants: @event.participant_events.includes(:participant).order("participants.legal_first_name").map do |pe|
+          participants: nameable_participant_events.map do |pe|
             { id: pe.id, name: pe.participant.display_name, email: pe.participant.email }
           end,
           staff: @event.event_role_assignments.includes(:user).map(&:user).uniq.sort_by(&:display_name_or_fallback).map do |user|
-            { id: user.id, name: user.display_name_or_fallback, email: user.email }
+            { id: user.id, name: @event.worker_hidden_from?(user, current_user) ? user.email : user.display_name_or_fallback, email: user.email }
           end,
           reporter_phone: current_user.oidc_claims&.dig("phone_number")
         }
@@ -57,7 +59,7 @@ module Api
         # Checked before anything is saved, as on the web form, so an S0/S1
         # entry is never left without its HQ report.
         filing = hq_filing_for(incident)
-        return render_validation_errors(incident) unless valid_with_filing?(incident, filing)
+        return render_validation_errors(incident) unless IncidentHqFiling.valid_with_incident?(filing, incident)
         return render_validation_errors(incident) unless incident.save
 
         audit_api_change!(:record_create, incident)
@@ -72,11 +74,12 @@ module Api
       def update
         authorize @incident
 
-        @incident.assign_attributes(incident_params)
+        return render_validation_errors(@incident) unless @incident.assign_with_links(incident_params)
+
         changes = @incident.changes.except("updated_at")
         # Raising an entry to S0 or S1 files it with HQ, as logging it there does.
         filing = hq_filing_for(@incident)
-        return render_validation_errors(@incident) unless valid_with_filing?(@incident, filing)
+        return render_validation_errors(@incident) unless IncidentHqFiling.valid_with_incident?(filing, @incident)
         return render_validation_errors(@incident) unless @incident.save
 
         audit_api_change!(:record_update, @incident)
@@ -101,6 +104,12 @@ module Api
       end
 
       private
+
+      def nameable_participant_events
+        return ParticipantEvent.none unless current_user.can_view_participants?(@event)
+
+        @event.participant_events.includes(:participant).order("participants.legal_first_name")
+      end
 
       # Incidents are attributed to the person who logs them.
       def reject_api_key_auth
@@ -148,21 +157,7 @@ module Api
       end
 
       def hq_filing_for(incident)
-        return unless IncidentHqFiling.required_for?(incident)
-        # An edit files only when it moves the level into S0/S1, so closing an
-        # S0 logged before filing was automatic doesn't demand a report now.
-        return if incident.persisted? && (incident.filed_with_hq? || !incident.severity_changed?)
-
-        IncidentHqFiling.new(incident: incident, user: current_user, **hq_report_params.to_h.symbolize_keys)
-      end
-
-      def valid_with_filing?(incident, filing)
-        incident_ok = incident.valid?
-        return incident_ok unless filing
-
-        filing_ok = filing.valid?
-        filing.errors.full_messages.each { |m| incident.errors.add(:base, "HQ report: #{m}") } unless filing_ok
-        incident_ok && filing_ok
+        IncidentHqFiling.due_for(incident, user: current_user, **hq_report_params.to_h.symbolize_keys)
       end
 
       def create_notice(filing, report)
@@ -229,8 +224,8 @@ module Api
           details: incident.details,
           actions_taken: casework ? incident.actions_taken : nil,
           visible_to_roles: incident.visible_to_roles.reject(&:blank?),
-          medication_dispensed: incident.medication_dispensed?,
-          medications: incident.medications.map { |m| { id: m.id, name: m.name, dose: m.dose, notes: m.notes } },
+          medication_dispensed: casework ? incident.medication_dispensed? : nil,
+          medications: (casework ? incident.medications : []).map { |m| { id: m.id, name: m.name, dose: m.dose, notes: m.notes } },
           participants: participant_events.map do |pe|
             participant = pe.participant
             {
@@ -239,7 +234,11 @@ module Api
               email: participant.email
             }
           end,
-          helping_staff: incident.helping_staff.map { |user| person_json(user) },
+          # Picked by whoever filed it, so not a sign that they were there.
+          helping_staff: incident.helping_staff.map { |user|
+            hidden = @event.worker_hidden_from?(user, current_user)
+            person_json(user).merge(hidden ? { name: user.email } : {})
+          },
           timeline: casework ? timeline_json(incident) : [],
           permissions: {
             update: policy.update?,

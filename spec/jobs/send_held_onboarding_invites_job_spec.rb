@@ -25,7 +25,9 @@ RSpec.describe SendHeldOnboardingInvitesJob do
   end
 
   it "passes the imported participant so the greeting uses their name" do
+    create(:participant, email: "imported@example.com", preferred_name: "Samuel")
     participant = create(:participant, email: "imported@example.com", preferred_name: "Sam")
+    create(:participant_event, participant: participant, event: event, status: :invited)
     create(:invitation, event: event, email: participant.email, sent_at: nil)
 
     described_class.perform_now(event.id)

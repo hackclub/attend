@@ -1,11 +1,6 @@
 require "rails_helper"
 
 RSpec.describe GoogleWallet::EventTicket do
-  # Banners are validated as real images, so dummy bytes won't attach.
-  ONE_PIXEL_PNG = Base64.decode64(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
-  ).freeze
-
   let(:participant_event) { create(:participant_event) }
   let(:event) { participant_event.event }
   let(:ticket) { described_class.new(participant_event) }
@@ -29,6 +24,24 @@ RSpec.describe GoogleWallet::EventTicket do
       attrs = ticket.send(:object_attributes)
       expect(attrs[:valid_time_start]).to eq("2026-07-14T18:00")
       expect(attrs[:valid_time_end]).to eq("2026-07-17T23:59")
+    end
+  end
+
+  describe "the check-in code" do
+    def object
+      described_class.new(ParticipantEvent.find(participant_event.id)).send(:ticket_object).attributes
+    end
+
+    it "is on the pass only while the registration is confirmed" do
+      # Building the object only needs an issuer id; CI has no wallet credentials.
+      allow(GoogleWallet).to receive(:configuration).and_return(instance_double(GoogleWallet::Configuration, issuer_id: "1234567890"))
+
+      complete_registration(participant_event)
+      expect(object).to include(state: "ACTIVE", barcode: a_hash_including(value: CheckinCode.for(participant_event)))
+
+      participant_event.set_by_staff!(:rejected)
+      expect(object).to include(state: "INACTIVE")
+      expect(object).not_to include(:barcode)
     end
   end
 

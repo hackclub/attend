@@ -1,0 +1,38 @@
+#!/usr/bin/env ruby
+# Runs the spec suite across PARALLEL_TEST_PROCESSORS processes (default: one
+# per core), each with its own database, attend_test1..attend_testN. The
+# default attend_test database is left alone. Connection details come from
+# libpq's PGHOST/PGPORT/PGUSER/PGPASSWORD; DATABASE_URL would pin every process
+# to one database, so config/database.yml refuses it here.
+
+Dir.chdir File.expand_path("..", __dir__)
+ENV["RAILS_ENV"] = ENV["PARALLEL_RAILS_ENV"] = "test"
+# Number processes from 1, so no process lands on the plain attend_test.
+ENV["PARALLEL_TEST_FIRST_IS_1"] = "true"
+
+require "bundler/setup"
+require "parallel_tests"
+require "pg"
+
+workers = ParallelTests.determine_number_of_processes(nil)
+abort "PARALLEL_TEST_PROCESSORS must be positive" unless workers.positive?
+
+# Load the schema once, then clone it: CREATE DATABASE ... TEMPLATE copies
+# files, which takes a fraction of a second where every schema load boots
+# Rails and replays schema.rb.
+template = "attend_test1"
+abort "Failed to prepare #{template}" unless system({ "TEST_ENV_NUMBER" => "1" }, "bin/rails", "db:test:prepare")
+
+conn = PG.connect(dbname: "postgres")
+(2..workers).each do |n|
+  name = conn.quote_ident("attend_test#{n}")
+  conn.exec("DROP DATABASE IF EXISTS #{name} WITH (FORCE)")
+  conn.exec("CREATE DATABASE #{name} TEMPLATE #{conn.quote_ident(template)}")
+end
+conn.close
+
+# parallel_tests balances by tmp/parallel_runtime_rspec.log when it has data
+# for the files, otherwise by file size, and rewrites the log as it runs.
+exec "bundle", "exec", "parallel_rspec", "-n", workers.to_s,
+  "--serialize-stdout", "--verbose-rerun-command",
+  "--test-options", "--format progress --format ParallelTests::RSpec::RuntimeLogger --out tmp/parallel_runtime_rspec.log"

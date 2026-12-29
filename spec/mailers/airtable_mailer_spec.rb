@@ -90,4 +90,17 @@ RSpec.describe AirtableMailer do
       end
     end
   end
+
+  describe "#sync_owner_left" do
+    it "tells an event admin the sync stopped and where to start it again" do
+      event = create(:event, name: "Horizons Polaris", slug: "horizons-polaris")
+      mail = described_class.sync_owner_left(event: event, recipient: create(:user, email: "sam@example.com"))
+
+      expect(mail.to).to eq([ "sam@example.com" ])
+      expect(mail.subject).to eq("Airtable sync stopped for Horizons Polaris")
+      [ mail.html_part, mail.text_part ].each do |part|
+        expect(part.body.to_s).to include("/admin/horizons-polaris/integrations")
+      end
+    end
+  end
 end

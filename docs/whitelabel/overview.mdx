@@ -1,0 +1,83 @@
+---
+title: "Build your own registration site"
+description: "Run registration on a site you design, with Attend as the backend."
+---
+
+An event can run its own registration site: your design, your domain, your
+copy. Participants fill in their details there, and every answer is saved to
+Attend through the API. Organizers keep using the Attend dashboard exactly as
+they do today.
+
+## What lives where
+
+| On your site | On Attend |
+| --- | --- |
+| Sign-in button (Hack Club Auth) | Checking who the person is |
+| Profile, travel, accommodation, health | Storing and validating every answer |
+| Guardian's name and contact details (minors) | Emailing the guardian, and everything the guardian does |
+| Emergency contacts (adults) | Signing documents, on a hosted page in the event's branding |
+| Code of conduct and submit | Registration status, emails, tickets, check-in |
+
+Three things stay on Attend on purpose:
+
+- **Parents and guardians.** Your site collects who the guardian is. Attend
+  emails them, and they give consent and sign in the guardian portal on
+  `attend.hackclub.com`.
+- **Signatures.** Your site sends the participant to a signing page Attend
+  hosts, and they come back when they're done.
+- **Emails.** Attend sends the same emails it always does.
+
+## How it fits together
+
+1. The participant signs in on your site with **Hack Club Auth**, using an
+   OAuth client you register for the site.
+2. Your **server** sends the access token it got, with your event API key, to
+   `POST /events/{event_id}/registration_sessions`. Attend checks the token
+   with Hack Club Auth and returns a **registration token**.
+3. Your site calls the **Registration** endpoints with that token to read the
+   event's form, save each section, and submit. These calls can come straight
+   from the browser.
+4. For signatures, your site asks for a **signing session** and redirects the
+   participant to the URL it returns.
+5. Attend tells your server when a registration changes status, with a signed
+   **webhook**.
+
+## The two credentials
+
+| | Event API key | Registration token |
+| --- | --- | --- |
+| Looks like | `attn_…` | `attr_…` |
+| Held by | Your server only | One participant's browser |
+| Reaches | Setup endpoints for one event | That participant's registration, and nothing else |
+| Lasts | Until revoked | 2 hours |
+
+Never ship the event API key to a browser. The registration token is made to
+be shipped: it names one registration, so there is no id to tamper with.
+
+## Set up
+
+Someone who administers the event does this once, on **Settings → API access**
+in the dashboard, or through the API:
+
+1. **Create an event API key.**
+2. **List your site's addresses** under "Your own registration site", for
+   example `https://register.example.com`. Browsers on these origins may call
+   the Registration endpoints, and the signing page only sends people back to
+   them. `http://localhost:3000` works for development.
+3. **Add a webhook endpoint** and copy its signing secret. It is shown once.
+4. **Register a Hack Club Auth client** for your site at
+   [auth.hackclub.com](https://auth.hackclub.com), with your site's callback
+   URL and the `openid`, `profile` and `email` scopes.
+
+## Next
+
+- [Sign participants in](/whitelabel/sign-in)
+- [Build the form](/whitelabel/registration-form)
+- [Minors and guardians](/whitelabel/minors-and-guardians)
+- [Documents and signing](/whitelabel/documents)
+- [Webhooks](/whitelabel/webhooks)
+- [Errors and testing](/whitelabel/errors-and-testing)
+
+Building with a coding agent? Point it at
+[`docs/whitelabel/AGENTS.md`](https://github.com/hackclub/attend/blob/main/docs/whitelabel/AGENTS.md).
+It has everything on these pages in one file.

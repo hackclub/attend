@@ -216,6 +216,26 @@ module Admin
       Sentry.capture_exception(e) if defined?(Sentry)
     end
 
+    # One audit row for each API key and event role that went with a removed
+    # staff or series member. log_admin_action writes the member's own.
+    def audit_removed_access(api_tokens:, event_roles: [])
+      event_roles.each do |assignment|
+        AuditLog.log!(action: :remove_team_member, record: assignment, actor: current_user, event: assignment.event,
+          metadata: admin_audit_metadata.merge(role: assignment.role))
+      end
+      api_tokens.each do |token|
+        AuditLog.log!(action: :revoke, record: token, actor: current_user, event: token.try(:event),
+          metadata: admin_audit_metadata)
+      end
+    end
+
+    # The sentence a removal's notice adds when API keys went with the person.
+    def revoked_api_tokens_notice(api_tokens)
+      return if api_tokens.empty?
+
+      "API keys they issued were revoked: #{api_tokens.map(&:name).to_sentence}."
+    end
+
     # Who is acting, for app/operations. One per request: it remembers what
     # operations audited, and log_admin_action stands down when they have.
     def operation_context
@@ -266,13 +286,11 @@ module Admin
       end
       changed_fields = AuditLog.redact_sensitive_fields(record, changed_fields)
 
-      event_for_log = current_event if event_page? && !current_event.destroyed?
-
       AuditLog.log!(
         action: action_name,
         record: record,
         actor: current_user,
-        event: event_for_log,
+        event: audited_event,
         changed_fields: changed_fields,
         # filter_parameters doesn't name every PII column in the registry
         # (city, state, postal_code, country), and the request's params are
@@ -290,6 +308,11 @@ module Admin
 
       # Re-raise in development/test so failures are noticed immediately
       raise if Rails.env.local?
+    end
+
+    # The event whose audit log this request's row belongs in.
+    def audited_event
+      current_event if event_page? && !current_event.destroyed?
     end
 
     AUDIT_IGNORED_CHANGE_KEYS = %w[updated_at created_at].freeze

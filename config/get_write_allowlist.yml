@@ -27,6 +27,13 @@ global:
       Devise trackable. Fires on whichever request authenticates the session:
       the OAuth callback, or the first page after a remember-me cookie signs
       someone back in. (In specs, the first request after sign_in.)
+  # The same Devise trackable write. Rails lists changed columns in schema
+  # order, so a user who has signed in before (last_sign_in_at changes too)
+  # produces this prefix instead of the one above.
+  - sql: 'UPDATE "users" SET "last_sign_in_at"'
+    reason: >-
+      Devise trackable, for a user with an earlier sign-in on record. See the
+      current_sign_in_at entry above.
   - sql: 'UPDATE "mobile_tokens" SET "last_used_at"'
     reason: API credential last-used stamp, at most once per 15 minutes per token (LastUsedTracking).
   - sql: 'UPDATE "global_api_tokens" SET "last_used_at"'
@@ -34,6 +41,8 @@ global:
   - sql: 'UPDATE "event_api_tokens" SET "last_used_at"'
     reason: API credential last-used stamp, at most once per 15 minutes per token (LastUsedTracking).
   - sql: 'UPDATE "series_api_tokens" SET "last_used_at"'
+    reason: API credential last-used stamp, at most once per 15 minutes per token (LastUsedTracking).
+  - sql: 'UPDATE "registration_tokens" SET "last_used_at"'
     reason: API credential last-used stamp, at most once per 15 minutes per token (LastUsedTracking).
   - sql: 'UPDATE "guardian_participant_events" SET "invite_last_used_at"'
     reason: >-
@@ -54,6 +63,7 @@ actions:
   onboarding#index: Accepts the invitation and creates the participant and registration on arrival.
   onboarding#show: Creates the consent rows for the step being opened and records signatures on return from signing.
   dashboard#sign_document: Creates the consent row for a custom document the first time it is opened to sign.
+  registration_signing#show: The hosted signing page for an event's own site. Same as onboarding#show on the documents step.
 
   # --- Guardian portal. Same shape as onboarding: opening a step creates or
   # --- heals the consent it shows, and returning from signing completes it.
@@ -81,6 +91,16 @@ actions:
   admin/rooming_wizard#assignments: Creates the event's rooming plan the first time the wizard is opened.
   admin/rooming_wizard#export_csv: Creates the event's rooming plan if the export is the first thing opened.
   admin/participants#consent_document: Saves the signed document URLs fetched from DocuSeal onto the consent.
+
+  # --- Files checked per request. A HEIC photo is converted to JPEG once.
+  admin/participants#consent_upload: Stores the JPEG copy of a HEIC photo the first time it is opened.
+  admin/participants#um_proof: Stores the JPEG copy of a HEIC photo the first time it is opened.
+  support/tickets#attachment: Stores the JPEG copy of a HEIC photo the first time it is opened.
+  dashboard#physical_upload: Stores the JPEG copy of a HEIC photo the first time it is opened.
+  guardian_portal#physical_upload: Stores the JPEG copy of a HEIC photo the first time it is opened.
+
+  # --- Public profiles.
+  public_profiles#photo: Stores the small copy of the photo the first time the page shows it.
 
   # --- Gem controllers.
   passkit/api/v1/passes#show: Wallet pass fetch. Stamps the content digest and updated time the device asked about.

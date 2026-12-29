@@ -41,6 +41,8 @@ namespace :airtable do
     # Airtable answers 404 (not 403) for a base the token cannot see, so a
     # revoked or rescoped token is indistinguishable from a deleted base here.
     "404 — the base or table is gone, or the token can no longer see it"
+  rescue Airtable::ConfigurationError => e
+    e.message
   rescue Airtable::Error => e
     "#{e.status || 'error'} — #{e.message}"
   end

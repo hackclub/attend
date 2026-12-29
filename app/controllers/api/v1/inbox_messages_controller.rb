@@ -7,7 +7,10 @@ module Api
     # Ownership is structural, as in TicketsController: deliveries are only
     # ever loaded through current_user.participant's participant_events.
     class InboxMessagesController < BaseController
+      include RefusesBannedUsers
+
       before_action :reject_api_key_auth
+      before_action :refuse_banned_user
       before_action :require_participant!
 
       def index

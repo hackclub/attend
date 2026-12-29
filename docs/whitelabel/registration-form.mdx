@@ -1,0 +1,240 @@
+---
+title: "Build the form"
+description: "Read the event's form, save each section, and submit."
+---
+
+Every endpoint on this page takes the registration token and lives under
+`https://attend.hackclub.com/api/v1/registration`. None has an id in its path.
+
+## Start from the schema and the overview
+
+```http
+GET /registration/schema
+GET /registration
+```
+
+The **schema** is the event's form: which sections apply, the options for
+every select, the event's name, dates, notes and branding, and the code of
+conduct statement. Build your form from it. An event that doesn't arrange
+travel has no `travel` section, and a minor has `guardian` where an adult has
+`emergency_contacts`.
+
+The **overview** is where this participant stands. Every save returns it
+again as `registration`, so you can drive your whole UI from the last one you
+received:
+
+```json
+{
+  "status": "in_progress",
+  "submitted": false,
+  "requires_guardian": false,
+  "can_submit": false,
+  "next_action": "complete_sections",
+  "sections": [
+    { "key": "profile", "complete": true, "editable": true },
+    { "key": "travel", "complete": false, "editable": true },
+    { "key": "health", "complete": false, "editable": true },
+    { "key": "emergency_contacts", "complete": false, "editable": true },
+    { "key": "documents", "complete": false, "editable": true }
+  ]
+}
+```
+
+| `next_action` | Show |
+| --- | --- |
+| `complete_sections` | The first section that isn't `complete` |
+| `sign_documents` | A button that starts a [signing session](/whitelabel/documents) |
+| `verify_identity` | A link to `identity_verification.url`. See [Identity verification](#identity-verification) |
+| `submit` | The code of conduct and a submit button |
+| `wait_for_guardian` | "We've emailed your parent or guardian" |
+| `wait` | "We're finishing things up" |
+| `done` | "You're registered" |
+| `contact_staff` | They're too old for the event; point them to `schema.event.support_email` |
+| `none` | Their registration was withdrawn |
+
+## Sections
+
+Each section has a `GET` to read it and a `PUT` to save it. A `PUT` returns
+the section as saved plus the overview. Sections can be saved in any order,
+and as often as you like until the registration is submitted.
+
+| Section | Endpoint | Body |
+| --- | --- | --- |
+| Profile | `PUT /registration/profile` | `{ "profile": { … } }` |
+| Headshot | `POST /registration/profile/headshot` | multipart, file field `headshot` |
+| Travel | `PUT /registration/travel` | `{ "travel": { "inbound": { … }, "outbound": { … } } }` |
+| Accommodation | `PUT /registration/accommodation` | `{ "accommodation": { … } }` |
+| Health | `PUT /registration/health` | `{ "health": { "medical": { … }, "dietary": { … }, "accessibility": { … } } }` |
+| Guardian (minors) | `PUT /registration/guardian` | `{ "guardian": { … } }` |
+| Emergency contacts (adults) | `PUT /registration/emergency_contacts` | `{ "emergency_contacts": [ … ] }` |
+
+The API reference lists every field. A few things are worth knowing up front.
+
+### Profile
+
+```json
+{
+  "profile": {
+    "legal_first_name": "Robin",
+    "legal_last_name": "Example",
+    "preferred_name": "Rob",
+    "date_of_birth": "2009-04-02",
+    "phone": "+12025550100",
+    "country_of_residence": "US",
+    "tshirt_size": "M"
+  }
+}
+```
+
+- The email comes from the participant's Hack Club account. It can't be
+  changed here.
+- The date of birth decides everything about age. Under 18 on the event's
+  first day means a guardian is needed, and the section list changes: read
+  `registration.sections` again after saving the profile.
+- 19 or older on the event's last day can't attend. The save answers
+  `409 too_old`, and from then on `next_action` is `contact_staff`.
+- Fields in `locked_fields` can only be changed by staff. If you send one
+  anyway it is left alone and listed in `ignored_fields`.
+
+### Travel
+
+Send both directions together. Each needs an `arrangement_status`:
+`not_arranged`, `provisional` or `confirmed`. A `confirmed` journey needs its
+details, and what those are depends on the `mode`; the `422` names what's
+missing.
+
+```json
+{
+  "travel": {
+    "inbound": {
+      "arrangement_status": "confirmed",
+      "mode": "plane",
+      "legs": [
+        {
+          "flight_code": "UA123",
+          "departure_airport": "SFO",
+          "arrival_airport": "BOS",
+          "departure_time": "2026-10-01T08:15",
+          "arrival_time": "2026-10-01T16:40"
+        }
+      ]
+    },
+    "outbound": { "arrangement_status": "not_arranged" }
+  }
+}
+```
+
+- Times are wall-clock times with no offset. A flight's are read at its
+  airport; the rest are read in the event's timezone.
+- `legs` is the whole list of flights. Send a flight's `id` back to keep it;
+  leave one out and it's removed.
+- A minor flying with the airline's unaccompanied minor service sets
+  `is_unaccompanied_minor`. Upload the airline's confirmation first with
+  `POST /registration/travel/um_proof` (multipart, file field `um_proof`).
+
+### Health
+
+Medical, dietary and accessibility go together, each with a
+`section_response`:
+
+- `details`: they have something to tell you, in the other fields.
+- `nothing_to_add`.
+- `private`: they'd rather tell staff directly. Only offer it when the schema
+  lists it.
+
+```json
+{
+  "health": {
+    "medical": { "section_response": "details", "allergies": "Peanuts", "has_anaphylaxis_risk": true },
+    "dietary": { "section_response": "details", "diet_type": "vegetarian" },
+    "accessibility": { "section_response": "nothing_to_add" }
+  }
+}
+```
+
+Switching a part from `details` to `nothing_to_add` while details are on file
+is refused unless you also send `"clear_details": true` in that part. Ask the
+participant to confirm before you send it.
+
+These answers are sensitive. Don't log them, don't store them on your side,
+and don't send them to analytics.
+
+### Emergency contacts
+
+The whole list, 1 to 5 contacts. Send an existing contact's `id` to keep it.
+
+```json
+{
+  "emergency_contacts": [
+    { "name": "Ada Example", "phone": "+14155550199", "relationship": "Parent" }
+  ]
+}
+```
+
+## Submit
+
+When `can_submit` is true, show `schema.code_of_conduct.statement` with its
+two links, have the participant type their name, and call:
+
+```http
+POST /registration/submit
+```
+
+```json
+{ "code_of_conduct_accepted": true, "signature": "Robin Example" }
+```
+
+What happens next depends on who they are:
+
+- **An adult** whose documents are signed is usually `complete` at once.
+- **A minor** moves to `awaiting_guardian`. Attend emails their guardian, and
+  the registration is locked: `sections[].editable` turns false.
+
+A refused submit records nothing. `steps_incomplete` comes with the `sections`
+still to fill in.
+
+## Identity verification
+
+Events require participants to verify their identity with Hack Club Auth before
+they submit, unless the Attend team has turned it off for the event. The
+overview says where they stand:
+
+```json
+"identity_verification": {
+  "status": "needs_submission",
+  "url": "https://auth.hackclub.com/verifications/new"
+}
+```
+
+It's `null` when the event doesn't require it, or once they've submitted.
+
+| `status` | Show |
+| --- | --- |
+| `needs_submission` | A link to `url` |
+| `pending` | "Hack Club is reviewing your verification" |
+| `ineligible` | Verification was rejected. Link to `url` for what to do next |
+| `unavailable` | Hack Club Auth couldn't be reached. Try again in a moment |
+| `verified` | Nothing |
+
+A review can take a while, so show this early instead of waiting for the end
+of the form. They can fill in every section in the meantime. Attend checks with
+Hack Club Auth itself, so they don't need to sign in to your site again
+afterwards: fetch the overview again. A new status can take 30 seconds to show.
+Submit answers `identity_unverified` until they're verified. Their parent or
+guardian isn't invited, and can't open the guardian portal, before then.
+
+## Linked accounts
+
+Some events need a GitHub or itch.io account connected before submitting.
+`schema.linked_accounts.required` lists them. Connecting an account happens on
+Attend, not through this API. When the list isn't empty, send the participant
+to `https://attend.hackclub.com/onboarding/accounts?event_id=EVENT_ID` (the id
+is `schema.event.id`) to connect, then continue on your site. Submit answers
+`accounts_missing` until they have.
+
+## Calling from the browser
+
+Browsers on the origins the event lists may call these endpoints directly.
+Requests from any other origin get no CORS headers. Send the token in the
+`Authorization` header; the API never reads cookies, so don't set
+`credentials: "include"`.
