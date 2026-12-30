@@ -125,9 +125,9 @@ module RegistrationChangeRequests
       relationship = details.changes["relationship"].to_s.squish
       link.update!(relationship: relationship) if relationship.present?
       @resend_invite_to = link if email_changed && !link.completed?
-      # The old link went to the wrong address. Revoking (not just unstamping)
-      # kills it and makes the resent invite carry a fresh token.
-      link.revoke_invite_token! if @resend_invite_to
+      # The old link went to the wrong address. Revoke it even for completed
+      # portals or locked invitations, independently of whether we resend.
+      link.revoke_invite_token! if email_changed
       mark_approved
     end
 

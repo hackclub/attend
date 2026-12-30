@@ -226,21 +226,68 @@ RSpec.describe RegistrationChangeRequests::Approve do
       consent = Consent.create!(participant_event: participant_event, guardian_participant_event: link,
         consent_type: :waiver, status: :signed, guardian_signed_at: 1.day.ago, signed_at: 1.day.ago)
       complete_registration(participant_event)
+      old_token = link.renew_invite_token!
+      expect(GuardianParticipantEvent.find_by_invite_token!(old_token)).to eq(link)
       request = create_request(kind: :guardian, requested_changes: {
         "legal_first_name" => "Robin", "legal_last_name" => "Testparent",
         "email" => "robin.testparent@example.com", "phone" => "0412 345 678", "relationship" => "Parent"
       })
 
       expect {
-        expect(described_class.call(request: request, reviewer: reviewer)).to eq(:approved)
+        expect {
+          expect(described_class.call(request: request, reviewer: reviewer)).to eq(:approved)
+        }.not_to have_enqueued_mail(GuardianMailer, :invitation)
       }.not_to have_enqueued_job(SendPendingGuardianInvitesJob)
 
+      expect(link.reload).to be_completed
+      expect(link.invite_token_ciphertext).to be_nil
+      expect(link.invite_token_digest).to be_nil
+      expect { GuardianParticipantEvent.find_by_invite_token!(old_token) }.to raise_error(ActiveRecord::RecordNotFound)
       expect(participant_event.guardian_participant_events.reload.sole).to eq(link)
       expect(old_guardian.reload.email).to eq("robin.testparent@example.com")
       expect(old_guardian.phone).to eq("+61412345678")
       expect(consent.reload).to be_signed
       expect(consent.guardian_signed_at).to be_present
       expect(participant_event.reload).to be_complete
+    end
+
+    %i[pending in_progress completed].each do |status|
+      it "revokes a #{status} guardian's old link even when invitations are locked" do
+        event.update!(guardian_invites_locked: true)
+        link = create(:guardian_participant_event, participant_event: participant_event, guardian: old_guardian,
+          status: status, is_primary_guardian: true)
+        old_token = link.renew_invite_token!
+        expect(GuardianParticipantEvent.find_by_invite_token!(old_token)).to eq(link)
+        request = create_request(kind: :guardian, requested_changes: {
+          "legal_first_name" => "Robin", "legal_last_name" => "Testparent",
+          "email" => "robin.testparent@example.com"
+        })
+
+        expect {
+          expect(described_class.call(request: request, reviewer: reviewer)).to eq(:approved)
+        }.not_to have_enqueued_mail(GuardianMailer, :invitation)
+
+        expect(link.reload.status).to eq(status.to_s)
+        expect(link.invite_token_ciphertext).to be_nil
+        expect(link.invite_token_digest).to be_nil
+        expect { GuardianParticipantEvent.find_by_invite_token!(old_token) }.to raise_error(ActiveRecord::RecordNotFound)
+        expect(old_guardian.reload.email).to eq("robin.testparent@example.com")
+      end
+    end
+
+    it "keeps a completed guardian's portal link when only their phone changes" do
+      link = create(:guardian_participant_event, participant_event: participant_event, guardian: old_guardian,
+        status: :completed, is_primary_guardian: true)
+      token = link.renew_invite_token!
+      request = create_request(kind: :guardian, requested_changes: {
+        "legal_first_name" => "Robin", "legal_last_name" => "Testparent", "phone" => "0498 765 432"
+      })
+
+      expect(described_class.call(request: request, reviewer: reviewer)).to eq(:approved)
+
+      expect(link.reload).to be_completed
+      expect(GuardianParticipantEvent.find_by_invite_token!(token)).to eq(link)
+      expect(old_guardian.reload.phone).to eq("+61498765432")
     end
 
     it "tells the old address about a new email or phone, once, and not when neither changed" do
