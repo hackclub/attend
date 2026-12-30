@@ -9,7 +9,11 @@
   </div>
 
   <div class="cs-stack">
-    <% unless @guardian_participant_event.completed? %>
+    <% unless policy(@participant_event).manage_guardians? %>
+      <p class="cs-description">Only event admins can change a guardian's email or phone, because these control access to the guardian portal. You can correct their other details below.</p>
+    <% end %>
+
+    <% if policy(@participant_event).manage_guardians? && !@guardian_participant_event.completed? %>
       <div class="cs-alert cs-alert-warning">
         <%= cs_status_icon(:warning) %>
         <div>
@@ -43,7 +47,7 @@
             <%= cs_form_field f, :email, label: "Email",
                   constraint: (@guardian_participant_event.invited_via_email.present? && @guardian_participant_event.invited_via_email != @guardian.email ? "Originally invited at #{@guardian_participant_event.invited_via_email}." : nil),
                   messages: { invalid: "Enter a valid email address." } do |aria| %>
-              <%= f.email_field :email, class: "cs-input", required: true, **aria %>
+              <%= f.email_field :email, class: "cs-input", required: true, disabled: !policy(@participant_event).manage_guardians?, **aria %>
             <% end %>
             <%
               phone_errors = @guardian.errors.where(:phone).map do |error|
@@ -52,7 +56,7 @@
             %>
             <%= cs_field id: f.field_id(:phone), label: "Phone number", optional: true, errors: phone_errors,
                   constraint: "Include the country code. For example: +1 415 555 0132" do |aria| %>
-              <%= f.telephone_field :phone, class: "cs-input", **aria %>
+              <%= f.telephone_field :phone, class: "cs-input", disabled: !policy(@participant_event).manage_guardians?, **aria %>
             <% end %>
           </div>
         </div>

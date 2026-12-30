@@ -168,7 +168,7 @@ module Admin
     end
 
     def link_guardian
-      authorize @participant_event, :update?
+      authorize @participant_event, :manage_guardians?
 
       # A guardian's contact details stay hidden from PII-restricted roles, so
       # they have no business writing them either. The form is hidden for them;

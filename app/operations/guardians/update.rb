@@ -11,11 +11,9 @@ module Guardians
   # as it is when the guardian changes them in the portal.
   #
   # Held to ParticipantEventPolicy#manage_guardians? (event admins) and to PII
-  # access as the context judges it. The admin UI's guardian form has never had
-  # the policy check: anyone in the admin area for the event whose role there
-  # can see PII may submit it. That is preserved as found, but as that caller's
-  # decision (`require_policy: false`) rather than something the operation
-  # works out from which front end it is running under.
+  # access. The admin UI may waive the policy for non-login corrections only;
+  # changing an email or phone can redirect portal authority, so that always
+  # needs guardian-management permission, regardless of the caller's waiver.
   class Update < ApplicationOperation
     include LinkLookup
 
@@ -65,7 +63,7 @@ module Guardians
     end
 
     def precheck
-      authorize!(@participant_event, :manage_guardians?) if @require_policy
+      authorize!(@participant_event, :manage_guardians?) if @require_policy || portal_contact_changed?
 
       unless context.can_view_pii?
         return failure(:pii_restricted, "Your role can't edit guardian contact details.")
@@ -93,6 +91,13 @@ module Guardians
     end
 
     private
+
+    def portal_contact_changed?
+      email_changed = @attributes.key?("email") && EmailAddress.normalize(@attributes["email"]) != guardian.email
+      phone = @attributes["phone"]
+      phone_changed = @attributes.key?("phone") && (PhoneNormalizer.normalize(phone) || phone.presence) != guardian.phone.presence
+      email_changed || phone_changed
+    end
 
     def shares_participant_phone?
       participant_phone = @participant_event.participant.phone
