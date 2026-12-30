@@ -212,7 +212,7 @@ RSpec.describe "MCP connection settings", type: :toolbox do
       registration.update_columns(status: "complete")
       Note.create!(event: assemble, participant_event: registration, author: user, body: "Arriving late.", note_type: "logistical")
       incident = create(:incident, event: assemble, reported_by: user)
-      message = assemble.messages.create!(audience: "all_attendees", channels: [ "email" ], subject: "Hello {{first_name}}", body: "Hello {{first_name}}", status: "draft", sent_by_user: user)
+      message = assemble.messages.create!(audience: "all_attendees", channels: [ "email" ], subject: "Hello {{first_name}} from #{typed}", body: typed, status: "draft", sent_by_user: user)
       message.message_deliveries.create!(participant_event: registration, status: :failed, channel: "sms",
         recipient_phone: participant.phone, error_message: "Failed to reach #{participant.phone}")
       Scan.create!(participant_event: registration, scan_context: assemble.scan_contexts.first, user: user, scanned_at: Time.current)

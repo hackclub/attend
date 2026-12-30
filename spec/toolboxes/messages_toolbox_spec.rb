@@ -16,8 +16,8 @@ RSpec.describe MessagesToolbox, type: :toolbox do
     allow(MessageDeliveryJob).to receive(:perform_later)
   end
 
-  def run_tool(name, as: actor, **params)
-    token = Toolchest::OauthAccessToken.create_for(application: application, resource_owner_id: as.id, scopes: "messages:read messages:write")
+  def run_tool(name, as: actor, scopes: "messages:read messages:write", **params)
+    token = Toolchest::OauthAccessToken.create_for(application: application, resource_owner_id: as.id, scopes: scopes)
     auth = Toolchest::AuthContext.new(resource_owner: as, scopes: token.scopes_array, token: token)
     call_tool("messages_#{name}", params: params.stringify_keys, as: auth)
   end
@@ -239,6 +239,80 @@ RSpec.describe MessagesToolbox, type: :toolbox do
     run_tool(:preview, message_id: message.id)
     expect(tool_response).to be_success
     expect(json.fetch("preview")).to include("total_count" => 1, "body_html" => a_string_including("Hello Marlow"))
+  end
+
+  describe "broadcast text privacy" do
+    let(:subject) { "Collection for Wrenna Quill at 12 Osier Row" }
+    let(:body) { "Hello {{first_name}}, Wrenna Quill lives at 12 Osier Row." }
+
+    before do
+      registration.participant.update!(preferred_name: "Marlow")
+      message.update!(subject: subject, body: body, channels: %w[email slack sms])
+    end
+
+    context "on an anonymized read-only connection" do
+      before do
+        McpConnectionSetting.create!(application: application, resource_owner_id: actor.id).anonymize!(:consent)
+      end
+
+      %w[draft scheduled completed].each do |status|
+        it "withholds literal subject and body text from #{status} message lists and details" do
+          message.update!(status: status)
+
+          run_tool(:index, event_id: event.id, scopes: "messages:read")
+          expect(tool_response).to be_success
+          expect(json.fetch("messages").sole).to include("id" => message.id, "subject" => "[redacted]", "status" => status)
+          expect(tool_response.text).not_to match(/Wrenna|Quill|Osier/)
+
+          run_tool(:show, message_id: message.id, scopes: "messages:read")
+          expect(tool_response).to be_success
+          expect(json).to include("id" => message.id, "subject" => "[redacted]", "body" => "[redacted]",
+            "recipient_count" => 0, "status" => status)
+          expect(tool_response.text).not_to match(/Wrenna|Quill|Osier/)
+        end
+      end
+
+      %w[draft scheduled].each do |status|
+        it "withholds every rendered text variant from a #{status} preview" do
+          message.update!(status: status)
+
+          run_tool(:preview, message_id: message.id, scopes: "messages:read")
+          expect(tool_response).to be_success
+          expect(json.fetch("preview")).to include(
+            "email_subject" => "[redacted]", "body_html" => "[redacted]",
+            "slack_text" => "[redacted]", "sms_text" => "[redacted]",
+            "total_count" => 1, "channels" => %w[email slack sms], "placeholders_filled_for" => nil
+          )
+          expect(tool_response.text).not_to match(/Wrenna|Quill|Osier|Marlow/)
+        end
+      end
+
+      it "preserves absent subject and empty body values" do
+        message.update!(subject: nil, body: "")
+
+        run_tool(:show, message_id: message.id, scopes: "messages:read")
+        expect(tool_response).to be_success
+        expect(json).to include("subject" => nil, "body" => "")
+      end
+    end
+
+    it "keeps original and personalized text on a non-anonymized connection" do
+      run_tool(:index, event_id: event.id, scopes: "messages:read")
+      expect(tool_response).to be_success
+      expect(json.fetch("messages").sole.fetch("subject")).to eq(subject)
+
+      run_tool(:show, message_id: message.id, scopes: "messages:read")
+      expect(tool_response).to be_success
+      expect(json).to include("subject" => subject, "body" => body)
+
+      run_tool(:preview, message_id: message.id, scopes: "messages:read")
+      expect(tool_response).to be_success
+      expect(json.fetch("preview")).to include(
+        "email_subject" => subject, "body_html" => a_string_including("Hello Marlow, Wrenna Quill lives at 12 Osier Row."),
+        "slack_text" => a_string_including("Hello Marlow, Wrenna Quill lives at 12 Osier Row."),
+        "sms_text" => a_string_including("Hello Marlow, Wrenna Quill lives at 12 Osier Row.")
+      )
+    end
   end
 
   it "cancels a scheduled message and deletes it with the API's audit actions" do
