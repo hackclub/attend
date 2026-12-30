@@ -31,11 +31,11 @@ class NotePolicy < ApplicationPolicy
   end
 
   def create?
-    return false if record.is_a?(Note) && record.restricted? && !Note.restricted_visible_to?(user, Current.event)
-    # Global read-only reads every event's notes but writes none of them.
-    return false if read_only_everywhere?
+    event = record.is_a?(Note) ? record.event : Current.event
+    return false unless event
+    return false if record.is_a?(Note) && record.restricted? && !Note.restricted_visible_to?(user, event)
 
-    has_any_role?
+    user.can_change_event?(event)
   end
 
   def update?
@@ -105,11 +105,6 @@ class NotePolicy < ApplicationPolicy
     return true if user.global_admin?
 
     roles_for_event.any?
-  end
-
-  def read_only_everywhere?
-    event = Current.event
-    user.global_read_only? && !(event && user.can_change_event?(event))
   end
 
   def roles_for_event
