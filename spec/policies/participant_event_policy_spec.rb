@@ -8,6 +8,60 @@ RSpec.describe ParticipantEventPolicy do
     create(:user).tap { |user| create(:event_role_assignment, user: user, event: at, role: role) }
   end
 
+  describe "#update_safeguarding?" do
+    before { Current.event = event }
+    after { Current.reset }
+
+    %w[event_admin safeguarding_lead].each do |role|
+      it "refuses #{role} staff on their own minor registration, but allows another participant's" do
+        user = staff(role)
+        own = create(:participant_event, event: event, participant: create(:participant, user: user))
+
+        expect(described_class.new(user, own).update_safeguarding?).to be(false)
+        expect(described_class.new(user, participant_event).update_safeguarding?).to be(true)
+      end
+    end
+
+    it "also refuses series members on their own registration" do
+      event.update!(event_series: create(:event_series))
+      user = create(:series_role_assignment, event_series: event.event_series).user
+      own = create(:participant_event, event: event, participant: create(:participant, user: user))
+
+      expect(described_class.new(user, own).update_safeguarding?).to be(false)
+      expect(described_class.new(user, participant_event).update_safeguarding?).to be(true)
+    end
+
+    it "refuses an unclaimed registration imported under a known address" do
+      user = staff("event_admin")
+      user.update!(oidc_claims: { "email" => "sam.imported@example.com" })
+      imported = create(:participant, user: nil).tap { |participant| participant.update_column(:email, "Sam.Imported@Example.com") }
+      own = create(:participant_event, event: event, participant: imported)
+
+      expect(described_class.new(user, own).update_safeguarding?).to be(false)
+    end
+
+    it "preserves the global admin exemption on their own registration" do
+      user = create(:user, global_role: "global_admin")
+      own = create(:participant_event, event: event, participant: create(:participant, user: user))
+
+      expect(described_class.new(user, own).update_safeguarding?).to be(true)
+    end
+
+    it "still refuses roles without safeguarding write access" do
+      %w[ops limited read_only].each do |role|
+        expect(described_class.new(staff(role), participant_event).update_safeguarding?).to be(false), role
+      end
+      expect(described_class.new(create(:user), participant_event).update_safeguarding?).to be(false)
+    end
+
+    it "still refuses access outside the current event" do
+      user = staff("event_admin")
+      Current.event = create(:event)
+
+      expect(described_class.new(user, participant_event).update_safeguarding?).to be(false)
+    end
+  end
+
   describe "#guardian_portal_link?" do
     before { Current.event = event }
     after { Current.reset }
