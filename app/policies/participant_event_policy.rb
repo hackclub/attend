@@ -132,6 +132,10 @@ class ParticipantEventPolicy < ApplicationPolicy
   def update_safeguarding?
     return true if user.global_admin?
     return false unless record.event == Current.event
+    # Guardian-dependent permissions must be changed by someone else, just
+    # like access to the participant's own guardian portal.
+    return false if user.staffing_own_registration?(record.participant)
+
     acts_as?("safeguarding_lead", "event_admin")
   end
 
