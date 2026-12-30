@@ -1,8 +1,8 @@
 module Guardians
   # Corrects a guardian's details on one registration's guardian link.
   #
-  # A changed email kills the portal link that went to the old address, unless
-  # the guardian has already finished (GuardianParticipantEvent#revoke_invite_token!).
+  # A changed email kills every unfinished registration's portal link that
+  # went to the old address. Completed registrations keep their links.
   # A Guardian row is shared by every registration it is linked to, so the
   # change reaches siblings too. The contact details on it are what lets the
   # guardian into every one of those registrations' portals, so a row that
@@ -108,9 +108,14 @@ module Guardians
       # Revoke rather than just unstamp: the old link went to the wrong
       # address, and clearing invite_token_sent_at alone leaves its token live
       # and makes the next invite resend the same URL.
-      revoked = guardian.email != old_email && !link.completed?
       changes = guardian.previous_changes.except("created_at", "updated_at")
-      link.revoke_invite_token! if revoked
+      revoked = false
+      if guardian.email != old_email
+        guardian.guardian_participant_events.where.not(status: :completed).find_each do |affected_link|
+          affected_link.revoke_invite_token!
+          revoked = true
+        end
+      end
       self.class.tell_old_address(link)
 
       audit!(:record_update, guardian, changed_fields: changes, metadata: {
