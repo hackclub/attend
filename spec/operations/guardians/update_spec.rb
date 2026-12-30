@@ -41,6 +41,63 @@ RSpec.describe Guardians::Update do
     expect(log.to_json).not_to include("parent@example", "Shelbyville", "Springfield")
   end
 
+  %i[html mcp].each do |surface|
+    it "revokes both siblings' old links when the shared email is corrected through #{surface}" do
+      sibling = create(:guardian_participant_event, guardian: guardian,
+        participant_event: create(:participant_event, event: event))
+      unrelated = create(:guardian_participant_event, participant_event: create(:participant_event, event: event))
+      unrelated_token = unrelated.generate_invite_token!
+      old_tokens = [ link, sibling ].map do |affected_link|
+        affected_link.update!(invite_last_used_at: 1.hour.ago)
+        affected_link.generate_invite_token!
+      end
+      old_tokens.each { |token| expect(GuardianParticipantEvent.find_by_invite_token!(token)).to be_present }
+
+      result = update(context_for(staff("event_admin"), surface: surface), { email: "parent@example.com" })
+
+      expect(result).to be_success
+      [ link, sibling ].each_with_index do |affected_link, index|
+        expect(affected_link.reload).to have_attributes(
+          invite_token_ciphertext: nil, invite_token_digest: nil, invite_token_issued_at: nil,
+          invite_token_sent_at: nil, invite_last_used_at: nil
+        )
+        expect { GuardianParticipantEvent.find_by_invite_token!(old_tokens[index]) }
+          .to raise_error(ActiveRecord::RecordNotFound)
+        new_token = affected_link.renew_invite_token!
+        expect(new_token).not_to eq(old_tokens[index])
+        expect(GuardianParticipantEvent.find_by_invite_token!(new_token)).to eq(affected_link)
+        expect { GuardianParticipantEvent.find_by_invite_token!(old_tokens[index]) }
+          .to raise_error(ActiveRecord::RecordNotFound)
+      end
+      expect(GuardianParticipantEvent.find_by_invite_token!(unrelated_token)).to eq(unrelated)
+    end
+  end
+
+  it "revokes pending links at other events even when the selected link is completed" do
+    link.update!(status: :completed, completed_at: Time.current)
+    completed_token = link.generate_invite_token!
+    sibling = create(:guardian_participant_event, guardian: guardian, status: :in_progress)
+    sibling_token = sibling.generate_invite_token!
+
+    result = update(context_for(global_admin, surface: :html), { email: "parent@example.com" })
+
+    expect(result).to be_success
+    expect { GuardianParticipantEvent.find_by_invite_token!(sibling_token) }.to raise_error(ActiveRecord::RecordNotFound)
+    expect(GuardianParticipantEvent.find_by_invite_token!(completed_token)).to eq(link)
+    expect(AuditLog.sole.metadata).to include("invite_revoked" => true)
+  end
+
+  it "preserves siblings' links when the normalized email does not change" do
+    sibling = create(:guardian_participant_event, guardian: guardian,
+      participant_event: create(:participant_event, event: event))
+    token = sibling.generate_invite_token!
+
+    result = update(context_for(global_admin, surface: :html), { email: " PARENT@EXAMPLE.CON ", city: "Shelbyville" })
+
+    expect(result).to be_success
+    expect(GuardianParticipantEvent.find_by_invite_token!(token)).to eq(sibling)
+  end
+
   it "tells the old address when staff change the email or phone, and only then" do
     ops = context_for(staff("ops"), surface: :html)
     notice = [ GuardianMailer, :contact_details_changed ]
@@ -126,15 +183,28 @@ RSpec.describe Guardians::Update do
     expect(AuditLog.count).to eq(0)
   end
 
-  it "undoes the correction when the old link can't be revoked, rather than half-applying it" do
+  it "undoes the correction and all revocations if any shared link cannot be revoked" do
     token = link.generate_invite_token!
-    allow(link).to receive(:revoke_invite_token!).and_raise(ActiveRecord::RecordInvalid.new(link))
+    sibling = create(:guardian_participant_event, guardian: guardian,
+      participant_event: create(:participant_event, event: event))
+    sibling_token = sibling.generate_invite_token!
+    revocations = 0
+    allow_any_instance_of(GuardianParticipantEvent).to receive(:revoke_invite_token!).and_wrap_original do |method|
+      revocations += 1
+      raise ActiveRecord::RecordInvalid.new(method.receiver) if revocations == 2
 
-    result = update(context_for(global_admin, surface: :html), { email: "parent@example.com" })
+      method.call
+    end
 
-    expect(result.code).to eq(:invalid)
+    expect do
+      result = update(context_for(global_admin, surface: :html), { email: "parent@example.com" })
+      expect(result.code).to eq(:invalid)
+    end.not_to have_enqueued_mail(GuardianMailer, :contact_details_changed)
+
+    expect(revocations).to eq(2)
     expect(guardian.reload.email).to eq("parent@example.con")
     expect(GuardianParticipantEvent.find_by_invite_token!(token)).to eq(link)
+    expect(GuardianParticipantEvent.find_by_invite_token!(sibling_token)).to eq(sibling)
     expect(AuditLog.count).to eq(0)
   end
 
