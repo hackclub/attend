@@ -41,6 +41,56 @@ RSpec.describe "Asking for a visa letter", type: :request do
   context "signed in" do
     before { sign_in applicant }
 
+    context "with custom questions" do
+      before do
+        create(:visa_letter_template, event: event, name: "Travel stipend",
+          custom_fields: "embassy_city = Embassy or consulate city\ncountry = Destination country",
+          body: "To {{embassy_city}}, {{country}}\n#{VisaLetterTemplate::STARTER_BODY}")
+        create(:visa_letter_template, event: event, name: "No stipend", custom_fields: "embassy_city = Embassy or consulate city",
+          body: "To {{embassy_city}}\n#{VisaLetterTemplate::STARTER_BODY}")
+        create(:visa_letter_template, event: event, active: false, custom_fields: "other = Other",
+          body: "{{other}}\n#{VisaLetterTemplate::STARTER_BODY}")
+      end
+
+      it "asks shared questions once, without offering applicants a letter type" do
+        get visas_apply_path(event.slug)
+        page = Capybara.string(response.body)
+        expect(page).to have_field("Embassy or consulate city", count: 1)
+        expect(page.find_field("Embassy or consulate city")[:required]).to be_present
+        expect(page.find_field("Destination country (if applicable)")[:required]).to be_nil
+        expect(page).not_to have_field("Other")
+        expect(response.body).not_to include("Travel stipend", "No stipend")
+      end
+
+      it "requires shared answers, rejects multiline answers and keeps input after validation" do
+        [ "  ", "Text\nAnother paragraph", "x" * 201 ].each do |city|
+          post visas_apply_path(event.slug), params: { visa_letter_application: details.merge(custom_answers: { embassy_city: city, country: "France" }) }
+          expect(response).to have_http_status(:unprocessable_entity)
+          expect(response.body).to include('value="France"')
+        end
+        expect(VisaLetterApplication.count).to eq(0)
+      end
+
+      it "only stores configured answers and lets the applicant correct them" do
+        answers = { embassy_city: "  Lyon  ", participant_full_name: "Override", other: "Other" }
+        post visas_apply_path(event.slug), params: { visa_letter_application: details.merge(custom_answers: answers, approved_template: { name: "Mine" }) }
+        application = VisaLetterApplication.last
+        expect(application.approved_template).to be_nil
+        expect(application.custom_answers.keys).to match_array(%w[embassy_city country])
+        expect(application.custom_answers.dig("embassy_city", "value")).to eq("Lyon")
+        expect(application.ciphertext_for(:custom_answers)).not_to include("Lyon")
+        expect(application.versions.map(&:object_changes).to_s).not_to include("Lyon")
+        follow_redirect!
+        expect(response.body).to include("Embassy or consulate city", "Lyon")
+
+        application.reject!(by: create(:user), reason: "Please correct the city")
+        get visas_apply_path(event.slug)
+        expect(Capybara.string(response.body)).to have_field("Embassy or consulate city", with: "Lyon")
+        post visas_apply_path(event.slug), params: { visa_letter_application: details.merge(custom_answers: { embassy_city: "Paris" }) }
+        expect(application.reload.custom_answers.dig("embassy_city", "value")).to eq("Paris")
+      end
+    end
+
     it "pre-fills the form from their Hack Club account" do
       get visas_apply_path(event.slug)
 

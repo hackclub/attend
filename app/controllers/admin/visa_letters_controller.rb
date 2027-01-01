@@ -26,6 +26,7 @@ module Admin
     end
 
     def show
+      @templates = VisaLetterTemplate.available_for(@event) if @application.pending?
       AuditLog.log_view_later(record: @application, actor: current_user, event: @event,
         metadata: { what: "visa_letter_application" })
     end
@@ -39,7 +40,7 @@ module Admin
 
     def approve_letter
       @record = @application
-      @application.approve!(by: current_user, notes: params[:admin_notes])
+      @application.approve!(by: current_user, template_id: params[:template_id], notes: params[:admin_notes])
       GenerateVisaLetterJob.perform_later(@application)
       redirect_to admin_event_visa_letter_path(@event, @application),
         notice: "Application approved successfully. The visa letter will be generated and sent."

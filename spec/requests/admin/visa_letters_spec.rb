@@ -56,6 +56,62 @@ RSpec.describe "Admin visa letters", type: :request do
         expect(AuditLog.where(action: "approve_letter", record_id: application.id)).to exist
       end
 
+      context "with a choice of letter types" do
+        let!(:stipend) do
+          create(:visa_letter_template, event: event, name: "With travel stipend", custom_fields: "embassy_city = Embassy city",
+            body: "To {{embassy_city}}. We will provide a travel stipend to {{participant_full_name}} for {{event_name}}. Reference {{reference_number}}.")
+        end
+        let!(:standard) { create(:visa_letter_template, event: event, name: "No travel stipend") }
+
+        it "requires a choice and rejects inactive, default and other events' templates" do
+          inactive = create(:visa_letter_template, event: event, active: false, name: "Archived wording")
+          other = create(:visa_letter_template, event: create(:event), name: "Other wording")
+          get admin_event_visa_letter_path(event, application)
+          page = Capybara.string(response.body)
+          expect(page).to have_unchecked_field("No travel stipend")
+          expect(response.body).to include("We will provide a travel stipend")
+          expect(page).to have_field("With travel stipend", disabled: true)
+          expect(page).not_to have_field("Archived wording")
+          expect(page).not_to have_field("Other wording")
+          expect(page).not_to have_field("Default visa letter")
+
+          [ nil, inactive.id, other.id, VisaLetterTemplate.default_template.id, stipend.id ].each do |id|
+            expect {
+              post approve_admin_event_visa_letter_path(event, application), params: { template_id: id }
+            }.not_to have_enqueued_job(GenerateVisaLetterJob)
+            expect(application.reload).to be_pending
+          end
+          expect(flash[:alert]).to include("Embassy city")
+        end
+
+        it "issues the selected wording and signature even if the template changes while queued" do
+          stipend.signature_image.attach(io: file_fixture("headshot.png").open, filename: "signature.png", content_type: "image/png")
+          application.update!(custom_answers: { "embassy_city" => { "label" => "Embassy city", "value" => "Nairobi" } })
+          get admin_event_visa_letter_path(event, application)
+          expect(response.body).to include("Embassy city", "Nairobi")
+          expect(Capybara.string(response.body)).to have_unchecked_field("With travel stipend")
+
+          post approve_admin_event_visa_letter_path(event, application), params: { template_id: stipend.id }
+          expect(application.reload.approved_template["id"]).to eq(stipend.id)
+          expect(application.approved_signature.blob).to eq(stipend.signature_image.blob)
+          stipend.update!(name: "Renamed", body: VisaLetterTemplate::STARTER_BODY, custom_fields: nil, active: false)
+          perform_enqueued_jobs(only: GenerateVisaLetterJob)
+
+          expect(application.reload).to be_letter_sent
+          text = PDF::Reader.new(StringIO.new(application.letter_pdf.download)).pages.map(&:text).join(" ").squish
+          expect(text).to include("To Nairobi. We will provide a travel stipend to Ada Example for Fictional Hackathon.")
+          get admin_event_visa_letter_path(event, application)
+          expect(response.body).to include("With travel stipend")
+          expect(application.update(custom_answers: {})).to be(false)
+        end
+
+        it "allows the other letter when a stipend-only field is missing" do
+          post approve_admin_event_visa_letter_path(event, application), params: { template_id: standard.id }
+          expect(application.reload.approved_template["id"]).to eq(standard.id)
+          expect(application).to be_approved
+        end
+      end
+
       it "rejects with a saved reason and emails the applicant" do
         expect {
           post reject_admin_event_visa_letter_path(event, application),

@@ -20,7 +20,8 @@ RSpec.describe "Admin visa letter templates", type: :request do
 
       it "adds, edits, previews and removes a template" do
         post admin_visa_letter_templates_path, params: { visa_letter_template: {
-          name: "Default letter", body: VisaLetterTemplate::STARTER_BODY, signatory_name: "Fictional Signatory",
+          name: "Default letter", body: "To {{embassy_city}}\n#{VisaLetterTemplate::STARTER_BODY}",
+          custom_fields: "embassy_city = Embassy city", signatory_name: "Fictional Signatory",
           signatory_title: "Executive Director", is_default: "1", active: "1"
         } }
         template = VisaLetterTemplate.find_by!(name: "Default letter")
@@ -29,7 +30,7 @@ RSpec.describe "Admin visa letter templates", type: :request do
         get preview_admin_visa_letter_template_path(template)
         expect(response.media_type).to eq("application/pdf")
         text = PDF::Reader.new(StringIO.new(response.body)).pages.map(&:text).join(" ").squish
-        expect(text).to include("Ada Example")
+        expect(text).to include("Ada Example", "To Sample Embassy city")
 
         patch admin_visa_letter_template_path(template), params: { visa_letter_template: { signatory_title: "Director" } }
         expect(template.reload.signatory_title).to eq("Director")

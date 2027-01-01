@@ -4,12 +4,12 @@
     <section class="cs-container">
       <div class="cs-container-header"><h2 class="cs-h2">Template</h2></div>
       <div class="cs-container-body space-y-5">
-        <%= cs_form_field f, :name, constraint: "For staff only. For example: Default visa letter" do |aria| %>
+        <%= cs_form_field f, :name, constraint: "Reviewers choose by name. Use distinct names such as “With travel stipend” and “No travel stipend”." do |aria| %>
           <%= f.text_field :name, class: "cs-input", required: true, **aria %>
         <% end %>
 
         <%= cs_form_field f, :event_id, label: "Event", optional: true,
-              description: "Leave empty for a template every event can use." do |aria| %>
+              description: "Add an active template for each letter type an event offers. Events without their own use the global default." do |aria| %>
           <%= f.collection_select :event_id, Event.order(starts_at: :desc), :id, :name, { include_blank: "Every event" }, class: "cs-select", **aria %>
         <% end %>
 
@@ -41,10 +41,15 @@
         <%= cs_form_field f, :body, label: "Letter body", constraint: "At least 100 characters." do |aria| %>
           <%= f.text_area :body, rows: 22, class: "cs-input font-mono text-sm", required: true, **aria %>
         <% end %>
+        <%= cs_form_field f, :custom_fields, label: "Custom application fields", optional: true,
+              description: "Add one field per line, like embassy_city = Town or city of the embassy or consulate. Write {{embassy_city}} in the letter where the answer belongs.",
+              constraint: "Use lowercase letters, numbers and underscores for the key. Start with a letter. Reuse the same key and label across templates to ask once. Only fields used by every available letter type are required on the form." do |aria| %>
+          <%= f.text_area :custom_fields, rows: 3, class: "cs-input", placeholder: "embassy_city = Town or city of the embassy or consulate", **aria %>
+        <% end %>
         <details>
           <summary class="cs-link cursor-pointer">Placeholders you can use</summary>
           <ul class="mt-2 grid gap-1 sm:grid-cols-2 cs-small font-mono">
-            <% VisaLetterTemplate::PLACEHOLDERS.each do |placeholder| %>
+            <% (VisaLetterTemplate::PLACEHOLDERS + template.field_labels.keys).each do |placeholder| %>
               <li>{{<%= placeholder %>}}</li>
             <% end %>
           </ul>

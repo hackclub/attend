@@ -189,11 +189,18 @@ RSpec.describe VisaLetterApplication do
       expect(VisaLetterTemplate.for_event(event).name).to eq("Event wording")
     end
 
-    it "raises instead of leaving the application approved when there's no template" do
+    it "keeps the application pending when there is no template to approve" do
       VisaLetterTemplate.update_all(active: false)
+      pending = create(:visa_letter_application, event: event)
 
-      expect { application.issue_letter! }.to raise_error(described_class::InvalidTransition, /no active visa letter template/)
-      expect(application.reload).to be_approved
+      expect { pending.approve!(by: reviewer) }.to raise_error(described_class::InvalidTransition, /no active visa letter template/)
+      expect(pending.reload).to be_pending
+    end
+
+    it "can finish an old approval without a snapshot when there is one choice" do
+      legacy = create(:visa_letter_application, event: event, status: :approved)
+      legacy.issue_letter!
+      expect(legacy.reload).to be_letter_sent
     end
 
     it "only issues letters for approved applications" do

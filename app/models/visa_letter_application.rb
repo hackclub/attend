@@ -17,13 +17,18 @@ class VisaLetterApplication < ApplicationRecord
 
   class InvalidTransition < StandardError; end
 
+  ANSWER_LIMIT = 200
+  Question = Data.define(:key, :label, :required)
+
   # The applicant's details are encrypted; a version would store them in plaintext.
-  has_paper_trail skip: %i[full_name email nationality place_of_birth phone address]
+  has_paper_trail skip: %i[full_name email nationality place_of_birth phone address custom_answers]
 
   self.implicit_order_column = "created_at"
 
   # Deterministic so the privacy hub can find an applicant by email.
   encrypts :email, deterministic: true
+  serialize :custom_answers, coder: JSON
+  encrypts :custom_answers
   encrypts :full_name, :nationality, :place_of_birth, :phone, :address
   # Declared after `encrypts`, so the address is normalized before it's
   # encrypted, and lookups by email are normalized the same way.
@@ -34,12 +39,13 @@ class VisaLetterApplication < ApplicationRecord
   belongs_to :visa_letter_invitation, optional: true
   belongs_to :reviewed_by, class_name: "User", optional: true
   has_one_attached :letter_pdf
+  has_one_attached :approved_signature
 
   enum :status, { pending: "pending", approved: "approved", rejected: "rejected", letter_sent: "letter_sent" }
   enum :rejection_type, { soft: "soft", hard: "hard" }, prefix: :rejection
 
   FROZEN_ONCE_SENT = %w[
-    event_id full_name email date_of_birth nationality place_of_birth phone address
+    event_id full_name email date_of_birth nationality place_of_birth phone address custom_answers approved_template
     reference_number verification_code letter_event_name letter_venue letter_address
     letter_city letter_country letter_starts_on letter_ends_on letter_issued_on
   ].freeze
@@ -53,6 +59,7 @@ class VisaLetterApplication < ApplicationRecord
   validates :reference_number, :verification_code, presence: true, uniqueness: true
   validates :rejection_type, :rejection_reason, presence: true, if: :rejected?
   validate :date_of_birth_in_past
+  validate :check_custom_answers, if: -> { pending? && !imported? && (new_record? || status_changed? || custom_answers_changed?) }
   # Envoy's letters were issued already, and embassies still check them.
   validate :applicant_not_banned, on: :create, unless: :imported?
   validate :letter_unchanged, on: :update
@@ -61,6 +68,10 @@ class VisaLetterApplication < ApplicationRecord
 
   before_validation :assign_reference_number, :assign_verification_code, on: :create
   before_validation(on: :create) { self.submitted_at ||= Time.current }
+
+  def custom_answers
+    super.to_h
+  end
 
   def imported?
     imported_at.present?
@@ -74,12 +85,34 @@ class VisaLetterApplication < ApplicationRecord
     rejected? && rejection_soft?
   end
 
-  def approve!(by:, notes: nil)
-    raise InvalidTransition, "only a pending application can be approved" unless pending?
-    # A ban can arrive after someone applies.
-    raise InvalidTransition, "the applicant is banned from events" if Ban.banned?(email)
+  # Staff choose the letter later. Only require answers common to every
+  # possible type, and ask shared questions once.
+  def self.questions_for(event)
+    fields = VisaLetterTemplate.available_for(event).map(&:field_labels)
+    fields.reduce({}, :merge).map do |key, label|
+      Question.new(key, label, fields.all? { |labels| labels.key?(key) })
+    end
+  end
 
-    update!(status: :approved, reviewed_by: by, reviewed_at: Time.current, admin_notes: notes.presence || admin_notes)
+  def approve!(by:, notes: nil, template_id: nil)
+    with_lock do
+      raise InvalidTransition, "only a pending application can be approved" unless pending?
+      # A ban can arrive after someone applies.
+      raise InvalidTransition, "the applicant is banned from events" if Ban.banned?(email)
+
+      choices = VisaLetterTemplate.available_for(event)
+      raise InvalidTransition, "there's no active visa letter template for #{event.name}" if choices.empty?
+
+      template_id ||= choices.first.id if choices.one?
+      template = choices.find { |choice| choice.id == template_id }
+      raise InvalidTransition, "choose an available letter type for this event" unless template
+
+      missing = template.missing_fields(self)
+      raise InvalidTransition, "missing answers for #{missing.to_sentence}. Ask the applicant to resubmit." if missing.any?
+
+      update!(status: :approved, reviewed_by: by, reviewed_at: Time.current, admin_notes: notes.presence || admin_notes,
+        approved_template: template.snapshot, approved_signature: template.signature_image.blob)
+    end
   end
 
   def reject!(by:, reason:, type: :soft, notes: nil)
@@ -126,12 +159,14 @@ class VisaLetterApplication < ApplicationRecord
     update!(rejection_type: :soft)
   end
 
-  # Freezes what the letter says, renders it and attaches it. The caller
-  # sends it. Raises when no template applies, rather than leaving the
-  # application approved with no letter, which is what Envoy did.
-  def issue_letter!(template: VisaLetterTemplate.for_event(event), issued_on: Date.current)
+  # Generate from the wording approved by staff, even if the original
+  # template has since been edited or removed. The caller sends the PDF.
+  def issue_letter!(issued_on: Date.current)
     raise InvalidTransition, "only an approved application can be issued a letter" unless approved?
-    raise InvalidTransition, "there's no active visa letter template for #{event.name}" if template.nil?
+
+    template = template_for_issue
+    raise InvalidTransition, "no unambiguous visa letter template for #{event.name}" unless template
+    raise InvalidTransition, "missing answers for this letter" if template.missing_fields(self).any?
 
     retire_verification_code if letter_issued_on.present?
     snapshot_letter_details(issued_on)
@@ -152,7 +187,7 @@ class VisaLetterApplication < ApplicationRecord
       raise InvalidTransition, "only a rejected application can be submitted again"
     end
 
-    review = { status: :pending, rejection_type: nil, rejection_reason: nil,
+    review = { status: :pending, approved_template: nil, rejection_type: nil, rejection_reason: nil,
       reviewed_by_id: nil, reviewed_at: nil, submitted_at: Time.current, imported_at: nil, letter_sent_at: nil }
     begin
       update!(attributes.merge(review))
@@ -285,6 +320,26 @@ class VisaLetterApplication < ApplicationRecord
   end
 
   private
+
+  def template_for_issue
+    # Older approvals queued before template selection have no snapshot.
+    return VisaLetterTemplate.for_event(event) unless approved_template
+
+    template = VisaLetterTemplate.new(approved_template.except("id"))
+    template.signature_image = approved_signature.blob if approved_signature.attached?
+    template
+  end
+
+  def check_custom_answers
+    self.class.questions_for(event).each do |question|
+      value = custom_answers.dig(question.key, "value")
+      if question.required && value.blank?
+        errors.add(:base, "#{question.label} is required")
+      elsif value.present? && (value.length > ANSWER_LIMIT || value.match?(/[[:cntrl:]]/))
+        errors.add(:base, "#{question.label} must be a single line of up to #{ANSWER_LIMIT} characters")
+      end
+    end
+  end
 
   def snapshot_letter_details(issued_on)
     self.letter_event_name = event.name
