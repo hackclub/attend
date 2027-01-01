@@ -14,6 +14,23 @@ RSpec.describe TicketsToolbox do
     toolbox.instance_variable_get(:@_response)[:content].first[:text]
   end
 
+  describe "tickets_index" do
+    it "pages through the visible inbox in newest activity order" do
+      older = ticket
+      newer = Ticket.create!(channel: "sms", phone_number: "+14155550112", status: "open", event: event, last_message_at: 1.hour.ago)
+      older.update!(last_message_at: 2.hours.ago)
+      Ticket.create!(channel: "sms", phone_number: "+14155550113", status: "open", event: create(:event))
+
+      first = JSON.parse(run(:index, { limit: 1 }))
+      expect(first).to include("total" => 2, "offset" => 0, "next_offset" => 1)
+      expect(first.fetch("tickets").sole.fetch("id")).to eq(newer.id)
+
+      last = JSON.parse(run(:index, { limit: 1, offset: first.fetch("next_offset") }))
+      expect(last).to include("total" => 2, "offset" => 1, "next_offset" => nil)
+      expect(last.fetch("tickets").sole.fetch("id")).to eq(older.id)
+    end
+  end
+
   describe "tickets_assign" do
     it "assigns to someone who can open the ticket, and unassigns" do
       run(:assign, { ticket_id: ticket.id, user_id: ops.id })
@@ -29,6 +46,11 @@ RSpec.describe TicketsToolbox do
       expect(run(:assign, { ticket_id: ticket.id, user_id: outsider.id })).not_to include("Outside Example")
       expect(ticket.reload.assigned_to).to be_nil
     end
+  end
+
+  it "treats a null reply body as missing" do
+    expect(run(:reply, { ticket_id: ticket.id, body: nil })).to include("Missing required parameter: body")
+    expect(ticket.ticket_messages).to be_empty
   end
 
   describe "tickets_show" do

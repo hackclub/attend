@@ -26,6 +26,7 @@ class GlobalApiToken < ApplicationRecord
   SCOPES = {
     "bans:write" => "Add emails to the ban list",
     "rooming:write" => "Add people to and remove them from stay rosters",
+    "support:people" => "Look up participants, guardians and event admins for support tickets",
     "support:read" => "Look up event admins and registrations by Slack ID"
   }.freeze
 

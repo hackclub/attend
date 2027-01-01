@@ -5,10 +5,17 @@ require "rails_helper"
 RSpec.describe "Third-party scripts on pages with a private address", type: :request do
   include Devise::Test::IntegrationHelpers
 
-  let(:scripts) { [ "plausible.io/js", "widget.mintlify.com/v1/embed.js" ] }
+  # Umami's tracker is loaded by app/javascript/utils/umami.js from this
+  # meta tag, so the tag is what has to stay off.
+  let(:scripts) { [ "plausible.io/js", "widget.mintlify.com/v1/embed.js", "umami.example/script.js" ] }
+
+  before do
+    allow(UmamiAnalytics).to receive_messages(website_id: "umami-site", host: "https://umami.example")
+  end
 
   def loaded
-    Nokogiri::HTML(response.body).css("script[src]").map { |script| script["src"] }.join(" ")
+    page = Nokogiri::HTML(response.body)
+    (page.css("script[src]").map { |script| script["src"] } + page.css("meta[name='umami-config']").map { |tag| tag["data-src"] }).join(" ")
   end
 
   def turbo_off?

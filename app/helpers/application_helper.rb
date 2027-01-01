@@ -49,46 +49,35 @@ module ApplicationHelper
   def debug_footer_info
     return nil unless Rails.env.development? || current_user&.global_admin?
 
-    unique_queries = QueryCounter.unique_query_count
-    cached_queries = QueryCounter.cached_query_count
-    rails_version = Rails.version
-    ruby_version = RUBY_VERSION
-    build_info = git_build_info
-
-    {
-      queries: unique_queries,
-      cached: cached_queries,
-      rails_version: rails_version,
-      ruby_version: ruby_version,
-      commit: build_info[:commit],
-      commit_url: build_info[:commit_url],
-      built_at: build_info[:built_at]
-    }
+    ApplicationHelper.build_info
   end
 
   GITHUB_REPO_URL = "https://github.com/hackclub/attend"
 
-  def git_build_info
-    revision_file = Rails.root.join("REVISION")
-    revision = if revision_file.exist?
-      revision_file.read.strip.presence
-    elsif Rails.env.development?
-      `git rev-parse HEAD 2>/dev/null`.strip.presence
+  # The deployed commit doesn't change while the process runs, so read it once.
+  def self.build_info
+    @build_info ||= begin
+      revision_file = Rails.root.join("REVISION")
+      revision = if revision_file.exist?
+        revision_file.read.strip.presence
+      elsif Rails.env.development?
+        `git rev-parse HEAD 2>/dev/null`.strip.presence
+      end
+
+      built_at = if revision_file.exist?
+        File.mtime(revision_file)
+      elsif Rails.env.development?
+        Time.current
+      end
+
+      sha = revision if revision&.match?(/\A\h{7,40}\z/)
+
+      {
+        commit: sha ? sha[0, 7] : revision,
+        commit_url: sha && "#{GITHUB_REPO_URL}/commit/#{sha}",
+        built_at: built_at
+      }
     end
-
-    built_at = if revision_file.exist?
-      File.mtime(revision_file)
-    elsif Rails.env.development?
-      Time.current
-    end
-
-    sha = revision if revision&.match?(/\A\h{7,40}\z/)
-
-    {
-      commit: sha ? sha[0, 7] : revision,
-      commit_url: sha && "#{GITHUB_REPO_URL}/commit/#{sha}",
-      built_at: built_at
-    }
   end
 
   def google_maps_api_key

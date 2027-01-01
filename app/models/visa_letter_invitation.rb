@@ -5,7 +5,8 @@
 class VisaLetterInvitation < ApplicationRecord
   self.implicit_order_column = "created_at"
 
-  has_paper_trail
+  # The token is the invitation link: anyone reading a version could open it.
+  has_paper_trail skip: %i[token]
 
   belongs_to :event
   belongs_to :issued_by, class_name: "User", optional: true

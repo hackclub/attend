@@ -11,7 +11,7 @@ module Api
 
       attr_reader :current_user, :current_token, :current_event_from_api_key,
                   :current_series_from_api_key, :current_series_api_token,
-                  :current_event_api_token
+                  :current_event_api_token, :current_reader
 
       # An id that doesn't resolve is a 404 with a JSON body, not the HTML
       # error page ActionController::API would otherwise hand a client.
@@ -45,6 +45,15 @@ module Api
         end
       end
 
+      # The actions a check-in reader's token reaches. A reader token is
+      # refused everywhere it isn't named here, so a new endpoint is closed to
+      # readers until someone decides otherwise.
+      class_attribute :reader_actions, instance_writer: false, default: [].freeze
+
+      def self.allows_reader(only:)
+        self.reader_actions = (reader_actions + Array(only).map(&:to_s)).uniq.freeze
+      end
+
       private
 
       # Headshot links stop working between one and two weeks after they're
@@ -68,6 +77,10 @@ module Api
 
       def authenticate_token!
         token = extract_bearer_token
+
+        # A reader token is only ever looked up as one: it never falls through
+        # to the kinds below.
+        return authenticate_reader!(token) if token&.start_with?(Reader::TOKEN_PREFIX)
 
         @current_token = MobileToken.find_by_token(token)
         if @current_token
@@ -121,6 +134,44 @@ module Api
         render json: { error: "Unauthorized" }, status: :unauthorized
       end
 
+      # A check-in reader (Reader). Unknown and unpaired tokens get the 401
+      # that tells a reader to forget its token and pair again. A live one is
+      # refused, here and so before any controller code runs, on every action
+      # that hasn't opted in with `allows_reader`.
+      #
+      # The reader acts for its operator, the staff member who answers for its
+      # scans: they are the current user for the request, or nobody when the
+      # operator's account is gone. Whether that still lets the reader scan is
+      # require_reader_event!'s to say.
+      def authenticate_reader!(token)
+        reader = Reader.find_by_token(token)
+        return render json: { error: "Unauthorized" }, status: :unauthorized unless reader
+
+        unless reader_actions.include?(action_name)
+          return render json: { error: "A reader token can't be used for this" }, status: :forbidden
+        end
+
+        @current_reader = reader
+        @current_user = reader.operator
+        Current.user = @current_user
+      end
+
+      # Renders 403 and returns false unless the calling reader may act on
+      # `event` right now: it is paired to that event, and its operator can
+      # still change it. Never a 401, which would make the reader forget a
+      # token that is still good.
+      def require_reader_event!(event)
+        message = if current_reader.event_id != event.id
+          "This reader is not paired to this event"
+        else
+          current_reader.suspension_reason
+        end
+        return true unless message
+
+        render json: { error: message }, status: :forbidden
+        false
+      end
+
       def extract_bearer_token
         header = request.headers["Authorization"]
         return nil unless header&.start_with?("Bearer ")
@@ -132,7 +183,7 @@ module Api
       # on the credential authenticate_token! resolved, so a caller sending
       # tokens that don't authenticate never gets a cache entry.
       def replica_reads_principal
-        credential = @current_token || @current_event_api_token || @current_series_api_token
+        credential = @current_token || @current_event_api_token || @current_series_api_token || @current_reader
         return "#{credential.class.name}:#{credential.id}" if credential
         return "event_api_key:#{@current_event_from_api_key.id}" if @current_event_from_api_key
 

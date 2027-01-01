@@ -194,10 +194,29 @@ RSpec.describe "MCP connection settings", type: :toolbox do
       create(:group_membership, group: group, participant_event: registration)
       room = assemble.main_rooming_context.rooms.create!(name: "101", capacity: 2)
       RoomAssignment.create!(room: room, participant_event: registration)
-      Medical.create!(participant_event: registration, allergies: "Peanuts", last_updated_by: user)
+      typed = "Wrenna Quill lives at 12 Osier Row"
+      Medical.create!(participant_event: registration, allergies: "Peanuts", emergency_action_plan: typed, additional_notes: typed,
+        last_updated_by: user)
+      Dietary.create!(participant_event: registration, intolerances: "Lactose", notes: typed)
+      Accessibility.create!(participant_event: registration, **%i[mobility_needs sensory_needs communication_needs other_needs
+        religious_practices neurodivergent_notes distance_limitations unavailable_times].index_with { typed })
+      SafeguardingInfo.create!(participant_event: registration, authorized_pickup_adults: "Wrenna Quill, +12025550123",
+        high_support_notes: "Ask Wrenna", other_instructions: "Call Tamsin first")
+      participant.update!(engagement_notes: "Sticks with Tamsin")
+      EmergencyContact.create!(participant_event: registration, name: "Tamsin Brook", phone: "+12025550123", email: "tamsin@example.com", relationship: "aunt")
+      Accommodation.create!(participant_event: registration, roommate_preferences: "Tamsin Brook", roommate_exclusions: "Odalys Finch", notes: "Tamsin asked",
+        accessibility_needs: typed, gender_identity: "other", gender_identity_other: typed, assigned_room: "With Tamsin")
+      registration.travels.create!(direction: "inbound", mode: "car", origin_address: "12 Quill Lane", carrier: "Wrenna's car", notes: "Wrenna Quill is driving")
+      registration.travels.create!(direction: "outbound", mode: "other", other_details: "Collected by Tamsin Brook")
+      # The travel calendar lists completed registrations only.
+      registration.update_columns(status: "complete")
       Note.create!(event: assemble, participant_event: registration, author: user, body: "Arriving late.", note_type: "logistical")
       incident = create(:incident, event: assemble, reported_by: user)
-      message = assemble.messages.create!(audience: "all_attendees", channels: [ "email" ], subject: "Hello", body: "Hello", status: "draft", sent_by_user: user)
+      message = assemble.messages.create!(audience: "all_attendees", channels: [ "email" ], subject: "Hello {{first_name}}", body: "Hello {{first_name}}", status: "draft", sent_by_user: user)
+      message.message_deliveries.create!(participant_event: registration, status: :failed, channel: "sms",
+        recipient_phone: participant.phone, error_message: "Failed to reach #{participant.phone}")
+      Scan.create!(participant_event: registration, scan_context: assemble.scan_contexts.first, user: user, scanned_at: Time.current)
+      assemble.event_volunteers.create!(user: create(:user, name: "Tamsin Brook", email: "tamsin@example.com"))
       ticket = Ticket.create!(channel: "sms", phone_number: "+12025550123", status: "open", event: assemble, assigned_to: user)
 
       {
@@ -209,9 +228,14 @@ RSpec.describe "MCP connection settings", type: :toolbox do
         "participant_events_consents" => registered,
         "change_requests_index" => event, "change_requests_show" => { "change_request_id" => change_request.id },
         "groups_index" => event, "groups_show" => { "group_id" => group.id }, "rooming_overview" => event,
+        "travel_index" => event, "safeguarding_show" => registered,
         "medical_show" => registered, "notes_index" => registered,
         "incidents_index" => event, "incidents_show" => { "incident_id" => incident.id },
         "messages_index" => event, "messages_show" => { "message_id" => message.id },
+        "messages_options" => event, "messages_preview" => { "message_id" => message.id },
+        "scans_contexts" => event, "scans_index" => event,
+        "staff_index" => event, "staff_volunteers" => event,
+        "staff_ticket_assignees" => { "ticket_id" => ticket.id },
         "tickets_index" => {}, "tickets_show" => { "ticket_id" => ticket.id }
       }
     end
@@ -228,9 +252,11 @@ RSpec.describe "MCP connection settings", type: :toolbox do
         call_tool(tool, params: params, as: all_scopes_auth)
 
         expect(tool_response).to be_success, "#{tool}: #{tool_response.text}"
-        leaked = [ /marlow/i, /quill/i, /mazzy/i, /wrenna/i, /tamsin/i, /brook/i, /odalys/i, /finch/i, /@example\.com/, /2025550123/, /undercity/i ]
+        leaked = [ /marlow/i, /quill/i, /mazzy/i, /wrenna/i, /tamsin/i, /brook/i, /odalys/i, /finch/i, /osier/i, /@example\.com/, /2025550123/, /undercity/i ]
           .select { |detail| tool_response.text.match?(detail) }
         expect(leaked).to eq([]), "#{tool} returned #{leaked.inspect}"
+        # What anonymized medical access is for.
+        expect(tool_response.text).to include("Peanuts", "Lactose") if tool == "medical_show"
       end
     end
 

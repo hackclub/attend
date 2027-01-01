@@ -1,0 +1,25 @@
+<% content_for :title, "Pair a reader – Attend" %>
+
+<div class="w-full max-w-lg mx-auto">
+  <%= render "shared/portal_masthead" %>
+
+  <div class="mb-8">
+    <h1 class="portal-title text-2xl mb-3">Pair a check-in reader</h1>
+    <p class="portal-body text-lg">
+      Sign in to choose the event and scan point for the reader in front of you.
+    </p>
+  </div>
+
+  <div class="portal-card p-5 sm:p-6 mb-6">
+    <h2 class="portal-heading text-base mb-1">Sign in to carry on</h2>
+    <p class="portal-hint text-sm mb-4">
+      Use the Hack Club account you run events with. You'll come straight back here.
+    </p>
+    <%= button_to user_hack_club_omniauth_authorize_path,
+          method: :post,
+          data: { turbo: false },
+          class: "portal-btn portal-btn-primary w-full sm:w-auto" do %>
+      Continue with Hack Club
+    <% end %>
+  </div>
+</div>

@@ -19,6 +19,7 @@ module Api
             :dietary,
             :safeguarding_info,
             :consents,
+            :groups,
             participant: { headshot_attachment: :blob },
             guardian_participant_events: [ :guardian, :emergency_contacts ],
             travel_inbound: :travel_legs,
@@ -51,18 +52,13 @@ module Api
         query = params[:q].to_s.strip
         return render json: { results: [] } if query.blank?
 
-        sanitized_like = "%#{ActiveRecord::Base.sanitize_sql_like(query.downcase)}%"
+        # A scanned or pasted participant id finds them too.
+        by_id = Participant.where("CAST(participants.id AS TEXT) LIKE ?", "%#{ActiveRecord::Base.sanitize_sql_like(query.downcase)}%")
         participant_events = @event.participant_events
           .joins(:participant)
-          .includes(:participant, :medical, :dietary, :safeguarding_info, scans: :scan_context)
-          .where(
-            "LOWER(participants.legal_first_name) LIKE :q OR " \
-            "LOWER(participants.legal_last_name) LIKE :q OR " \
-            "LOWER(participants.preferred_name) LIKE :q OR " \
-            "LOWER(participants.email) LIKE :q OR " \
-            "LOWER(CAST(participants.id AS TEXT)) LIKE :q",
-            q: sanitized_like
-          )
+          .merge(Participant.trigram_search(query).or(by_id))
+          .preload(:participant, :medical, :dietary, :safeguarding_info, :groups, scans: :scan_context)
+          .order(Arel.sql("#{Participant.trigram_search_rank_sql(query)} DESC"))
           .limit(20)
           .to_a
         preload_invitations_for(participant_events)
@@ -79,75 +75,37 @@ module Api
         # safeguarding leads read the roster, not add to it.
         authorize @event, :invite_participants? unless api_key_request?
 
-        email = params[:email]&.strip&.downcase
-        first_name = params[:first_name]&.strip
-        last_name = params[:last_name]&.strip
-        name = [ first_name, last_name ].compact.join(" ").presence
+        # `send_invitation: false` is for an event with its own registration
+        # site: the person is on the roster and can register there, and
+        # Attend doesn't email them a link to its own form.
+        silent = params.key?(:send_invitation) && !ActiveModel::Type::Boolean.new.cast(params[:send_invitation])
+        result = Invitations::AddToEvent.call(
+          event: @event, email: params[:email], first_name: params[:first_name], last_name: params[:last_name], details: params,
+          deliver: !silent
+        )
+        return render json: { success: false, error: result.error }, status: result.status unless result.success?
 
-        details, details_error = invitee_details
-        if details_error
-          return render json: { success: false, error: details_error }, status: :unprocessable_entity
+        held = @event.onboarding_invites_held?
+        email = result.invitation.email
+        participant_event = result.participant_event
+
+        message = if silent then "Added #{email} without an invitation email"
+        elsif held then "Invitation held for #{email}"
+        else "Invitation sent to #{email}"
         end
 
-        if email.blank?
-          return render json: { success: false, error: "Email is required" }, status: :unprocessable_entity
-        end
-
-        unless email.match?(URI::MailTo::EMAIL_REGEXP)
-          return render json: { success: false, error: "Invalid email format" }, status: :unprocessable_entity
-        end
-
-        if Ban.banned?(email)
-          return render json: { success: false, error: "This email is banned from events" }, status: :unprocessable_entity
-        end
-
-        existing_invitation = @event.invitations.for_email(email).first
-        if existing_invitation
-          error = existing_invitation.held? ? "This email has already been added; its invitation is held" : "An invitation has already been sent to this email"
-          return render json: { success: false, error: error }, status: :conflict
-        end
-
-        # LOWER() so an attendee stored in another case is still already
-        # registered.
-        if @event.participants.where("LOWER(participants.email) = ?", email).exists?
-          return render json: { success: false, error: "This email is already registered for this event" }, status: :conflict
-        end
-
-        begin
-          invitation = nil
-          participant_event = nil
-
-          # One unit: an invitation nobody is on the roster for, or a roster
-          # entry nobody was invited to, are both worse than neither.
-          ActiveRecord::Base.transaction do
-            invitation = Invitation.issue!(event: @event, email: email, name: name, send: false)
-            participant_event = register_invitee(email: email, first_name: first_name, last_name: last_name, details: details)
-          end
-
-          # Only once both rows are committed. The mail job is enqueued
-          # immediately rather than on commit, and the mailer find-or-creates
-          # the invitation, so sending from inside the transaction would
-          # resurrect and email an invitation the rollback had just undone.
-          # Honours the event's hold: while onboarding invitations are held,
-          # the invitation is recorded and goes out when they're released.
-          invitation.deliver_later
-
-          held = @event.onboarding_invites_held?
-
-          render json: {
-            success: true,
-            held: held,
-            message: held ? "Invitation held for #{email}" : "Invitation sent to #{email}",
-            event: @event.name,
-            participant_id: participant_event.participant_id,
-            participant_event_id: participant_event.id,
-            status: participant_event.status,
-            # Same gate as #participant_json: see #invite_url_for. nil while held.
-            **(include_pii? ? { invite_url: invitation_url_unless_held(invitation) } : {})
-          }, status: :created
-        rescue ActiveRecord::RecordInvalid => e
-          render json: { success: false, error: e.record.errors.full_messages.join(", ") }, status: :unprocessable_entity
-        end
+        render json: {
+          success: true,
+          held: held,
+          invitation_sent: !silent && !held,
+          message: message,
+          event: @event.name,
+          participant_id: participant_event.participant_id,
+          participant_event_id: participant_event.id,
+          status: participant_event.status,
+          # Same gate as #participant_json: see #invite_url_for. nil while held.
+          **(include_pii? ? { invite_url: invitation_url_unless_held(result.invitation) } : {})
+        }, status: :created
       end
 
       # Read-only participation check. Unlike `create`, this never sends an
@@ -235,7 +193,7 @@ module Api
 
         if attributes[:country_of_residence].present?
           country = CountryCodes.normalize(attributes[:country_of_residence])
-          return render_error(unknown_country_error(attributes[:country_of_residence])) unless country
+          return render_error(CountryCodes.unknown_message(attributes[:country_of_residence])) unless country
 
           attributes[:country_of_residence] = country
         end
@@ -329,66 +287,6 @@ module Api
       end
 
       private
-
-      # Puts the invitee on the roster immediately, in the same `invited` state
-      # a CSV import leaves them in, so staff can see them and the "Incomplete
-      # Onboarding" message audience can reach them before they ever sign in.
-      #
-      # `invited` specifically, never `in_progress`: ParticipantEvent#onboarding_held?
-      # keys off that status, and it is what keeps the wizard shut for someone
-      # whose invitation is still held by the event.
-      #
-      # Always a new participant holding only what was sent here, even when
-      # Attend already knows the address: what the person gave other events isn't
-      # this event's to see or change. Opening onboarding moves the registration
-      # onto their own record (see Participant#take_over_registration!).
-      def register_invitee(email:, first_name:, last_name:, details: {})
-        participant = Participant.create!(
-          email: email,
-          # Legal names are validated on every save, but an invitation may
-          # only carry an address. The onboarding OIDC backfill looks for the
-          # placeholder, so the real name lands on first sign-in.
-          legal_first_name: first_name.presence || Participant::NAME_PLACEHOLDER,
-          legal_last_name: last_name.presence || Participant::NAME_PLACEHOLDER,
-          **details
-        )
-
-        # The birthday is kept even if it ages them out; onboarding holds them
-        # until staff sort it out (see ParticipantEvent#skip_age_check).
-        ParticipantEvent.create!(participant: participant, event: @event, status: :invited, skip_age_check: true)
-      end
-
-      # Optional details an integration can send with an invitation, so the
-      # participant's record starts filled in. Returns [attributes, error].
-      def invitee_details
-        details = {}
-        details[:preferred_name] = params[:preferred_name].to_s.strip if params[:preferred_name].present?
-        if params[:date_of_birth].present?
-          date_of_birth = Date.iso8601(params[:date_of_birth].to_s)
-          return [ nil, "date_of_birth can't be in the future" ] if date_of_birth > Date.current
-
-          details[:date_of_birth] = date_of_birth
-        end
-        details[:phone] = params[:phone].to_s.strip if params[:phone].present?
-        Participant::ADDRESS_FIELDS.each do |field|
-          details[field] = params[field].to_s.strip if params[field].present?
-        end
-
-        if params[:country].present?
-          country = CountryCodes.normalize(params[:country])
-          return [ nil, unknown_country_error(params[:country]) ] unless country
-
-          details[:country_of_residence] = country
-        end
-
-        [ details, nil ]
-      rescue Date::Error
-        [ nil, "date_of_birth must be a date in YYYY-MM-DD format" ]
-      end
-
-      def unknown_country_error(value)
-        "#{value.to_s.inspect} isn't a country Attend knows. Send an ISO 3166-1 alpha-2 code (e.g. US) or the country's English name."
-      end
 
       # An API key may send invitations, read minimal identity/registration
       # data (lookup, roster), and manage a registration (update, destroy) —
@@ -496,6 +394,7 @@ module Api
             :accommodation,
             :safeguarding_info,
             :consents,
+            :groups,
             guardian_participant_events: [ :guardian, :emergency_contacts ],
             travel_inbound: :travel_legs,
             travel_outbound: :travel_legs,
@@ -533,6 +432,7 @@ module Api
           **safeguarding_flags_json(safeguarding),
 
           waiver_signed: pe.waiver_signed?,
+          groups: groups_json(pe),
           updated_at: pe.updated_at.iso8601
         }
 
@@ -570,6 +470,16 @@ module Api
         end
 
         data
+      end
+
+      # The event's groups the person is in, as a scan's own response lists
+      # them. Empty at an event that doesn't use groups. Sorted here, as
+      # Group.ordered would, so a preloaded roster costs no query per person.
+      def groups_json(pe)
+        return [] unless @event.groups_enabled?
+
+        pe.groups.sort_by { |group| [ group.position, group.name ] }
+          .map { |group| { id: group.id, name: group.name, color: group.normalized_color } }
       end
 
       # Left out, not sent as false, for callers who can't see safeguarding

@@ -1,4 +1,6 @@
 class ChangeRequestsToolbox < ApplicationToolbox
+  include ToolInput
+
   # Registration change requests: what participants file from their dashboard
   # when they need a guardian replaced, their signed identity (legal name, date
   # of birth) corrected, or support. Staff review them on the admin change
@@ -12,10 +14,12 @@ class ChangeRequestsToolbox < ApplicationToolbox
     param :status, :string, "Filter by status", enum: %w[pending approved follow_up_needed dismissed], optional: true
     param :participant_event_id, :string, "Only requests for this registration", optional: true
     param :limit, :integer, "Max results (default 50, max 200)", optional: true, default: 50
+    param :offset, :integer, "Skip this many: pass the last response's next_offset for the next page", optional: true, default: 0
   end
   def index
     require_event!
     authorize! current_event, :show?
+    check_choice!(params, :status, RegistrationChangeRequest.statuses.keys)
 
     scope = policy_scope(RegistrationChangeRequest)
       .joins(:participant_event)
@@ -24,12 +28,12 @@ class ChangeRequestsToolbox < ApplicationToolbox
       .pending_first
     scope = scope.where(status: params[:status]) if params[:status].present?
     scope = scope.where(participant_event_id: params[:participant_event_id]) if params[:participant_event_id].present?
-    limit = params[:limit].to_i.clamp(1, 200)
+    requests, paging = paginate(scope, max: 200)
 
     render json: {
       event: current_event.name,
-      total: scope.count,
-      change_requests: scope.limit(limit).map { |r| serialize_request(r) }
+      **paging,
+      change_requests: requests.map { |r| serialize_request(r) }
     }
   end
 

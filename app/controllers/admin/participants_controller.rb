@@ -34,14 +34,7 @@ module Admin
         @participant_events = @participant_events.preload(scans: :scan_context) if current_event.phase_at == :ended
 
         if params[:search].present?
-          search_term = "%#{ActiveRecord::Base.sanitize_sql_like(params[:search])}%"
-          @participant_events = @participant_events.joins(:participant).where(
-            "participants.legal_first_name ILIKE :term OR " \
-            "participants.legal_last_name ILIKE :term OR " \
-            "participants.preferred_name ILIKE :term OR " \
-            "participants.email ILIKE :term",
-            term: search_term
-          )
+          @participant_events = @participant_events.joins(:participant).merge(Participant.trigram_search(params[:search]))
         end
 
         if params[:status].present?
@@ -385,20 +378,14 @@ module Admin
       authorize @participant_event, :view_safeguarding?
       @safeguarding_info = @participant_event.safeguarding_info || @participant_event.build_safeguarding_info
       @guardians = @participant_event.guardians.includes(:guardian_participant_events)
-      @emergency_contacts = EmergencyContact.left_joins(:guardian_participant_event).where(
-        "emergency_contacts.participant_event_id = :pe_id OR guardian_participant_events.participant_event_id = :pe_id",
-        pe_id: @participant_event.id
-      )
+      @emergency_contacts = EmergencyContact.for_registration(@participant_event)
     end
 
     def update_safeguarding
       authorize @participant_event, :update_safeguarding?
       @safeguarding_info = @participant_event.safeguarding_info || @participant_event.build_safeguarding_info
       @guardians = @participant_event.guardians.includes(:guardian_participant_events)
-      @emergency_contacts = EmergencyContact.left_joins(:guardian_participant_event).where(
-        "emergency_contacts.participant_event_id = :pe_id OR guardian_participant_events.participant_event_id = :pe_id",
-        pe_id: @participant_event.id
-      )
+      @emergency_contacts = EmergencyContact.for_registration(@participant_event)
 
       if @safeguarding_info.update(safeguarding_params)
         redirect_to admin_event_participant_path(current_event, @participant_event), notice: "Safeguarding information updated."
@@ -733,15 +720,9 @@ module Admin
 
       @query = params[:q].to_s.strip
       if @query.present?
-        term = "%#{ActiveRecord::Base.sanitize_sql_like(@query)}%"
         @candidates = Participant
           .where.not(id: @participant.id)
-          .where(
-            "legal_first_name ILIKE :term OR legal_last_name ILIKE :term OR " \
-            "preferred_name ILIKE :term OR email ILIKE :term OR " \
-            "CONCAT(legal_first_name, ' ', legal_last_name) ILIKE :term",
-            term: term
-          )
+          .trigram_search_ranked(@query)
           .includes(:user, participant_events: :event)
           .order(:legal_last_name, :legal_first_name)
           .limit(20)
@@ -807,6 +788,11 @@ module Admin
       if gpe.completed?
         redirect_to admin_event_participant_path(current_event, @participant_event),
           alert: "#{gpe.guardian.full_name} has already completed the guardian portal, so there is no link to copy."
+        return
+      end
+
+      if @participant_event.guardian_waiting_for_identity_verification?
+        redirect_to admin_event_participant_path(current_event, @participant_event), alert: Guardians::ResendInvite::IDENTITY_UNVERIFIED
         return
       end
 
@@ -1193,10 +1179,7 @@ module Admin
     def emergency_contacts_for_profile
       return nil unless !can_view_participant_pii? || policy(@participant_event).view_safeguarding?
 
-      EmergencyContact.left_joins(:guardian_participant_event).where(
-        "emergency_contacts.participant_event_id = :pe_id OR guardian_participant_events.participant_event_id = :pe_id",
-        pe_id: @participant_event.id
-      ).by_priority
+      EmergencyContact.for_registration(@participant_event).by_priority
     end
 
     def set_participant_header_data
@@ -1371,14 +1354,7 @@ module Admin
     def apply_table_search(scope)
       return scope unless @search
 
-      term = "%#{ActiveRecord::Base.sanitize_sql_like(@search)}%"
-      scope.joins(:participant).where(
-        "participants.legal_first_name ILIKE :term OR " \
-        "participants.legal_last_name ILIKE :term OR " \
-        "participants.preferred_name ILIKE :term OR " \
-        "participants.email ILIKE :term",
-        term: term
-      )
+      scope.joins(:participant).merge(Participant.trigram_search(@search))
     end
 
     def apply_table_filters(scope)

@@ -46,3 +46,11 @@
 # Ignore Docker-related files
 /.dockerignore
 /Dockerfile*
+
+# Not read at runtime. DocsController serves docs/openapi.yml; the rest of
+# docs/ is the Mintlify site's source.
+/spec
+/docs/*
+!/docs/openapi.yml
+/feedback
+/.impeccable

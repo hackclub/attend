@@ -1,5 +1,5 @@
 import { Controller } from "@hotwired/stimulus"
-import { roomingRequest, renderStream, errorMessage } from "utils/rooming_request"
+import { roomingRequest, renderStream, errorMessage } from "helpers/rooming_request"
 
 // The rooming wizard's assignments step: drag a participant between rooms or
 // back to the unassigned list, drag a room card to reorder the rooms, and

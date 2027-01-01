@@ -42,7 +42,7 @@ module Admin
       end
 
       @recent_scans = all_scans
-        .includes(:user, :scan_context, :participant, participant_event: :participant)
+        .includes(:user, :reader, :scan_context, :participant, participant_event: :participant)
         .recent
         .limit(10)
 
@@ -64,7 +64,7 @@ module Admin
       else
         Scan.for_event(current_event)
           .where(scanned_at: event_today)
-          .includes(:user, :scan_context, :participant, participant_event: :participant)
+          .includes(:user, :reader, :scan_context, :participant, participant_event: :participant)
           .recent
           .limit(50)
       end
@@ -183,6 +183,9 @@ module Admin
       rescue ScanRecorder::ClientScanIdConflict => error
         render json: { error: error.message }, status: :conflict
         return
+      rescue ScanRecorder::InactiveRegistration => error
+        render json: { error: error.message }, status: :unprocessable_entity
+        return
       end
 
       scan = result.scan
@@ -266,7 +269,7 @@ module Admin
 
     def history
       @scans = Scan.for_event(current_event)
-        .includes(:user, :scan_context, :participant, participant_event: :participant)
+        .includes(:user, :reader, :scan_context, :participant, participant_event: :participant)
         .recent
 
       if params[:search].present?

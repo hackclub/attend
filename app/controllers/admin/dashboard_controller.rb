@@ -171,6 +171,9 @@ class Admin::DashboardController < Admin::BaseController
   # rows stay out of the list. The view reads only token columns, no associations.
   def load_event_api_tokens
     @event_api_tokens = @event.event_api_tokens.active.order(created_at: :desc)
+    @webhook_endpoints = @event.webhook_endpoints.order(:created_at).to_a
+    @webhook_deliveries = WebhookDelivery.where(webhook_endpoint: @webhook_endpoints)
+      .includes(:webhook_endpoint).recent.limit(15).to_a
   end
 
   AIRTABLE_OWNER_LOST = "Airtable sync is off, because the account it uses belongs to someone who no longer " \

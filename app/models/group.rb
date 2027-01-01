@@ -19,6 +19,8 @@ class Group < ApplicationRecord
 
   scope :ordered, -> { order(:position, :name) }
 
+  after_update_commit :touch_members, if: -> { saved_change_to_name? || saved_change_to_color? || saved_change_to_position? }
+
   def normalized_color
     return nil if color.blank?
     color.start_with?("#") ? color : "##{color}"
@@ -29,6 +31,13 @@ class Group < ApplicationRecord
   end
 
   private
+
+  # A person's groups are listed with them on the participants API, name and
+  # colour included, so a renamed or recoloured group has to reach a roster
+  # sync as a change to each member. No callbacks: only the time moves.
+  def touch_members
+    participant_events.touch_all
+  end
 
   def travel_calendar_event_ids
     [ event_id, saved_change_to_event_id&.first ]

@@ -34,6 +34,38 @@ RSpec.describe "Api::V1::Scans", type: :request, fiat_registrations: true do
       end
     end
 
+    it "refuses someone who is only registered for another event" do
+      elsewhere = create(:participant_event)
+
+      [ elsewhere.participant.id, elsewhere.id, "attend://checkin/#{elsewhere.participant.id}" ].each do |identifier|
+        expect {
+          post "/api/v1/events/#{event.id}/scans",
+            params: { participant_id: identifier, scan_context_id: scan_context.id },
+            headers: auth_headers, as: :json
+        }.not_to change(Scan, :count)
+
+        expect(response).to have_http_status(:not_found)
+        expect(response.parsed_body).to eq("error" => "Participant not found for this event")
+      end
+    end
+
+    # Their old unsigned code is the same at every event, so it finds the
+    # registration they withdrew from here.
+    it "refuses someone withdrawn from this event who is going to another" do
+      create(:participant_event, participant: participant_event.participant)
+      participant_event.update_columns(status: "withdrawn")
+
+      expect {
+        post "/api/v1/events/#{event.id}/scans",
+          params: { participant_id: "attend://checkin/#{participant_event.participant.id}", scan_context_id: scan_context.id },
+          headers: auth_headers, as: :json
+      }.not_to change(Scan, :count)
+
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(response.parsed_body["error"]).to start_with("This registration was withdrawn")
+      expect(response.parsed_body).not_to have_key("participant")
+    end
+
     it "accepts an active passport when event badge issuance is disabled" do
       event.update!(nfc_badges_enabled: false)
       owner = create(:user)
@@ -393,6 +425,254 @@ RSpec.describe "Api::V1::Scans", type: :request, fiat_registrations: true do
       expect(response).to have_http_status(:ok)
       expect(participant_event.reload.updated_at).to be > previous_updated_at
       expect(participant_event.scans.where(scan_context: scan_context)).to be_empty
+    end
+  end
+
+  # What the app's reader monitor follows.
+  describe "GET /api/v1/events/:event_id/scans for the reader monitor" do
+    let(:check_in) { event.scan_contexts.find_by!(checks_in: true) }
+    let(:lunch) { event.scan_contexts.create!(name: "Lunch", kind: "tracking_only") }
+    let(:robin) { create(:participant_event, event: event) }
+    let(:sam) { create(:participant_event, event: event) }
+
+    def scan!(participant_event, scan_context: check_in, at: Time.current, **attributes)
+      participant_event.scans.create!(scan_context: scan_context, user: admin, scanned_at: at, **attributes)
+    end
+
+    def list(**params)
+      get "/api/v1/events/#{event.id}/scans", params: params, headers: auth_headers
+      expect(response).to have_http_status(:ok), response.body
+      response.parsed_body
+    end
+
+    describe "scans made by readers" do
+      let(:door) { create(:reader, event: event, name: "Door 1") }
+      let(:gate) { create(:reader, event: event, name: "Gate") }
+      let!(:by_hand) { scan!(robin, client_scan_id: "phone-#{SecureRandom.uuid}") }
+      let!(:unmarked) { scan!(sam) }
+      let!(:by_door) { scan!(robin, scan_context: lunch, reader: door, client_scan_id: "pm3:door-1:#{SecureRandom.uuid}") }
+      let!(:by_gate) { scan!(sam, scan_context: lunch, reader: gate) }
+      let!(:by_token_reader) { scan!(sam, client_scan_id: "pm3:side-door:#{SecureRandom.uuid}") }
+
+      def ids(**params)
+        list(**params)["scans"].map { |scan| scan["id"] }
+      end
+
+      it "lists every scan without a filter" do
+        expect(ids).to contain_exactly(by_hand.id, unmarked.id, by_door.id, by_gate.id, by_token_reader.id)
+      end
+
+      it "narrows to scans a reader made, paired or set up with a token" do
+        expect(ids(readers_only: true)).to contain_exactly(by_door.id, by_gate.id, by_token_reader.id)
+        expect(ids(readers_only: "false")).to include(by_hand.id)
+      end
+
+      it "finds reader scans however many other scans came after them" do
+        travel_to(1.hour.ago) { by_door.update_columns(scanned_at: Time.current) }
+        105.times { |n| scan!(create(:participant_event, event: event), at: n.seconds.ago) }
+
+        expect(list["scans"].map { |scan| scan["id"] }).not_to include(by_door.id)
+        expect(ids(readers_only: true)).to include(by_door.id)
+      end
+
+      it "narrows to one paired reader" do
+        expect(ids(reader_id: door.id)).to eq([ by_door.id ])
+        expect(ids(reader_id: SecureRandom.uuid)).to eq([])
+      end
+
+      it "still finds a reader's scans here after it moved to another event" do
+        door.update!(event: create(:event), scan_context: nil)
+
+        expect(ids(reader_id: door.id)).to eq([ by_door.id ])
+      end
+
+      it "narrows to one token reader by the slug in its scan ids" do
+        expect(ids(reader_slug: "side-door")).to eq([ by_token_reader.id ])
+        # A paired reader's scans carry a slug too, and are found by its id.
+        expect(ids(reader_slug: "door-1")).to eq([])
+        expect(ids(reader_slug: "side")).to eq([])
+      end
+
+      it "narrows a since poll too, and combines with a scan point" do
+        since = 1.minute.ago.iso8601(6)
+
+        expect(ids(readers_only: true, since: since)).to contain_exactly(by_door.id, by_gate.id, by_token_reader.id)
+        expect(ids(readers_only: true, scan_context_id: lunch.id)).to contain_exactly(by_door.id, by_gate.id)
+      end
+
+      it "refuses a reader_id or reader_slug that couldn't be one" do
+        get "/api/v1/events/#{event.id}/scans", params: { reader_id: "door" }, headers: auth_headers
+        expect(response).to have_http_status(:unprocessable_entity)
+        expect(response.parsed_body["error"]).to include("reader_id")
+
+        [ "Side Door", "side_door", "%", "a" * 33 ].each do |slug|
+          get "/api/v1/events/#{event.id}/scans", params: { reader_slug: slug }, headers: auth_headers
+          expect(response).to have_http_status(:unprocessable_entity)
+          expect(response.parsed_body["error"]).to include("reader_slug")
+        end
+      end
+    end
+
+    describe "first scan or repeat" do
+      def standing(scan, **params)
+        list(**params)["scans"].find { |listed| listed["id"] == scan.id }.slice("first_scan_in_context", "first_scanned_at")
+      end
+
+      it "says which of a person's scans at a scan point was the first" do
+        first = scan!(robin, at: 10.minutes.ago)
+        repeat = scan!(robin, at: 2.minutes.ago)
+        elsewhere = scan!(robin, scan_context: lunch, at: 1.minute.ago)
+        someone_else = scan!(sam, at: 5.minutes.ago)
+
+        expect(standing(first)).to eq("first_scan_in_context" => true, "first_scanned_at" => first.scanned_at.iso8601)
+        expect(standing(repeat)).to eq("first_scan_in_context" => false, "first_scanned_at" => first.scanned_at.iso8601)
+        expect(standing(elsewhere)).to eq("first_scan_in_context" => true, "first_scanned_at" => elsewhere.scanned_at.iso8601)
+        expect(standing(someone_else)).to eq("first_scan_in_context" => true, "first_scanned_at" => someone_else.scanned_at.iso8601)
+      end
+
+      it "goes by when a scan happened, so one held on an offline reader can take first place" do
+        seen_first = scan!(robin, at: 2.minutes.ago)
+        expect(standing(seen_first)["first_scan_in_context"]).to be(true)
+
+        held = scan!(robin, at: 10.minutes.ago)
+
+        expect(standing(held)).to eq("first_scan_in_context" => true, "first_scanned_at" => held.scanned_at.iso8601)
+        expect(standing(seen_first)).to eq("first_scan_in_context" => false, "first_scanned_at" => held.scanned_at.iso8601)
+      end
+
+      it "knows about a first scan that isn't on the page" do
+        first = travel_to(1.hour.ago) { scan!(robin) }
+        repeat = scan!(robin)
+
+        since = 1.minute.ago.iso8601(6)
+        expect(list(since: since)["scans"].map { |scan| scan["id"] }).to eq([ repeat.id ])
+        expect(standing(repeat, since: since)).to eq("first_scan_in_context" => false, "first_scanned_at" => first.scanned_at.iso8601)
+      end
+
+      it "agrees with what the scan itself was told" do
+        post "/api/v1/events/#{event.id}/scans", params: { participant_id: robin.id, scan_context_id: check_in.id }, headers: auth_headers, as: :json
+        first = response.parsed_body
+        post "/api/v1/events/#{event.id}/scans", params: { participant_id: robin.id, scan_context_id: check_in.id }, headers: auth_headers, as: :json
+        repeat = response.parsed_body
+
+        expect(first["scan"]).to include("first_scan_in_context" => true, "first_scanned_at" => first["first_scanned_at"])
+        expect(repeat["scan"]).to include("first_scan_in_context" => false, "first_scanned_at" => first["first_scanned_at"])
+
+        listed = list["scans"].index_by { |scan| scan["id"] }
+        expect(listed[first.dig("scan", "id")]).to eq(first["scan"])
+        expect(listed[repeat.dig("scan", "id")]).to eq(repeat["scan"])
+      end
+
+      it "costs the same number of queries however many scans are on the page" do
+        count_queries = lambda do
+          count = 0
+          subscription = ActiveSupport::Notifications.subscribe("sql.active_record") do |*, payload|
+            count += 1 unless payload[:name].to_s.match?(/SCHEMA|TRANSACTION/)
+          end
+          list
+          count
+        ensure
+          ActiveSupport::Notifications.unsubscribe(subscription)
+        end
+
+        scan!(robin)
+        list # warms whatever is cached per token or event
+        few = count_queries.call
+        6.times { scan!(create(:participant_event, event: event)) }
+        scan!(robin)
+
+        expect(count_queries.call).to eq(few)
+      end
+    end
+
+    describe "scans that were undone" do
+      it "names the scans removed since the last poll" do
+        kept = scan!(robin)
+        undone = scan!(sam)
+        since = list["synced_at"]
+
+        delete "/api/v1/events/#{event.id}/scans/#{sam.id}", params: { scan_context_id: check_in.id }, headers: auth_headers
+        expect(response).to have_http_status(:ok)
+
+        page = list(since: since)
+        expect(page["removed_scan_ids"]).to eq([ undone.id ])
+        expect(page["scans"]).to eq([])
+        expect(list["scans"].map { |scan| scan["id"] }).to eq([ kept.id ])
+      end
+
+      it "makes the scan after an undone one the first" do
+        first = scan!(robin, at: 10.minutes.ago)
+        repeat = scan!(robin, at: 2.minutes.ago)
+        first.destroy!
+
+        expect(list["scans"].sole).to include("id" => repeat.id, "first_scan_in_context" => true)
+      end
+
+      it "is an empty list without since, where the list is already what stands" do
+        scan!(robin).destroy!
+
+        expect(list["removed_scan_ids"]).to eq([])
+      end
+
+      it "stops naming a removal once it is well behind the cursor" do
+        undone = scan!(robin)
+        undone.destroy!
+
+        expect(list(since: 10.seconds.from_now.iso8601(6))["removed_scan_ids"]).to eq([ undone.id ])
+        travel 1.minute
+        expect(list(since: 10.seconds.ago.iso8601(6))["removed_scan_ids"]).to eq([])
+      end
+
+      it "names them whatever filter the poll carries" do
+        undone = scan!(robin)
+        since = 1.minute.ago.iso8601(6)
+        undone.destroy!
+
+        expect(list(since: since, readers_only: true)["removed_scan_ids"]).to eq([ undone.id ])
+        expect(list(since: since, scan_context_id: lunch.id)["removed_scan_ids"]).to eq([ undone.id ])
+      end
+
+      it "keeps to its own event" do
+        other = create(:participant_event)
+        other.scans.create!(scan_context: other.event.scan_contexts.find_by!(checks_in: true), user: admin, scanned_at: Time.current).destroy!
+
+        expect(list(since: 1.minute.ago.iso8601(6))["removed_scan_ids"]).to eq([])
+      end
+
+      it "covers a scan that went with its registration or its scan point" do
+        with_registration = scan!(robin)
+        with_scan_point = scan!(sam, scan_context: lunch)
+        since = 1.minute.ago.iso8601(6)
+
+        robin.destroy!
+        lunch.destroy!
+
+        expect(list(since: since)["removed_scan_ids"]).to contain_exactly(with_registration.id, with_scan_point.id)
+      end
+
+      it "holds removals past a truncated page back for the poll that reaches them" do
+        stub_const("Api::V1::ScansController::SINCE_SYNC_LIMIT", 2)
+        early = travel_to(10.minutes.ago) { scan!(robin, scan_context: lunch) }
+        travel_to(9.minutes.ago) { early.destroy! }
+        travel_to(8.minutes.ago) { scan!(robin) }
+        travel_to(7.minutes.ago) { scan!(sam) }
+        late = travel_to(6.minutes.ago) { scan!(sam, scan_context: lunch) }
+        travel_to(5.minutes.ago) { late.destroy! }
+        travel_to(4.minutes.ago) { scan!(create(:participant_event, event: event)) }
+
+        first_page = list(since: 1.hour.ago.iso8601(6))
+        expect(first_page).to include("has_more" => true, "removed_scan_ids" => [ early.id ])
+
+        second_page = list(since: first_page["synced_at"])
+        expect(second_page).to include("has_more" => false, "removed_scan_ids" => [ late.id ])
+      end
+    end
+
+    it "leaves no trace of removed scans once the event is deleted" do
+      scan!(robin).destroy!
+      scan!(sam)
+
+      expect { event.destroy! }.to change(ScanRemoval, :count).from(1).to(0)
     end
   end
 

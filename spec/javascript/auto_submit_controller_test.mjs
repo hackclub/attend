@@ -2,14 +2,14 @@ import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import test from "node:test"
 
-const utilUrl = new URL("../../app/javascript/utils/drop_blank_fields.js", import.meta.url)
+const utilUrl = new URL("../../app/javascript/helpers/drop_blank_fields.js", import.meta.url)
 const { dropBlankFields } = await import(utilUrl)
 
 const controllerUrl = new URL("../../app/javascript/controllers/auto_submit_controller.js", import.meta.url)
 const controllerSource = await readFile(controllerUrl, "utf8")
 const runnableSource = controllerSource
   .replace('import { Controller } from "@hotwired/stimulus"', "class Controller {}")
-  .replace('import { dropBlankFields } from "utils/drop_blank_fields"', `import { dropBlankFields } from "${utilUrl}"`)
+  .replace('import { dropBlankFields } from "helpers/drop_blank_fields"', `import { dropBlankFields } from "${utilUrl}"`)
 const { default: AutoSubmitController } = await import(`data:text/javascript;base64,${Buffer.from(runnableSource).toString("base64")}`)
 
 // The form's query is whatever the test says it is; FormData(form) needs a DOM.

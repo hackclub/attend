@@ -1,5 +1,5 @@
 import { Controller } from "@hotwired/stimulus"
-import { dropBlankFields } from "utils/drop_blank_fields"
+import { dropBlankFields } from "helpers/drop_blank_fields"
 import { html } from "utils/html"
 
 // Cloudscape property filter for the admin console

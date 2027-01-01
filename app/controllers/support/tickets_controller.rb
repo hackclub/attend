@@ -222,18 +222,9 @@ module Support
       query = params[:q].to_s.strip
       return scope if query.blank?
 
-      pattern = "%#{ActiveRecord::Base.sanitize_sql_like(query)}%"
       contacts = Ticket.contacts_visible_to(current_user)
-      participants = contacts["Participant"].where(
-        "legal_first_name ILIKE :name OR legal_last_name ILIKE :name OR preferred_name ILIKE :name " \
-        "OR (legal_first_name || ' ' || legal_last_name) ILIKE :name",
-        name: pattern
-      ).select(:id)
-      guardians = contacts["Guardian"].where(
-        "legal_first_name ILIKE :name OR legal_last_name ILIKE :name " \
-        "OR (legal_first_name || ' ' || legal_last_name) ILIKE :name",
-        name: pattern
-      ).select(:id)
+      participants = contacts["Participant"].trigram_search(query).select(:id)
+      guardians = contacts["Guardian"].trigram_search(query).select(:id)
 
       scope.where(subject_type: "Participant", subject_id: participants)
            .or(scope.where(subject_type: "Guardian", subject_id: guardians))

@@ -169,6 +169,7 @@ class BroadcastScreener
     key = self.class.api_key
     return if key.blank?
 
+    require "anthropic"
     Anthropic::Client.new(api_key: key, timeout: TIMEOUT_SECONDS, max_retries: 1)
   end
 

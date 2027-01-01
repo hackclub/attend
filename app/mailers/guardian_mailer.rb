@@ -17,6 +17,7 @@ class GuardianMailer < ApplicationMailer
     # Return before the token is stamped as sent, so the guardian still reads
     # as not invited once email is unpaused.
     return if @event.emails_paused?
+    return if guardian_participant_event.participant_event.guardian_waiting_for_identity_verification?
 
     token = guardian_participant_event.renew_invite_token!
 
@@ -142,6 +143,7 @@ class GuardianMailer < ApplicationMailer
 
     return if @event.guardian_invites_locked? || @event.emails_paused?
     return if @participant_event.withdrawn? || @participant_event.rejected?
+    return if @participant_event.guardian_waiting_for_identity_verification?
 
     @first_name = @guardian.legal_first_name
     @child_first_name = @participant.legal_first_name

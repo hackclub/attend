@@ -4,6 +4,10 @@ class Participant < ApplicationRecord
   include TravelCalendarCacheInvalidatable
   include EmailDeliverability
   include NormalizesPhoneNumbers
+  include TrigramSearchable
+
+  # Backed by index_participants_on_search_document; see TrigramSearchable.
+  trigram_searchable :legal_first_name, :legal_last_name, :preferred_name, :email
 
   has_paper_trail
 

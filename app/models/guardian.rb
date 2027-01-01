@@ -1,6 +1,10 @@
 class Guardian < ApplicationRecord
   include EmailDeliverability
   include NormalizesPhoneNumbers
+  include TrigramSearchable
+
+  # Backed by index_guardians_on_search_document; see TrigramSearchable.
+  trigram_searchable :legal_first_name, :legal_last_name, :email
 
   has_paper_trail
 

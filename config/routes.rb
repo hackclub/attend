@@ -57,18 +57,24 @@ Rails.application.routes.draw do
   # in it hands over to the welcome step in the admin (see the admin routes).
   get "event-invites/:token", to: "event_creation_invites#show", as: :event_creation_invite
 
-  # Admin-only API reference. /docs is reverse-proxied onto the Mintlify-hosted
+  # Where the QR code on a check-in reader's screen lands: a staff member
+  # approves the pairing it is asking for (see ReaderPairing). Kept short,
+  # because the reader draws the URL as a QR code on a small screen.
+  get "readers/pair", to: "reader_pairings#show", as: :pair_reader
+  post "readers/pair", to: "reader_pairings#approve"
+  post "readers/pair/deny", to: "reader_pairings#deny", as: :deny_reader_pairing
+
+  # The public API reference. /docs is reverse-proxied onto the Mintlify-hosted
   # docs (see Mintlify::Proxy), so the whole prefix belongs to the proxy —
   # `format: false` keeps Rails from splitting /docs/_next/chunk.js into a path
-  # plus a :js format. The OpenAPI document therefore sits at the root, still
-  # served through the controller so it stays behind the same admin gate.
+  # plus a :js format. The OpenAPI document therefore sits at the root.
   get "docs", to: "docs#show"
   get "docs/*path", to: "docs#show", format: false
   get "openapi.json", to: "docs#openapi", as: :openapi
 
   # Mintlify's domain-ownership check, which it fetches on the apex rather than
-  # under the base path. Unauthenticated on purpose (see DocsController).
-  get ".well-known/vercel/*path", to: "docs#vercel_verification", format: false
+  # under the base path, so it goes through the same proxy.
+  get ".well-known/vercel/*path", to: "docs#show", format: false
 
   # Opt-in public participant profiles (attend.hackclub.com/p/:slug)
   get "p/:slug/markers", to: "public_profiles#markers", as: :public_profile_markers, constraints: { slug: /[A-Za-z0-9-]+/ }, defaults: { format: :json }
@@ -247,6 +253,18 @@ Rails.application.routes.draw do
     get "/:step", to: "onboarding#show", as: :onboarding_step
     patch "/:step", to: "onboarding#update"
     post "/complete", to: "onboarding#complete", as: :complete_onboarding
+  end
+
+  # The hosted signing page for an event that runs its own registration
+  # site. The token in the path is the whole credential, like a guardian's.
+  scope "/sign/:token" do
+    get "/", to: "registration_signing#show", as: :registration_signing
+    get "/status", to: "registration_signing#status", as: :registration_signing_status
+    post "/documents/:consent_id/signed", to: "registration_signing#document_signed", as: :registration_signing_document_signed
+    post "/documents/:consent_id/upload", to: "registration_signing#upload", as: :registration_signing_upload
+    get "/documents/:consent_id/uploads/:upload_id", to: "registration_signing#physical_upload", as: :registration_signing_physical_upload
+    delete "/documents/:consent_id/uploads/:upload_id", to: "registration_signing#remove_upload", as: :registration_signing_remove_upload
+    post "/return", to: "registration_signing#finish", as: :registration_signing_finish
   end
 
   scope "/guardian" do
@@ -436,6 +454,14 @@ Rails.application.routes.draw do
         end
       end
       resources :scan_contexts, except: [ :show ]
+      # Check-in readers paired to the event. Pairing one starts on the
+      # reader's own screen and is approved at /readers/pair.
+      resources :readers, only: [ :index, :edit, :update, :destroy ] do
+        member do
+          post :move
+          post :take_over
+        end
+      end
       resource :travel, only: [ :show ], controller: "travel_calendar" do
         post :dismiss_pickup
         post :restore_pickup
@@ -685,6 +711,11 @@ Rails.application.routes.draw do
     post ":slug/integrations/airtable/connection", to: "airtable_connections#create", as: :event_airtable_connection, constraints: { slug: /[a-z0-9-]+/ }
     delete ":slug/integrations/airtable/connection", to: "airtable_connections#destroy", constraints: { slug: /[a-z0-9-]+/ }
     post ":slug/integrations/vote_event", to: "dashboard#create_vote_event", as: :event_create_vote_event, constraints: { slug: /[a-z0-9-]+/ }
+    patch ":slug/api/registration_site", to: "event_webhooks#update_site", as: :event_registration_site, constraints: { slug: /[a-z0-9-]+/ }
+    post ":slug/api/webhooks", to: "event_webhooks#create", as: :event_webhooks, constraints: { slug: /[a-z0-9-]+/ }
+    post ":slug/api/webhooks/:id/test", to: "event_webhooks#test", as: :test_event_webhook, constraints: { slug: /[a-z0-9-]+/ }
+    post ":slug/api/webhooks/:id/enable", to: "event_webhooks#enable", as: :enable_event_webhook, constraints: { slug: /[a-z0-9-]+/ }
+    delete ":slug/api/webhooks/:id", to: "event_webhooks#destroy", as: :event_webhook, constraints: { slug: /[a-z0-9-]+/ }
     post ":slug/integrations/api_tokens", to: "event_api_tokens#create", as: :event_api_tokens, constraints: { slug: /[a-z0-9-]+/ }
     post ":slug/integrations/api_tokens/:id/rotate", to: "event_api_tokens#rotate", as: :rotate_event_api_token, constraints: { slug: /[a-z0-9-]+/ }
     delete ":slug/integrations/api_tokens/:id", to: "event_api_tokens#destroy", as: :event_api_token, constraints: { slug: /[a-z0-9-]+/ }
@@ -774,7 +805,54 @@ Rails.application.routes.draw do
       # Global-admin only: who someone is and which events they run, by Slack ID.
       get "users/lookup", to: "users#lookup"
 
+      # Global-admin only: who a support ticket is from and about.
+      post "support/people/search", to: "support/people#search"
+
       resources :push_tokens, only: [ :create, :destroy ], param: :token
+
+      # Check-in readers. A reader pairs itself with the first two (no
+      # credential: it has none yet), a staff member looks its short code up
+      # with the third or refuses it with the fourth, and a paired reader
+      # reports in with the heartbeat.
+      # Staff manage an event's readers under events/:id/readers.
+      resources :reader_pairings, only: [ :create, :show ], param: :user_code do
+        collection do
+          post :poll
+        end
+        member do
+          post :deny
+        end
+      end
+      post "reader/heartbeat", to: "reader_heartbeats#create"
+
+      # The Registration API: a participant's own registration, for an event
+      # that runs its own registration site. The token names the registration,
+      # so no path carries an id. See docs/whitelabel.
+      scope path: "registration", module: "onboarding", as: "registration" do
+        # A browser's CORS preflight carries no token.
+        match "(*path)", to: "cors#preflight", via: :options
+
+        get "/", to: "registrations#show"
+        get "schema", to: "registrations#schema"
+        post "submit", to: "registrations#submit"
+        delete "session", to: "registrations#destroy"
+
+        resource :profile, only: [ :show, :update ] do
+          post :headshot
+        end
+        resource :travel, only: [ :show, :update ] do
+          post :um_proof
+        end
+        resource :accommodation, only: [ :show, :update ]
+        resource :health, only: [ :show, :update ], controller: "health"
+        resource :guardian, only: [ :show, :update ]
+        resource :emergency_contacts, only: [ :show, :update ]
+
+        get "documents", to: "documents#index"
+        post "documents/signing_session", to: "documents#signing_session"
+        post "documents/optional/:id", to: "documents#add_optional"
+        delete "documents/optional/:id", to: "documents#remove_optional"
+      end
 
       # Global-admin only: adds emails to the app-wide ban list.
       resources :bans, only: [ :create ]
@@ -804,6 +882,19 @@ Rails.application.routes.draw do
         # never an email address — those don't belong in a URL.
         resources :staff, only: [ :index, :create, :update, :destroy ], controller: "event_staff"
 
+        # For an event that runs its own registration site: trading a
+        # participant's Hack Club Auth sign-in for a registration token, the
+        # site's origins, and where to send status changes.
+        resources :registration_sessions, only: [ :create ]
+        resource :registration_site, only: [ :show, :update ], controller: "registration_site"
+        resources :webhook_endpoints, only: [ :index, :create, :update, :destroy ] do
+          member do
+            post :test
+            post :rotate_secret
+          end
+          resources :deliveries, only: [ :index ], controller: "webhook_deliveries"
+        end
+
         # People working the event without a role: on the roster for their
         # training, with no access to the event itself.
         resources :volunteers, only: [ :index, :create, :destroy ], controller: "event_volunteers"
@@ -823,6 +914,9 @@ Rails.application.routes.draw do
         # Public keys and cancelled registrations, for checking signed
         # check-in codes on a device (see CheckinCode).
         resource :checkin_codes, only: [ :show ]
+        # Check-in readers paired to the event. Creating one approves a
+        # pairing by the short code on the reader's screen.
+        resources :readers, only: [ :index, :show, :create, :update, :destroy ]
         # Stays (during, before, after the event) and their rosters. A shop that
         # sells a pre/post-event night adds buyers to the roster here.
         resources :stays, only: [ :index ], controller: "rooming_stays" do

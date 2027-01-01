@@ -1,5 +1,5 @@
 import { Controller } from "@hotwired/stimulus"
-import { directUpload } from "utils/direct_upload"
+import { directUpload } from "helpers/direct_upload"
 
 // Sends a picked file straight to storage while the rest of the form is
 // filled in, so saving the form doesn't wait on the bucket. Once stored, the

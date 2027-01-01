@@ -97,5 +97,71 @@ RSpec.describe "Api::V1::Events", type: :request do
       expect(event_payload(with_travel)["travel_enabled"]).to be(true)
       expect(event_payload(without_travel)["travel_enabled"]).to be(false)
     end
+
+    it "reports whether the event uses groups and freedom waivers" do
+      with_both = create(:event, groups_enabled: true, freedom_waivers_enabled: true)
+      with_neither = create(:event, groups_enabled: false, freedom_waivers_enabled: false)
+      [ with_both, with_neither ].each do |event|
+        EventRoleAssignment.create!(user: user, event: event, role: "read_only")
+      end
+
+      expect(event_payload(with_both)).to include("groups_enabled" => true, "freedom_waivers_enabled" => true)
+      expect(event_payload(with_neither)).to include("groups_enabled" => false, "freedom_waivers_enabled" => false)
+    end
+
+    describe "check-in readers" do
+      def reader_flags(event)
+        event_payload(event).slice("can_manage_readers", "can_show_freedom_waiver_on_readers")
+      end
+
+      it "lets read-only staff look and nothing more" do
+        event = create(:event)
+        EventRoleAssignment.create!(user: user, event: event, role: "read_only")
+
+        expect(reader_flags(event)).to eq("can_manage_readers" => false, "can_show_freedom_waiver_on_readers" => false)
+        expect(user.can_change_event?(event)).to be(false)
+      end
+
+      %w[event_admin ops limited].each do |role|
+        it "lets #{role} staff manage readers, but not show freedom waivers on them" do
+          event = create(:event)
+          EventRoleAssignment.create!(user: user, event: event, role: role)
+
+          expect(reader_flags(event)).to eq("can_manage_readers" => true, "can_show_freedom_waiver_on_readers" => false)
+          expect(user.can_change_event?(event)).to be(true)
+          expect(Reader.may_show_freedom_waiver?(user, event)).to be(false)
+        end
+      end
+
+      it "lets a safeguarding lead show freedom waivers on a reader" do
+        event = create(:event)
+        EventRoleAssignment.create!(user: user, event: event, role: "safeguarding_lead")
+
+        expect(reader_flags(event)).to eq("can_manage_readers" => true, "can_show_freedom_waiver_on_readers" => true)
+        expect(Reader.may_show_freedom_waiver?(user, event)).to be(true)
+      end
+
+      it "lets a series member manage readers, as an event admin would" do
+        series = create(:event_series)
+        event = create(:event, event_series: series)
+        EventRoleAssignment.create!(user: user, event: event, role: "read_only")
+        SeriesRoleAssignment.create!(user: user, event_series: series, role: "organizer")
+
+        expect(reader_flags(event)).to eq("can_manage_readers" => true, "can_show_freedom_waiver_on_readers" => false)
+        expect(user.can_change_event?(event)).to be(true)
+        expect(Reader.may_show_freedom_waiver?(user, event)).to be(false)
+      end
+
+      it "gives a global admin both, and global read-only staff neither" do
+        event = create(:event)
+
+        user.update!(global_role: "global_admin")
+        expect(reader_flags(event)).to eq("can_manage_readers" => true, "can_show_freedom_waiver_on_readers" => true)
+
+        user.update!(global_role: "read_only")
+        expect(reader_flags(event)).to eq("can_manage_readers" => false, "can_show_freedom_waiver_on_readers" => false)
+        expect(user.can_change_event?(event)).to be(false)
+      end
+    end
   end
 end

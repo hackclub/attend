@@ -15,22 +15,23 @@ RSpec.describe "Admin::EventSeries chase links", type: :request do
   # "everything before N is done" — the rule the dashboard counts by.
   STAGE_ORDER = %i[profile travel accommodation health code_of_conduct contacts guardian_portal waiver freedom_waiver documents].freeze
 
-  let(:series) { create(:event_series, name: "Chase", slug: "chase-links-spec") }
+  # The series, its event and everyone registered are built once for the file
+  # (see before_all): fourteen registrations with all their paperwork took a
+  # second to build per example, and whatever an example changes is rolled back
+  # before the next one reads it.
+  let(:series) { EventSeries.find(@series_id) }
+  # Built per example: Devise's sign-in stamp on a user loaded from the database
+  # isn't the statement the GET-write allowlist knows (it lists the columns in
+  # another order), and one user costs nothing.
   let(:global_admin) do
     User.create!(email: "ga-chase@example.com", name: "Global Admin", global_role: "global_admin")
   end
-
-  # Started, still running, records check-ins: the only shape of event where the
-  # arrival stage applies as well as every onboarding stage.
-  let!(:event) do
-    create(:event, event_series: series, starts_at: 1.day.ago, ends_at: 3.days.from_now,
-                   accommodation_enabled: true, freedom_waivers_enabled: true)
-  end
-  let!(:custom_document) { create(:custom_document, event: event, name: "Hotel Waiver") }
+  let(:event) { Event.find(@event_id) }
+  let(:custom_document) { CustomDocument.find(@custom_document_id) }
 
   # Fills in every step before `stage`, leaving that stage as the first uncleared
   # one. `stage: nil` clears the lot.
-  def create_stalled_at(stage, surname:, status: :in_progress)
+  def create_stalled_at(stage, surname:, status: :in_progress, event: self.event, custom_document: self.custom_document)
     done = stage.nil? ? STAGE_ORDER : STAGE_ORDER[0...STAGE_ORDER.index(stage)]
 
     participant = create(
@@ -78,15 +79,26 @@ RSpec.describe "Admin::EventSeries chase links", type: :request do
     # One person stuck at each stage, one cleared and waiting to be checked in,
     # one already checked in, and a withdrawn participant with an open blocker —
     # so a filter that is merely close, rather than exact, is caught.
-    before do
-      STAGE_ORDER.each { |stage| create_stalled_at(stage, surname: "Stuck#{stage.to_s.camelize}") }
-      create_stalled_at(nil, surname: "StuckArrival")
+    before_all do
+      series = create(:event_series, name: "Chase", slug: "chase-links-spec")
+      # Started, still running, records check-ins: the only shape of event where
+      # the arrival stage applies as well as every onboarding stage.
+      event = create(:event, event_series: series, starts_at: 1.day.ago, ends_at: 3.days.from_now,
+                             accommodation_enabled: true, freedom_waivers_enabled: true)
+      custom_document = create(:custom_document, event: event, name: "Hotel Waiver")
+      @series_id = series.id
+      @event_id = event.id
+      @custom_document_id = custom_document.id
+      stalled_at = ->(stage, **options) { create_stalled_at(stage, event: event, custom_document: custom_document, **options) }
+
+      STAGE_ORDER.each { |stage| stalled_at.call(stage, surname: "Stuck#{stage.to_s.camelize}") }
+      stalled_at.call(nil, surname: "StuckArrival")
       create(:participant_event, :checked_in, event: event,
                                               participant: create(:participant, legal_last_name: "AlreadyHere"))
-      create_stalled_at(:waiver, surname: "GoneAway", status: :withdrawn)
+      stalled_at.call(:waiver, surname: "GoneAway", status: :withdrawn)
       # Imported with everything up to the waiver already filled in, but never
       # opened onboarding: counted at `started`, not at the waiver.
-      create_stalled_at(:waiver, surname: "NeverOpened", status: :invited)
+      stalled_at.call(:waiver, surname: "NeverOpened", status: :invited)
     end
 
     it "returns exactly the number of participants the dashboard counted" do

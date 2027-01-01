@@ -1,13 +1,13 @@
 # Addresses whose path is itself the way in: whoever has a guardian portal
-# link, an event invite, a wallet pass download or a "Stop texts" link can use
-# it. Rails filters
+# link, an event invite, a hosted signing link, a wallet pass download or a
+# "Stop texts" link can use it. Rails filters
 # parameters named "token" but prints paths as they came, so everything that
 # records an address (logs, Sentry, traces) runs it through .redact.
 #
 # A new route with a secret or a phone number in its path belongs in PATTERN.
 module CredentialPaths
   PATTERN = %r{
-    (?<prefix>/(?:guardian/(?:invite|portal)|event-invites|stop|slack/connect)/)[^/?\#\s"]+ |
+    (?<prefix>/(?:guardian/(?:invite|portal)|event-invites|stop|slack/connect|sign)/)[^/?\#\s"]+ |
     (?<prefix>/admin/event_invites/)[^/?\#\s"]+(?=/(?:welcome|accept)) |
     # An Apple Wallet download link. Not Wallet's own update calls, which go on
     # to a serial number and carry their token in a header.

@@ -29,31 +29,7 @@ module Admin
         []
       end
 
-      quoted_query = Participant.connection.quote(query)
-      sanitized_like = "%#{ActiveRecord::Base.sanitize_sql_like(query)}%"
-
-      participants = scope
-        .select(
-          "participants.*",
-          "GREATEST(
-            COALESCE(similarity(unaccent(legal_first_name), unaccent(#{quoted_query})), 0),
-            COALESCE(similarity(unaccent(legal_last_name), unaccent(#{quoted_query})), 0),
-            COALESCE(similarity(email, #{quoted_query}), 0),
-            COALESCE(similarity(unaccent(preferred_name), unaccent(#{quoted_query})), 0),
-            COALESCE(similarity(unaccent(CONCAT(legal_first_name, ' ', legal_last_name)), unaccent(#{quoted_query})), 0)
-          ) AS relevance"
-        )
-        .where(
-          "unaccent(legal_first_name) % unaccent(:q) OR unaccent(legal_last_name) % unaccent(:q) " \
-          "OR email % :q OR unaccent(preferred_name) % unaccent(:q) " \
-          "OR unaccent(CONCAT(legal_first_name, ' ', legal_last_name)) % unaccent(:q) " \
-          "OR unaccent(legal_first_name) ILIKE unaccent(:like) OR unaccent(legal_last_name) ILIKE unaccent(:like) " \
-          "OR email ILIKE :like",
-          q: query,
-          like: sanitized_like
-        )
-        .order("relevance DESC")
-        .limit(10)
+      participants = scope.trigram_search_ranked(query).limit(10)
 
       participants = (exact_matches + participants.to_a).uniq(&:id).first(10)
 
@@ -75,7 +51,7 @@ module Admin
     def participants_at(events)
       return Participant.all if current_user.global_admin?
 
-      Participant.joins(:participant_events).where(participant_events: { event_id: events.select(:id) }).distinct
+      Participant.where(id: ParticipantEvent.where(event_id: events.select(:id)).select(:participant_id))
     end
 
     # Parents and guardians by email or name, one row per child registration so
@@ -85,20 +61,14 @@ module Admin
     def search_guardians(query)
       return [] if query.length < 3
 
-      like = "%#{ActiveRecord::Base.sanitize_sql_like(query)}%"
       scope = GuardianParticipantEvent
         .joins(:guardian, :participant_event)
-        .where(
-          "guardians.email ILIKE :like OR unaccent(guardians.legal_first_name) ILIKE unaccent(:like) " \
-          "OR unaccent(guardians.legal_last_name) ILIKE unaccent(:like) " \
-          "OR unaccent(CONCAT(guardians.legal_first_name, ' ', guardians.legal_last_name)) ILIKE unaccent(:like)",
-          like: like
-        )
+        .merge(Guardian.trigram_search(query))
       scope = scope.where(participant_events: { event_id: contact_details_events.select(:id) }) unless current_user.global_admin?
 
       scope
-        .includes(:guardian, participant_event: [ :participant, :event ])
-        .order("guardians.email")
+        .preload(:guardian, participant_event: [ :participant, :event ])
+        .order(Arel.sql("#{Guardian.trigram_search_rank_sql(query)} DESC"), "guardians.email")
         .limit(10)
         .filter_map do |link|
           pe = link.participant_event
@@ -125,8 +95,8 @@ module Admin
            .or(Event.where(id: current_user.series_event_ids))
     end
 
-    # `phone` is encrypted deterministically, so it can't participate in the
-    # similarity/ILIKE SQL above — only an exact e164 match will hit.
+    # `phone` is encrypted deterministically, so it can't be part of the
+    # trigram search above — only an exact e164 match will hit.
     def phone_query_e164(query)
       return unless query.delete(" ().-").match?(/\A\+?\d{7,15}\z/)
 
@@ -142,17 +112,11 @@ module Admin
       scope = if current_user.global_admin?
         Event.all
       else
-        current_user.assigned_events
+        # By id, not through the join, so two roles on one event list it once.
+        Event.where(id: current_user.assigned_events.select(:id))
       end
 
-      sanitized_like = "%#{ActiveRecord::Base.sanitize_sql_like(query)}%"
-      scope.where(
-        "unaccent(name) ILIKE unaccent(:q) OR unaccent(location_city) ILIKE unaccent(:q) " \
-        "OR unaccent(location_country) ILIKE unaccent(:q)",
-        q: sanitized_like
-      )
-           .limit(5)
-           .map do |e|
+      scope.trigram_search_ranked(query).limit(5).map do |e|
         {
           id: e.id,
           name: e.name,
@@ -163,14 +127,9 @@ module Admin
     end
 
     def search_users(query)
-      sanitized_like = "%#{ActiveRecord::Base.sanitize_sql_like(query)}%"
-      User.where(
-        "email ILIKE :q OR UPPER(slack_user_id) = :slack_id",
-        q: sanitized_like,
-        slack_id: query.upcase
-      )
-          .limit(5)
-          .map do |u|
+      by_slack_id = User.where("UPPER(slack_user_id) = ?", query.upcase).limit(5).to_a
+      users = (by_slack_id + User.trigram_search_ranked(query).limit(5).to_a).uniq(&:id).first(5)
+      users.map do |u|
         {
           id: u.id,
           email: u.email,

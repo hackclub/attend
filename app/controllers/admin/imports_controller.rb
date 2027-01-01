@@ -96,7 +96,7 @@ module Admin
     end
 
     def confirm
-      @import_batch = current_event.import_batches.find(params[:id])
+      @import_batch = current_event.import_batches.without_rows.find(params[:id])
 
       unless @import_batch.previewing?
         redirect_to progress_admin_event_import_path(current_event, @import_batch), alert: "This import has already been started."
@@ -110,11 +110,13 @@ module Admin
     end
 
     def progress
-      @import_batch = current_event.import_batches.find(params[:id])
+      # From the primary: the page reloads when the import finishes, and a
+      # lagging replica would show it unfinished again.
+      @import_batch = ReplicaReads.on_primary { current_event.import_batches.without_rows.find(params[:id]) }
     end
 
     def cancel
-      @import_batch = current_event.import_batches.find(params[:id])
+      @import_batch = current_event.import_batches.without_rows.find(params[:id])
 
       if @import_batch.previewing? || @import_batch.pending?
         @import_batch.destroy

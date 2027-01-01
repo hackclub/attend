@@ -1,0 +1,25 @@
+# Attend
+
+> Attend is Hack Club's event platform: registration, guardian consent, document signing, travel, check-in and safeguarding. This index lists the documentation that is useful to an AI agent. Append `.md` to any page URL for plain Markdown.
+
+## Build your own registration site
+
+An event can run registration on its own site with Attend as the backend. Start with the agent file: it is self-contained.
+
+- [Agent implementation guide](https://raw.githubusercontent.com/hackclub/attend/main/docs/whitelabel/AGENTS.md): Everything needed to implement a custom registration site, in one file: flow, endpoints, fields, errors, webhooks, checklist.
+- [Overview](https://attend.hackclub.com/docs/whitelabel/overview): What lives on your site and what stays on Attend, and how to set an event up.
+- [Sign participants in](https://attend.hackclub.com/docs/whitelabel/sign-in): Trading a Hack Club Auth sign-in for a registration token.
+- [Build the form](https://attend.hackclub.com/docs/whitelabel/registration-form): Schema, overview, each section, and submitting.
+- [Minors and guardians](https://attend.hackclub.com/docs/whitelabel/minors-and-guardians): What your site collects and what Attend does with the guardian.
+- [Documents and signing](https://attend.hackclub.com/docs/whitelabel/documents): The hosted signing page and how to hand off to it.
+- [Webhooks](https://attend.hackclub.com/docs/whitelabel/webhooks): Events, payloads, signature verification and retries.
+- [Errors and testing](https://attend.hackclub.com/docs/whitelabel/errors-and-testing): Error codes, limits and a launch checklist.
+
+## API reference
+
+- [OpenAPI document](https://attend.hackclub.com/openapi.json): The whole REST API, machine-readable. The tags `Registration Site` and `Registration` cover custom registration sites.
+- [API overview](https://attend.hackclub.com/docs/api-introduction): Base URL, the kinds of token, and setting an event up through the API.
+
+## Optional
+
+- [Help for participants](https://attend.hackclub.com/docs): What participants and guardians see on Attend itself, including signing documents and the guardian portal.

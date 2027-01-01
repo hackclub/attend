@@ -10,7 +10,6 @@ class ApplicationController < ActionController::Base
   # Changes to the importmap will invalidate the etag for HTML responses
   stale_when_importmap_changes
 
-  before_action :reset_query_counter
   before_action :keep_credential_out_of_referrer
   before_action :check_maintenance_mode
   before_action :check_impersonation_timeout
@@ -241,9 +240,5 @@ class ApplicationController < ActionController::Base
 
   def admin_controller?
     self.class.module_parent == Admin || is_a?(Admin::BaseController)
-  end
-
-  def reset_query_counter
-    QueryCounter.reset!
   end
 end
