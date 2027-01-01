@@ -5,7 +5,7 @@
   <div class="cs-header">
     <div class="cs-header-text">
       <h1 class="cs-h1"><%= @template.name_was || @template.name %></h1>
-      <p class="cs-description">Changes apply to letters issued from now on. Letters already sent keep their wording.</p>
+      <p class="cs-description">Changes apply to future approvals. Letters already approved keep their wording.</p>
     </div>
     <div class="cs-actions">
       <%= button_to "Remove template", admin_visa_letter_template_path(@template), method: :delete, class: "cs-btn",

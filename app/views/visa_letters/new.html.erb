@@ -103,6 +103,20 @@
       <% end %>
     </div>
 
+    <% if @questions.any? %>
+      <h2 class="portal-heading text-lg">Visa letter details</h2>
+      <% @questions.each do |question| %>
+        <% field = "visa_letter_application[custom_answers][#{question.key}]" %>
+        <div>
+          <%= label_tag field, class: "portal-label" do %>
+            <%= question.label %><%= " (if applicable)" unless question.required %>
+          <% end %>
+          <%= text_field_tag field, @application.custom_answers.dig(question.key, "value"), class: "portal-input",
+                required: question.required, maxlength: VisaLetterApplication::ANSWER_LIMIT %>
+        </div>
+      <% end %>
+    <% end %>
+
     <%= f.submit "Submit Application", class: "portal-btn portal-btn-primary w-full sm:w-auto" %>
     <p class="portal-hint text-sm">By submitting this form, you agree to provide accurate information for your visa invitation letter.</p>
   <% end %>

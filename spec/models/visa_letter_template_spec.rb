@@ -19,6 +19,31 @@ RSpec.describe VisaLetterTemplate do
     expect(rendered).to include("{{not_a_placeholder}}")
   end
 
+  it "escapes custom answers and never substitutes their contents a second time" do
+    template = build(:visa_letter_template, custom_fields: "embassy_city = Embassy city", body: "{{ embassy_city }}\n#{described_class::STARTER_BODY}")
+    application.custom_answers = { "embassy_city" => { "label" => "Embassy city", "value" => "<b>A & B</b> {{event_name}}" } }
+    expect(template.render(application)).to start_with("&lt;b&gt;A &amp; B&lt;/b&gt; {{event_name}}")
+  end
+
+  it "rejects malformed, duplicate, reserved, unused and undefined fields" do
+    template = build(:visa_letter_template, body: "{{embassy_city}}\n#{described_class::STARTER_BODY}")
+    [ "invalid", "embassy_city =", "embassy_city = City\nembassy_city = Town",
+      "embassy_city = City\nevent_name = Name", "embassy_city = City\nunused = Other", "" ].each do |fields|
+      template.custom_fields = fields
+      expect(template).not_to be_valid
+    end
+  end
+
+  it "keeps the meaning of shared fields consistent across active templates" do
+    body = "{{city}}\n#{described_class::STARTER_BODY}"
+    create(:visa_letter_template, event: event, body: body, custom_fields: "city = Embassy city")
+    other = build(:visa_letter_template, event: event, body: body, custom_fields: "city = City of residence")
+    expect(other).not_to be_valid
+    expect(other.errors[:custom_fields].to_sentence).to include("Embassy city")
+    other.active = false
+    expect(other).to be_valid
+  end
+
   it "allows only one global default" do
     create(:visa_letter_template, :default)
 

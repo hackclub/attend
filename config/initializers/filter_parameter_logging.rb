@@ -16,7 +16,7 @@ Rails.application.config.filter_parameters += [
   :date_of_birth, :birthdate,
 
   # Visa letters (the verification code also unlocks the letter download)
-  :nationality, :place_of_birth, :verification_code,
+  :nationality, :place_of_birth, :verification_code, :custom_answers,
 
   # Health & medical
   :allergies, :medical_conditions, :medications, :emergency_action_plan,

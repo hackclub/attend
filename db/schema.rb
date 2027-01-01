@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_28_130000) do
+ActiveRecord::Schema[8.1].define(version: 2027_01_01_214000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -2043,6 +2043,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_130000) do
     t.string "verification_code", null: false
     t.uuid "visa_letter_invitation_id"
     t.string "withdrawn_verification_codes", default: [], null: false, array: true
+    t.text "custom_answers"
+    t.jsonb "approved_template"
     t.index ["email"], name: "index_visa_letter_applications_on_email"
     t.index ["event_id", "status"], name: "index_visa_letter_applications_on_event_id_and_status"
     t.index ["event_id", "user_id"], name: "index_visa_letter_applications_on_event_id_and_user_id", unique: true, where: "(user_id IS NOT NULL)"
@@ -2078,6 +2080,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_130000) do
     t.string "signatory_name", null: false
     t.string "signatory_title", null: false
     t.datetime "updated_at", null: false
+    t.text "custom_fields"
     t.index ["event_id"], name: "index_visa_letter_templates_on_event_id"
     t.index ["is_default"], name: "index_visa_letter_templates_one_global_default", unique: true, where: "(is_default AND (event_id IS NULL))"
   end

@@ -1,6 +1,6 @@
 module Admin
   # The wording of visa invitation letters: one global default, and an
-  # event's own where it needs different wording. Global admins only, since
+  # event's active letter types. Global admins only, since
   # letters go out under the Hack Foundation's name and signature.
   class VisaLetterTemplatesController < BaseController
     global_page
@@ -56,7 +56,7 @@ module Admin
     end
 
     def template_params
-      params.require(:visa_letter_template).permit(:name, :event_id, :signatory_name, :signatory_title, :body,
+      params.require(:visa_letter_template).permit(:name, :event_id, :signatory_name, :signatory_title, :body, :custom_fields,
         :is_default, :active, :signature_image)
     end
   end

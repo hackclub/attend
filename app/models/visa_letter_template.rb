@@ -1,5 +1,5 @@
 # The wording of a visa invitation letter. One active global default, and
-# optionally an event's own. The body is plain text with {{placeholders}}:
+# one or more types per event. The body is plain text with {{placeholders}}:
 # paragraphs are separated by blank lines, single line breaks are kept, and
 # Prawn's inline tags (<b>, <i>, <u>) work. Envoy's templates came across
 # unchanged apart from <strong>/<em> becoming <b>/<i>.
@@ -35,6 +35,7 @@ class VisaLetterTemplate < ApplicationRecord
     signatory_title
   ].freeze
 
+  PLACEHOLDER = /\{\{\s*(\w+)\s*\}\}/
   SIGNATURE_CONTENT_TYPES = %w[image/png image/jpeg].freeze
 
   # Where a new template starts: Envoy's default wording, without the
@@ -73,6 +74,7 @@ class VisaLetterTemplate < ApplicationRecord
   validates :body, presence: true, length: { minimum: 100 }
   validate :one_global_default, if: -> { is_default? && event_id.nil? }
   validate :signature_image_type
+  validate :custom_field_definitions
 
   scope :active, -> { where(active: true) }
 
@@ -80,10 +82,31 @@ class VisaLetterTemplate < ApplicationRecord
     active.find_by(is_default: true, event_id: nil)
   end
 
-  # The event's own template when it has an active one, otherwise the
-  # global default. Nil when neither exists.
+  # Only offer the default when there is no event-specific wording.
+  def self.available_for(event)
+    active.where(event: event).order(:name, :id).to_a.presence || Array(default_template)
+  end
+
   def self.for_event(event)
-    active.where(event: event).order(created_at: :desc).first || default_template
+    choices = available_for(event)
+    choices.first if choices.one?
+  end
+
+  def field_labels
+    field_definitions.to_h
+  end
+
+  def missing_fields(application)
+    field_labels.filter_map do |key, label|
+      answer = application.custom_answers[key]
+      label unless answer && answer["label"] == label && answer["value"].present?
+    end
+  end
+
+  # Store the approved wording separately from the editable template. This
+  # contains no applicant data. The signature blob is retained separately.
+  def snapshot
+    attributes.slice("id", "name", "body", "signatory_name", "signatory_title", "custom_fields")
   end
 
   # The letter for a made-up applicant, so admins can check wording and
@@ -103,6 +126,7 @@ class VisaLetterTemplate < ApplicationRecord
       letter_country: event&.location_country || "United States",
       letter_starts_on: event&.local_start_date || 2.months.from_now.to_date,
       letter_ends_on: event&.local_end_date || (2.months.from_now + 2.days).to_date,
+      custom_answers: field_labels.transform_values { |label| { "label" => label, "value" => "Sample #{label}" } },
       letter_issued_on: Date.current
     )
     VisaLetterPdfService.new(application, template: self).generate
@@ -113,13 +137,47 @@ class VisaLetterTemplate < ApplicationRecord
   # can't inject Prawn's inline tags.
   def render(application)
     values = placeholder_values(application)
-    body.gsub(/\{\{\s*(\w+)\s*\}\}/) do
+    field_labels.each_key { |key| values[key] = application.custom_answers.dig(key, "value") }
+    body.gsub(PLACEHOLDER) do
       key = Regexp.last_match(1)
       values.key?(key) ? InlineMarkup.escape(values[key]) : Regexp.last_match(0)
     end
   end
 
   private
+
+  def field_definitions
+    custom_fields.to_s.lines.map(&:strip).compact_blank.map do |line|
+      key, _, label = line.partition("=")
+      [ key.strip, label.strip ]
+    end
+  end
+
+  def custom_field_definitions
+    keys = []
+    field_definitions.each do |key, label|
+      if !key.match?(/\A[a-z][a-z0-9_]{0,63}\z/) || label.blank?
+        errors.add(:custom_fields, "must use one line per field, like embassy_city = Embassy or consulate city")
+      elsif PLACEHOLDERS.include?(key) || keys.include?(key)
+        errors.add(:custom_fields, "can’t reuse the placeholder {{#{key}}}")
+      end
+      keys << key
+    end
+
+    placeholders = body.to_s.scan(PLACEHOLDER).flatten.uniq
+    (keys - placeholders).each { |key| errors.add(:custom_fields, "must include {{#{key}}} in the letter body") }
+    (placeholders - PLACEHOLDERS - keys).each { |key| errors.add(:body, "uses an unknown placeholder {{#{key}}}") }
+
+    return unless active? && event_id && keys.any?
+
+    # An event has one application form, even when it offers several letters.
+    labels = field_labels
+    self.class.active.where(event_id: event_id).where.not(id: id).each do |other|
+      other.field_labels.slice(*keys).each do |key, label|
+        errors.add(:custom_fields, "must use the same label for {{#{key}}} as #{other.name} (#{label})") if labels[key] != label
+      end
+    end
+  end
 
   def placeholder_values(application)
     {

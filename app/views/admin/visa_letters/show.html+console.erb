@@ -55,6 +55,12 @@
           <dt class="cs-kv-label">Address</dt>
           <dd class="cs-kv-value whitespace-pre-line"><%= @application.address.presence || tag.span("Not given", class: "cs-muted") %></dd>
         </div>
+        <% @application.custom_answers.each_value do |answer| %>
+          <div>
+            <dt class="cs-kv-label"><%= answer["label"] %></dt>
+            <dd class="cs-kv-value"><%= answer["value"].presence || tag.span("Not given", class: "cs-muted") %></dd>
+          </div>
+        <% end %>
         <div>
           <dt class="cs-kv-label">Hack Club account</dt>
           <dd class="cs-kv-value">
@@ -100,6 +106,12 @@
             <% end %>
           </dd>
         </div>
+        <% if @application.approved_template %>
+          <div>
+            <dt class="cs-kv-label">Letter type</dt>
+            <dd class="cs-kv-value"><%= @application.approved_template["name"] %></dd>
+          </div>
+        <% end %>
         <% if @application.rejected? %>
           <div class="col-span-full">
             <dt class="cs-kv-label">
@@ -139,13 +151,45 @@
       <div class="cs-container-header">
         <div>
           <h2 class="cs-h2">Review Application</h2>
-          <p class="cs-container-description">Generates the letter from the event's template and emails it to <%= @application.email %>. Check the name matches their passport first: once the letter is sent, fixing it means invalidating it and having them resubmit.</p>
+          <p class="cs-container-description">Check the applicant’s passport details and any financial support before sending the letter to <%= @application.email %>. Corrections require withdrawing the letter and a new review.</p>
         </div>
       </div>
       <div class="cs-container-body">
-        <%= form_with url: letter_path.call(:approve), method: :post, class: "flex justify-end" do %>
-          <%= button_tag "Approve Application", class: "cs-btn cs-btn-primary cs-btn-full",
-                data: { turbo_confirm: "Are you sure you want to approve this application?" } %>
+        <% if @templates.empty? %>
+          <p role="status">Ask a global admin to activate a visa letter template before approving this application.</p>
+        <% else %>
+          <%= form_with url: letter_path.call(:approve), method: :post, class: "space-y-5" do %>
+            <%= cs_field id: "template_id", label: "Letter type", group: true do %>
+              <div class="space-y-3">
+                <% @templates.each do |template| %>
+                  <% missing = template.missing_fields(@application) %>
+                  <div class="cs-option">
+                    <%= radio_button_tag :template_id, template.id, @templates.one? && missing.empty?, required: true,
+                          disabled: missing.any?, aria: { describedby: "template_info_#{template.id}" } %>
+                    <div>
+                      <%= label_tag "template_id_#{template.id}", template.name, class: "cs-option-label" %>
+                      <p class="cs-option-description" id="template_info_<%= template.id %>">
+                        <% if missing.any? %>
+                          Ask the applicant to resubmit with <%= missing.to_sentence %> before using this letter.
+                        <% else %>
+                          Signed by <%= template.signatory_name %>, <%= template.signatory_title %>
+                        <% end %>
+                      </p>
+                      <details class="mt-1 cs-small">
+                        <summary class="cs-link cursor-pointer">View wording<span class="sr-only"> for <%= template.name %></span></summary>
+                        <p class="mt-2 whitespace-pre-wrap break-words"><%= strip_tags(template.body) %></p>
+                      </details>
+                    </div>
+                  </div>
+                <% end %>
+              </div>
+            <% end %>
+            <div class="flex justify-end">
+              <%= button_tag "Approve Application", class: "cs-btn cs-btn-primary cs-btn-full",
+                    disabled: @templates.none? { |template| template.missing_fields(@application).empty? },
+                    data: { turbo_confirm: "Approve this application and email the selected letter?" } %>
+            </div>
+          <% end %>
         <% end %>
       </div>
     </section>
