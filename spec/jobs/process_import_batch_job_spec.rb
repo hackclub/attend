@@ -1,7 +1,8 @@
 require "rails_helper"
 
 RSpec.describe ProcessImportBatchJob do
-  let(:event) { create(:event) }
+  # The CSV birthdays are fixed, so the event used to check age must be too.
+  let(:event) { create(:event, starts_at: Time.utc(2025, 12, 19, 17), ends_at: Time.utc(2025, 12, 21, 21)) }
 
   it "scrubs imported CSV rows after the batch completes" do
     import_batch = ImportBatch.create!(
@@ -24,6 +25,7 @@ RSpec.describe ProcessImportBatchJob do
     described_class.perform_now(import_batch.id)
 
     expect(import_batch.reload).to be_completed
+    expect(import_batch.imported_count).to eq(1)
     expect(import_batch.rows_data).to eq([])
   end
 
