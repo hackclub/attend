@@ -38,6 +38,8 @@ class AuditLog < ApplicationRecord
     withdraw: "withdraw",
     unwithdraw: "unwithdraw",
     resend_waiver_completion_email: "resend_waiver_completion_email",
+    share_event_resource: "share",
+    unshare_event_resource: "unshare",
     resend_custom_document: "resend_custom_document",
     reset_custom_document: "reset_custom_document",
     update_medical: "update_medical",

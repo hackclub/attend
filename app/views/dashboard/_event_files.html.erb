@@ -1,0 +1,24 @@
+<section class="mb-8">
+  <h2 class="text-sm font-semibold uppercase tracking-wide text-(--text-soft) mb-3">Event files</h2>
+  <ul class="rounded-2xl border border-(--border-card) bg-(--bg-elev) divide-y divide-(--border-card)">
+    <% resources.each do |resource| %>
+      <li>
+        <%= link_to dashboard_event_file_path(resource), target: "_blank", rel: "noopener noreferrer",
+              data: { turbo: false }, class: "group flex items-center justify-between gap-4 px-5 py-4 rounded-xl" do %>
+          <div class="min-w-0 wrap-anywhere">
+            <p class="font-semibold text-(--text-strong) group-hover:underline"><%= resource.title %></p>
+            <p class="text-sm text-(--text-soft) mt-0.5">
+              <%= resource.external? ? resource.host : "#{resource.file.content_type.split("/").last.upcase} · #{number_to_human_size(resource.file.byte_size)}" %>
+            </p>
+          </div>
+          <span class="inline-flex items-center gap-1 text-sm font-medium text-(--text-strong)">
+            Open
+            <svg class="size-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 17 17 7M7 7h10v10"/>
+            </svg>
+          </span>
+        <% end %>
+      </li>
+    <% end %>
+  </ul>
+</section>

@@ -159,6 +159,7 @@ Rails.application.routes.draw do
   delete "dashboard/sessions", to: "dashboard/sessions#destroy", as: :dashboard_sessions
   post "theme", to: "themes#update", as: :update_theme
   get "dashboard/events/:id", to: "dashboard#show", as: :dashboard_event
+  get "dashboard/files/:id", to: "dashboard#event_file", as: :dashboard_event_file
   get "dashboard/events/:id/google_wallet", to: "dashboard#google_wallet", as: :dashboard_google_wallet
   get "dashboard/events/:id/download_ticket", to: "dashboard#download_ticket", as: :dashboard_download_ticket
   get "dashboard/events/:id/download_excuse_letter", to: "dashboard#download_excuse_letter", as: :dashboard_download_excuse_letter
@@ -425,6 +426,12 @@ Rails.application.routes.draw do
         member do
           post :retry_failed
           post :retry_recipient
+        end
+      end
+      resources :files, controller: "event_resources", only: [ :index, :create, :show, :destroy ] do
+        member do
+          patch :share
+          patch :unshare
         end
       end
       resources :messages do

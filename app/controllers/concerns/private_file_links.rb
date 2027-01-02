@@ -8,6 +8,7 @@
 module PrivateFileLinks
   PRIVATE_ATTACHMENTS = [
     %w[Consent physical_uploads],
+    %w[EventResource file],
     %w[ParticipantEvent um_proof],
     %w[IncidentReport attachments],
     %w[IncidentReportComment attachments],

@@ -67,6 +67,10 @@
     {
       "fingerprint": "e02a28918781f2d195b04cf4ac2aaf6447e8200ad34c24c53efc73d411cb3762",
       "note": "Intentional: the hosted signing page sends the participant back to the event's own registration site. return_url is only stored after Event#registration_site_url? matches it against the origins the event lists, and load_signing_context checks it again on every request, so it can't point anywhere the event hasn't listed."
+    },
+    {
+      "fingerprint": "2dfd5c33e10809d588ad2c3ddbd5be8044ac901974cc4a9dd51f678fa6937781",
+      "note": "Intentional: event files can be links to documents hosted elsewhere, such as Google Docs. The target is saved by event staff who can manage integrations, never taken from the request, and EventResource only accepts an https URL with a host and no credentials. Only confirmed participants of the event are redirected."
     }
   ],
   "updated": "2026-08-17",

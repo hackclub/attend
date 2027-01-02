@@ -201,6 +201,7 @@ class DashboardController < ApplicationController
       .order(delivered_at: :desc)
       .limit(20)
 
+    @event_resources = @event.event_resources.shared.with_attached_file.order(shared_at: :desc) if @completion.confirmed?
     @custom_documents = @participant_event.applicable_custom_documents
     @optional_documents = @participant_event.relevant_optional_custom_documents
     # Documents live in the wizard while the participant is still filling it
@@ -212,6 +213,26 @@ class DashboardController < ApplicationController
     @registration_change_requests = policy_scope(RegistrationChangeRequest)
       .where(participant_event: @participant_event)
       .pending_first
+  end
+
+  # One link staff can paste into a message to the whole event. Resolve the
+  # viewer's own registration and recheck confirmation on every visit.
+  def event_file
+    resource = EventResource.shared.find_by(id: params[:id])
+    return head :not_found unless resource
+
+    registration = @participant.participant_events.find_by(event_id: resource.event_id)
+    return head :not_found unless registration
+
+    authorize registration, :show?
+    return head :not_found unless RegistrationCompletionPresenter.new(registration, viewer: :participant).confirmed?
+
+    if resource.external?
+      no_store
+      redirect_to resource.external_url, allow_other_host: true
+    else
+      send_private_file(resource.file)
+    end
   end
 
   def sign_document

@@ -529,6 +529,16 @@ ActiveRecord::Schema[8.1].define(version: 2027_01_02_120000) do
     t.index ["token_digest"], name: "index_event_creation_invites_on_token_digest", unique: true
   end
 
+  create_table "event_resources", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "event_id", null: false
+    t.string "title", null: false
+    t.text "external_url"
+    t.datetime "shared_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["event_id"], name: "index_event_resources_on_event_id"
+  end
+
   create_table "event_role_assignments", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.datetime "created_at", null: false
     t.uuid "event_id", null: false
@@ -2156,6 +2166,7 @@ ActiveRecord::Schema[8.1].define(version: 2027_01_02_120000) do
   add_foreign_key "event_creation_invites", "events", on_delete: :nullify
   add_foreign_key "event_creation_invites", "users", column: "accepted_by_id", on_delete: :nullify
   add_foreign_key "event_creation_invites", "users", column: "invited_by_id", on_delete: :nullify
+  add_foreign_key "event_resources", "events"
   add_foreign_key "event_role_assignments", "events"
   add_foreign_key "event_role_assignments", "users"
   add_foreign_key "event_volunteers", "events", on_delete: :cascade
