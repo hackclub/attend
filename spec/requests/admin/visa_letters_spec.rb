@@ -61,21 +61,22 @@ RSpec.describe "Admin visa letters", type: :request do
           create(:visa_letter_template, event: event, name: "With travel stipend", custom_fields: "embassy_city = Embassy city",
             body: "To {{embassy_city}}. We will provide a travel stipend to {{participant_full_name}} for {{event_name}}. Reference {{reference_number}}.")
         end
-        let!(:standard) { create(:visa_letter_template, event: event, name: "No travel stipend") }
+        let(:standard) { VisaLetterTemplate.default_template }
 
-        it "requires a choice and rejects inactive, default and other events' templates" do
+        it "requires a choice and rejects inactive, unassigned and other events' templates" do
           inactive = create(:visa_letter_template, event: event, active: false, name: "Archived wording")
+          unassigned = create(:visa_letter_template, name: "Unassigned wording")
           other = create(:visa_letter_template, event: create(:event), name: "Other wording")
           get admin_event_visa_letter_path(event, application)
           page = Capybara.string(response.body)
-          expect(page).to have_unchecked_field("No travel stipend")
+          expect(page).to have_unchecked_field("Default visa letter")
           expect(response.body).to include("We will provide a travel stipend")
           expect(page).to have_field("With travel stipend", disabled: true)
           expect(page).not_to have_field("Archived wording")
           expect(page).not_to have_field("Other wording")
-          expect(page).not_to have_field("Default visa letter")
+          expect(page).not_to have_field("Unassigned wording")
 
-          [ nil, inactive.id, other.id, VisaLetterTemplate.default_template.id, stipend.id ].each do |id|
+          [ nil, inactive.id, other.id, unassigned.id, stipend.id ].each do |id|
             expect {
               post approve_admin_event_visa_letter_path(event, application), params: { template_id: id }
             }.not_to have_enqueued_job(GenerateVisaLetterJob)
@@ -86,10 +87,13 @@ RSpec.describe "Admin visa letters", type: :request do
 
         it "issues the selected wording and signature even if the template changes while queued" do
           stipend.signature_image.attach(io: file_fixture("headshot.png").open, filename: "signature.png", content_type: "image/png")
-          application.update!(custom_answers: { "embassy_city" => { "label" => "Embassy city", "value" => "Nairobi" } })
+          event.update!(visa_letter_type_selection: true)
+          application.update!(requested_template: standard, custom_answers: { "embassy_city" => { "label" => "Embassy city", "value" => "Nairobi" } })
           get admin_event_visa_letter_path(event, application)
-          expect(response.body).to include("Embassy city", "Nairobi")
-          expect(Capybara.string(response.body)).to have_unchecked_field("With travel stipend")
+          expect(response.body).to include("Embassy city", "Nairobi", "Requested by applicant.", "Requested letter type")
+          page = Capybara.string(response.body)
+          expect(page).to have_unchecked_field("With travel stipend")
+          expect(page).to have_unchecked_field("Default visa letter")
 
           post approve_admin_event_visa_letter_path(event, application), params: { template_id: stipend.id }
           expect(application.reload.approved_template["id"]).to eq(stipend.id)
@@ -105,10 +109,15 @@ RSpec.describe "Admin visa letters", type: :request do
           expect(application.update(custom_answers: {})).to be(false)
         end
 
-        it "allows the other letter when a stipend-only field is missing" do
+        it "issues the global default even when the event has a stipend letter with a missing answer" do
           post approve_admin_event_visa_letter_path(event, application), params: { template_id: standard.id }
-          expect(application.reload.approved_template["id"]).to eq(standard.id)
-          expect(application).to be_approved
+          perform_enqueued_jobs(only: GenerateVisaLetterJob)
+
+          expect(application.reload).to be_letter_sent
+          expect(application.approved_template["id"]).to eq(standard.id)
+          text = letter_text(application.letter_pdf.download)
+          expect(text).to include("Ada Example has been invited to attend Fictional Hackathon")
+          expect(text).not_to include("travel stipend")
         end
       end
 
@@ -212,12 +221,13 @@ RSpec.describe "Admin visa letters", type: :request do
         expect(response.body).to include("a week before the event starts (February 26, 2027)")
 
         patch admin_event_visa_letter_settings_path(event), params: { event: {
-          visa_letters: "invite_only", visa_letter_deadline: "2027-01-31",
+          visa_letters: "invite_only", visa_letter_deadline: "2027-01-31", visa_letter_type_selection: "1",
           visa_letter_rejection_reasons: "Missing passport name\n\nWrong event\nMissing passport name"
         } }
 
         event.reload
         expect(event.visa_letters_mode).to eq("invite_only")
+        expect(event).to be_visa_letter_type_selection
         expect(event.visa_letter_deadline_date).to eq(Date.new(2027, 1, 31))
         expect(event.visa_letter_rejection_reasons_list).to eq([ "Missing passport name", "Wrong event" ])
       end

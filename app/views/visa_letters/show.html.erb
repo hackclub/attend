@@ -52,6 +52,9 @@
       <div><dt class="portal-meta">Location</dt><dd><%= (sent ? [ @application.letter_city, @application.letter_country ] : [ @event.location_city, @event.location_country ]).compact_blank.join(", ") %></dd></div>
       <div><dt class="portal-meta">Applicant</dt><dd><%= @application.full_name %></dd></div>
       <div><dt class="portal-meta">Email</dt><dd class="break-all"><%= @application.email %></dd></div>
+      <% if @application.pending? && (name = @application.requested_letter_name) %>
+        <div><dt class="portal-meta">Requested letter type</dt><dd><%= name %></dd></div>
+      <% end %>
       <% @application.custom_answers.each_value do |answer| %>
         <% next if answer["value"].blank? %>
         <div><dt class="portal-meta"><%= answer["label"] %></dt><dd class="break-words"><%= answer["value"] %></dd></div>

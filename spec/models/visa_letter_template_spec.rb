@@ -44,6 +44,25 @@ RSpec.describe VisaLetterTemplate do
     expect(other).to be_valid
   end
 
+  it "checks shared labels in both directions between the default and event templates" do
+    body = "{{city}}\n#{described_class::STARTER_BODY}"
+    default = create(:visa_letter_template, :default, body: body, custom_fields: "city = Embassy city")
+    local = create(:visa_letter_template, event: event, body: body, custom_fields: "city = Embassy city")
+
+    expect(local.update(custom_fields: "city = City of residence")).to be(false)
+    expect(default.update(custom_fields: "city = City of residence")).to be(false)
+  end
+
+  it "offers the active default alongside all of the event's active templates" do
+    default = create(:visa_letter_template, :default)
+    first = create(:visa_letter_template, event: event, name: "Full sponsorship")
+    second = create(:visa_letter_template, event: event, name: "Partial sponsorship")
+    expect(described_class.available_for(event)).to contain_exactly(default, first, second)
+
+    default.update!(active: false)
+    expect(described_class.available_for(event)).to contain_exactly(first, second)
+  end
+
   it "allows only one global default" do
     create(:visa_letter_template, :default)
 

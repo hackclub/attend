@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2027_01_01_214000) do
+ActiveRecord::Schema[8.1].define(version: 2027_01_02_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -2045,10 +2045,12 @@ ActiveRecord::Schema[8.1].define(version: 2027_01_01_214000) do
     t.string "withdrawn_verification_codes", default: [], null: false, array: true
     t.text "custom_answers"
     t.jsonb "approved_template"
+    t.uuid "requested_template_id"
     t.index ["email"], name: "index_visa_letter_applications_on_email"
     t.index ["event_id", "status"], name: "index_visa_letter_applications_on_event_id_and_status"
     t.index ["event_id", "user_id"], name: "index_visa_letter_applications_on_event_id_and_user_id", unique: true, where: "(user_id IS NOT NULL)"
     t.index ["reference_number"], name: "index_visa_letter_applications_on_reference_number", unique: true
+    t.index ["requested_template_id"], name: "index_visa_letter_applications_on_requested_template_id"
     t.index ["reviewed_by_id"], name: "index_visa_letter_applications_on_reviewed_by_id"
     t.index ["user_id"], name: "index_visa_letter_applications_on_user_id"
     t.index ["verification_code"], name: "index_visa_letter_applications_on_verification_code", unique: true
@@ -2315,6 +2317,7 @@ ActiveRecord::Schema[8.1].define(version: 2027_01_01_214000) do
   add_foreign_key "visa_letter_applications", "users", column: "reviewed_by_id", on_delete: :nullify
   add_foreign_key "visa_letter_applications", "users", on_delete: :nullify
   add_foreign_key "visa_letter_applications", "visa_letter_invitations", on_delete: :nullify
+  add_foreign_key "visa_letter_applications", "visa_letter_templates", column: "requested_template_id", on_delete: :nullify
   add_foreign_key "visa_letter_invitations", "events"
   add_foreign_key "visa_letter_invitations", "users", column: "issued_by_id", on_delete: :nullify
   add_foreign_key "visa_letter_templates", "events"

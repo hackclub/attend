@@ -21,6 +21,7 @@ class Event < ApplicationRecord
     :visa_application_url,
     :visa_letters,
     :visa_letter_deadline,
+    :visa_letter_type_selection,
     :visa_letter_rejection_reasons,
     # The event's slug in Envoy, set by the import, so visas.hackclub.com's
     # old /events/:slug links find it (see VisasHostController).
@@ -575,6 +576,10 @@ class Event < ApplicationRecord
 
   def visa_options_enabled?
     ActiveModel::Type::Boolean.new.cast(visa_options_enabled)
+  end
+
+  def visa_letter_type_selection?
+    ActiveModel::Type::Boolean.new.cast(visa_letter_type_selection)
   end
 
   def visa_letters_mode

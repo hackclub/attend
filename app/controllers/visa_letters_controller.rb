@@ -101,7 +101,9 @@ class VisaLettersController < ApplicationController
     @event = Event.find_by!(slug: params[:event_slug])
     @existing = @event.visa_letter_applications.find_by(user: current_user)
     @invitation = invitation_for_this_person
-    @questions = VisaLetterApplication.questions_for(@event)
+    templates = VisaLetterTemplate.available_for(@event).to_a
+    @questions = VisaLetterApplication.questions_for(templates)
+    @letter_types = templates if @event.visa_letter_type_selection? && templates.many?
     @locked = VisaLetterApplication.locked_by_hack_club_auth(current_user)
     @addresses = VisaLetterApplication.hack_club_auth_addresses(current_user)
   end
@@ -179,13 +181,16 @@ class VisaLettersController < ApplicationController
 
   def applicant_params
     form = params.require(:visa_letter_application)
-    permitted = form.permit(*APPLICANT_FIELDS, custom_answers: @questions.map(&:key))
+    fields = @event.visa_letter_type_selection? ? APPLICANT_FIELDS + [ :requested_template_id ] : APPLICANT_FIELDS
+    permitted = form.permit(*fields, custom_answers: @questions.map(&:key))
     answers = permitted.delete(:custom_answers) || {}
+    requested_id = permitted.delete(:requested_template_id).presence
+    questions = requested_id ? @questions.select { |question| question.template_ids.include?(requested_id) } : @questions
     # Save the question as asked, even if an admin edits the template later.
-    custom_answers = @questions.to_h do |question|
+    custom_answers = questions.to_h do |question|
       [ question.key, { "label" => question.label, "value" => answers[question.key].to_s.strip } ]
     end
-    permitted.to_h.merge(custom_answers: custom_answers)
+    permitted.to_h.merge(custom_answers: custom_answers, requested_template_id: requested_id)
   end
 
   # Which of @addresses the form's list says, by its key.

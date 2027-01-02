@@ -1,7 +1,8 @@
 require "rails_helper"
 
 RSpec.describe CsvImportService do
-  let(:event) { create(:event) }
+  # The CSV birthdays are fixed, so the event used to check age must be too.
+  let(:event) { create(:event, starts_at: Time.utc(2025, 12, 19, 17), ends_at: Time.utc(2025, 12, 21, 21)) }
   let(:service) { described_class.new(event: event, send_invitations: false) }
 
   let(:valid_csv) do

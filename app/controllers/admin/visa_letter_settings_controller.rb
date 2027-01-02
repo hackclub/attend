@@ -15,6 +15,7 @@ module Admin
       @record = @event
       @event.assign_attributes(
         visa_letters: settings_params[:visa_letters],
+        visa_letter_type_selection: settings_params[:visa_letter_type_selection],
         visa_letter_deadline: settings_params[:visa_letter_deadline].presence,
         visa_letter_rejection_reasons: settings_params[:visa_letter_rejection_reasons].to_s.lines.map(&:strip).compact_blank.uniq
       )
@@ -34,7 +35,7 @@ module Admin
     end
 
     def settings_params
-      params.require(:event).permit(:visa_letters, :visa_letter_deadline, :visa_letter_rejection_reasons)
+      params.require(:event).permit(:visa_letters, :visa_letter_deadline, :visa_letter_type_selection, :visa_letter_rejection_reasons)
     end
   end
 end

@@ -46,7 +46,7 @@ RSpec.describe "Asking for a visa letter", type: :request do
         create(:visa_letter_template, event: event, name: "Travel stipend",
           custom_fields: "embassy_city = Embassy or consulate city\ncountry = Destination country",
           body: "To {{embassy_city}}, {{country}}\n#{VisaLetterTemplate::STARTER_BODY}")
-        create(:visa_letter_template, event: event, name: "No stipend", custom_fields: "embassy_city = Embassy or consulate city",
+        VisaLetterTemplate.default_template.update!(name: "No stipend", custom_fields: "embassy_city = Embassy or consulate city",
           body: "To {{embassy_city}}\n#{VisaLetterTemplate::STARTER_BODY}")
         create(:visa_letter_template, event: event, active: false, custom_fields: "other = Other",
           body: "{{other}}\n#{VisaLetterTemplate::STARTER_BODY}")
@@ -88,6 +88,75 @@ RSpec.describe "Asking for a visa letter", type: :request do
         expect(Capybara.string(response.body)).to have_field("Embassy or consulate city", with: "Lyon")
         post visas_apply_path(event.slug), params: { visa_letter_application: details.merge(custom_answers: { embassy_city: "Paris" }) }
         expect(application.reload.custom_answers.dig("embassy_city", "value")).to eq("Paris")
+      end
+    end
+
+    context "when the event lets applicants request a letter type" do
+      let!(:sponsored) do
+        create(:visa_letter_template, event: event, name: "Full sponsorship",
+          custom_fields: "city = Embassy city", body: "{{city}}\n#{VisaLetterTemplate::STARTER_BODY}")
+      end
+
+      before { event.update!(visa_letter_type_selection: "1") }
+
+      def request_letter(template, city: nil)
+        post visas_apply_path(event.slug), params: { visa_letter_application: details.merge(
+          requested_template_id: template.id, custom_answers: { city: city }
+        ) }
+      end
+
+      it "offers only applicable types, validates their fields and keeps the request separate from approval" do
+        create(:visa_letter_template, event: create(:event), name: "Another event")
+        get visas_apply_path(event.slug)
+        expect(Capybara.string(response.body)).to have_select("Letter type (optional)",
+          options: [ "Let the team choose", "Default visa letter", "Full sponsorship" ])
+
+        request_letter(sponsored)
+        expect(response).to have_http_status(:unprocessable_entity)
+        expect(response.body).to include("Embassy city is required")
+        expect(Capybara.string(response.body)).to have_select("Letter type (optional)", selected: "Full sponsorship")
+
+        request_letter(sponsored, city: "London")
+        application = applicant.visa_letter_applications.sole
+        expect(application).to have_attributes(requested_template: sponsored, approved_template: nil, status: "pending")
+        follow_redirect!
+        expect(response.body).to include("Requested letter type", "Full sponsorship")
+        application.reject!(by: create(:user), reason: "Please correct your request")
+        get visas_apply_path(event.slug)
+        expect(Capybara.string(response.body)).to have_select("Letter type (optional)", selected: "Full sponsorship")
+        request_letter(VisaLetterTemplate.default_template, city: "Unused")
+        expect(application.reload.requested_template).to eq(VisaLetterTemplate.default_template)
+        expect(application.custom_answers).to be_empty
+      end
+
+      it "allows leaving the choice to staff" do
+        apply
+        expect(applicant.visa_letter_applications.sole.requested_template_id).to be_nil
+      end
+
+      it "rejects other events' and inactive templates" do
+        [ create(:visa_letter_template, event: create(:event)), create(:visa_letter_template, event: event, active: false) ].each do |template|
+          request_letter(template)
+          expect(response).to have_http_status(:unprocessable_entity)
+          expect(response.body).to include("no longer available")
+        end
+        expect(applicant.visa_letter_applications).to be_empty
+      end
+
+      it "does not silently drop a request when only the default remains" do
+        sponsored.update!(active: false)
+        request_letter(sponsored)
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.body).to include("no longer available")
+        expect(applicant.visa_letter_applications).to be_empty
+      end
+
+      it "ignores a forged selection when applicants cannot choose" do
+        event.update!(visa_letter_type_selection: "0")
+        get visas_apply_path(event.slug)
+        expect(response.body).not_to include("Full sponsorship", "requested_template_id")
+        request_letter(sponsored)
+        expect(applicant.visa_letter_applications.sole.requested_template_id).to be_nil
       end
     end
 
@@ -462,6 +531,24 @@ RSpec.describe "Asking for a visa letter", type: :request do
     get root_path
 
     expect(response.body).to include("Need a visa letter?", "Fictional Hackathon", visas_apply_path(event.slug))
+  end
+
+  it "keeps the user's own requests on the dashboard even without any open forms" do
+    create(:participant_event, participant: create(:participant, user: applicant, email: applicant.email))
+    private_event = create(:event, name: "Taiyaki", visa_letters: "invite_only")
+    application = create(:visa_letter_application, user: applicant, event: private_event)
+    closed = create(:visa_letter_application, user: applicant, event: create(:event, visa_letters: "open", visa_letter_deadline: Date.yesterday.iso8601))
+    other = create(:visa_letter_application, event: create(:event, visa_letters: "invite_only", name: "Someone else's event"))
+    sign_in applicant
+
+    get dashboard_path
+
+    expect(response.body).to include("Taiyaki", "Pending Approval", visas_application_path(application), visas_application_path(closed))
+    expect(response.body).not_to include(visas_apply_path(private_event.slug), visas_application_path(other), "Someone else")
+    private_event.update!(visa_letters: "open", visa_letter_deadline: Date.tomorrow.iso8601)
+    get dashboard_path
+    expect(response.body.scan(visas_application_path(application)).size).to eq(1)
+    expect(response.body).not_to include(visas_apply_path(private_event.slug))
   end
 
   it "offers registered participants a visa letter on their dashboard" do
