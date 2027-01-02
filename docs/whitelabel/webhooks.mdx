@@ -105,7 +105,7 @@ def verify_attend_webhook(raw_body: bytes, header: str, secret: str, tolerance: 
 
 Three things go wrong most often:
 
-- **Verify the raw bytes.** Parsing the JSON and serialising it again changes
+- **Verify the raw bytes.** Parsing the JSON and serializing it again changes
   the body and breaks the signature.
 - **Reject old timestamps**, so a captured delivery can't be replayed later.
 - **Compare in constant time**, as both examples do.
