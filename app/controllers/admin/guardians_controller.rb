@@ -19,8 +19,8 @@ module Admin
         participant_event: @participant_event,
         guardian_participant_event: @guardian_participant_event,
         attributes: guardian_params,
-        # This form is gated on PII access (require_contact_details_access),
-        # not on manage_guardians?, so ops can correct a guardian here.
+        # PII-visible staff may correct non-login details. The operation still
+        # requires manage_guardians? for email or phone changes.
         require_policy: false)
 
       if result.success?

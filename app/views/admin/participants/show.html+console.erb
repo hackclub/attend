@@ -417,7 +417,7 @@
             <p class="cs-muted">No guardians linked.</p>
           <% end %>
 
-          <% if can_view_participant_pii? && !current_user.staffing_own_registration?(@participant_event.participant) %>
+          <% if policy(@participant_event).manage_guardians? && can_view_participant_pii? && !current_user.staffing_own_registration?(@participant_event.participant) %>
           <div class="mt-4 border-2 border-dashed border-orange-400 rounded-lg p-4">
             <h3 class="cs-h3 mb-3">Link guardian (admin)</h3>
             <%= form_with url: link_guardian_admin_event_participant_path(current_event, @participant_event), method: :post, local: true, html: { novalidate: true }, data: { controller: "phone-input cs-form-validation" } do |f| %>

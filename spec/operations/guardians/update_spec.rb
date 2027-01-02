@@ -99,17 +99,17 @@ RSpec.describe Guardians::Update do
   end
 
   it "tells the old address when staff change the email or phone, and only then" do
-    ops = context_for(staff("ops"), surface: :html)
+    admin = context_for(staff("event_admin"), surface: :html)
     notice = [ GuardianMailer, :contact_details_changed ]
 
-    expect { update(ops, { email: "new@example.com", phone: "+12025550188" }, require_policy: false) }
+    expect { update(admin, { email: "new@example.com", phone: "+12025550188" }, require_policy: false) }
       .to have_enqueued_mail(*notice).once
       .with(guardian_participant_event: link, email: "parent@example.con", changed: %w[email phone], by_staff: true)
-    expect { update(ops, { email: "new@example.com", city: "Shelbyville" }, require_policy: false) }.not_to have_enqueued_mail(*notice)
-    expect { update(ops, { email: participant.email }, require_policy: false) }.not_to have_enqueued_mail(*notice)
+    expect { update(admin, { email: "new@example.com", city: "Shelbyville" }, require_policy: false) }.not_to have_enqueued_mail(*notice)
+    expect { update(admin, { email: participant.email }, require_policy: false) }.not_to have_enqueued_mail(*notice)
 
     guardian.reload.update!(phone: nil)
-    expect { update(ops, { phone: "+12025550188" }, require_policy: false) }.not_to have_enqueued_mail(*notice)
+    expect { update(admin, { phone: "+12025550188" }, require_policy: false) }.not_to have_enqueued_mail(*notice)
   end
 
   it "says in that email that the event's staff made the change, without the new details" do
@@ -208,9 +208,8 @@ RSpec.describe Guardians::Update do
     expect(AuditLog.count).to eq(0)
   end
 
-  # The admin UI's guardian form skips the policy check and MCP doesn't.
-  # Pinned as found, so a change to either is a decision rather than an
-  # accident; which bar applies is the caller's argument, not the surface.
+  # The admin UI allows non-login corrections without manage_guardians?.
+  # Login contacts always require it, including when that waiver is supplied.
   describe "who may" do
     it "holds ops to manage_guardians? unless the caller waives the policy check" do
       ops = staff("ops")
@@ -221,6 +220,31 @@ RSpec.describe Guardians::Update do
           .to raise_error(Pundit::NotAuthorizedError)
       end
       expect(guardian.reload.legal_first_name).to eq("Janet")
+    end
+
+    it "never waives guardian management for changed login contacts" do
+      ops = staff("ops")
+      token = link.generate_invite_token!
+      before = guardian.attributes
+
+      %i[html api mcp].each do |surface|
+        [ { email: ops.email }, { phone: "+12025550188" }, { email: ops.email, city: "Shelbyville" } ].each do |attributes|
+          expect { update(context_for(ops, surface: surface), attributes, require_policy: false) }
+            .to raise_error(Pundit::NotAuthorizedError)
+          expect(guardian.reload.attributes).to eq(before)
+          expect(GuardianParticipantEvent.find_by_invite_token!(token)).to eq(link)
+        end
+      end
+      expect(AuditLog.count).to eq(0)
+    end
+
+    it "allows unchanged normalized login contacts alongside non-login corrections" do
+      ops = context_for(staff("ops"), surface: :html)
+
+      result = update(ops, { email: " PARENT@EXAMPLE.CON ", phone: "+1 202 555 9876", city: "Shelbyville" }, require_policy: false)
+
+      expect(result).to be_success
+      expect(guardian.reload).to have_attributes(email: "parent@example.con", phone: "+12025559876", city: "Shelbyville")
     end
 
     it "lets an event admin through either way" do

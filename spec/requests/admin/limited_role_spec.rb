@@ -627,7 +627,7 @@ RSpec.describe "Limited event role", type: :request do
                     guardian_email: "dorothy@example.com", guardian_relationship: "Parent" }
       }.not_to change(Guardian, :count)
 
-      expect(flash[:alert]).to include("cannot see their contact details")
+      expect(flash[:alert]).to include("not authorized")
     end
   end
 
