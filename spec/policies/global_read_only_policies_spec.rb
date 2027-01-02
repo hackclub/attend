@@ -36,6 +36,7 @@ RSpec.describe "Policies for the global read-only role" do
 
     expect(EventPolicy.new(user, event).update?).to be(true)
     expect(IncidentPolicy.new(user, Incident.new(event: event)).create?).to be(true)
+    expect(NotePolicy.new(user, Note.new(event: event)).create?).to be(true)
   end
 
   it "reports read_only as its role on any event" do

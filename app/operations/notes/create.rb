@@ -1,10 +1,10 @@
 module Notes
   # Adds a staff note to a registration, on every surface.
   #
-  # NotePolicy#create? decides: any role on the event may write a note, and a
-  # restricted one needs an event admin or safeguarding lead. The restricted
-  # rule is checked first and by name so the admin UI and the API can keep
-  # telling the author exactly why they were refused.
+  # NotePolicy#create? decides: a writable role on the event may write a note,
+  # and a restricted one needs an event admin or safeguarding lead. The
+  # restricted rule is checked first and by name so the admin UI and the API
+  # can keep telling the author exactly why they were refused.
   #
   # `attributes` is whatever the surface accepts (the API takes no
   # visible_to_roles and defaults note_type and sensitivity; the admin form and
