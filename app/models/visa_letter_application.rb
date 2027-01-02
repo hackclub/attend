@@ -18,7 +18,7 @@ class VisaLetterApplication < ApplicationRecord
   class InvalidTransition < StandardError; end
 
   ANSWER_LIMIT = 200
-  Question = Data.define(:key, :label, :required)
+  Question = Data.define(:key, :label, :required, :template_ids)
 
   # The applicant's details are encrypted; a version would store them in plaintext.
   has_paper_trail skip: %i[full_name email nationality place_of_birth phone address custom_answers]
@@ -36,6 +36,7 @@ class VisaLetterApplication < ApplicationRecord
 
   belongs_to :event
   belongs_to :user, optional: true
+  belongs_to :requested_template, class_name: "VisaLetterTemplate", optional: true
   belongs_to :visa_letter_invitation, optional: true
   belongs_to :reviewed_by, class_name: "User", optional: true
   has_one_attached :letter_pdf
@@ -45,7 +46,7 @@ class VisaLetterApplication < ApplicationRecord
   enum :rejection_type, { soft: "soft", hard: "hard" }, prefix: :rejection
 
   FROZEN_ONCE_SENT = %w[
-    event_id full_name email date_of_birth nationality place_of_birth phone address custom_answers approved_template
+    event_id full_name email date_of_birth nationality place_of_birth phone address custom_answers requested_template_id approved_template
     reference_number verification_code letter_event_name letter_venue letter_address
     letter_city letter_country letter_starts_on letter_ends_on letter_issued_on
   ].freeze
@@ -59,7 +60,7 @@ class VisaLetterApplication < ApplicationRecord
   validates :reference_number, :verification_code, presence: true, uniqueness: true
   validates :rejection_type, :rejection_reason, presence: true, if: :rejected?
   validate :date_of_birth_in_past
-  validate :check_custom_answers, if: -> { pending? && !imported? && (new_record? || status_changed? || custom_answers_changed?) }
+  validate :check_letter_request, if: -> { pending? && !imported? && (new_record? || status_changed? || requested_template_id_changed? || custom_answers_changed?) }
   # Envoy's letters were issued already, and embassies still check them.
   validate :applicant_not_banned, on: :create, unless: :imported?
   validate :letter_unchanged, on: :update
@@ -85,13 +86,18 @@ class VisaLetterApplication < ApplicationRecord
     rejected? && rejection_soft?
   end
 
-  # Staff choose the letter later. Only require answers common to every
-  # possible type, and ask shared questions once.
-  def self.questions_for(event)
-    fields = VisaLetterTemplate.available_for(event).map(&:field_labels)
-    fields.reduce({}, :merge).map do |key, label|
-      Question.new(key, label, fields.all? { |labels| labels.key?(key) })
+  # Ask once per field. Without a preference, only shared answers are required.
+  def self.questions_for(templates)
+    fields = templates.to_h { |template| [ template.id, template.field_labels ] }
+    fields.values.reduce({}, :merge).map do |key, label|
+      ids = fields.filter_map { |id, labels| id if labels.key?(key) }
+      Question.new(key, label, ids.size == fields.size, ids)
     end
+  end
+
+  def requested_letter_name
+    # A template may have been reassigned to another event since submission.
+    requested_template.name if requested_template && [ nil, event_id ].include?(requested_template.event_id)
   end
 
   def approve!(by:, notes: nil, template_id: nil)
@@ -100,7 +106,7 @@ class VisaLetterApplication < ApplicationRecord
       # A ban can arrive after someone applies.
       raise InvalidTransition, "the applicant is banned from events" if Ban.banned?(email)
 
-      choices = VisaLetterTemplate.available_for(event)
+      choices = VisaLetterTemplate.available_for(event).to_a
       raise InvalidTransition, "there's no active visa letter template for #{event.name}" if choices.empty?
 
       template_id ||= choices.first.id if choices.one?
@@ -330,8 +336,20 @@ class VisaLetterApplication < ApplicationRecord
     template
   end
 
-  def check_custom_answers
-    self.class.questions_for(event).each do |question|
+  def check_letter_request
+    return unless event
+
+    templates = VisaLetterTemplate.available_for(event).to_a
+    if requested_template_id
+      selected = templates.find { |template| template.id == requested_template_id }
+      unless event.visa_letter_type_selection? && selected
+        errors.add(:base, "That letter type is no longer available. Please check your selection.")
+        return
+      end
+      templates = [ selected ]
+    end
+
+    self.class.questions_for(templates).each do |question|
       value = custom_answers.dig(question.key, "value")
       if question.required && value.blank?
         errors.add(:base, "#{question.label} is required")

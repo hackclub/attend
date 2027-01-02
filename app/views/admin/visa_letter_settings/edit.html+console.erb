@@ -32,6 +32,14 @@
             <%= f.date_field :visa_letter_deadline, value: @event.visa_letter_deadline_date, class: "cs-input w-48!", **aria %>
           <% end %>
 
+          <div class="cs-option">
+            <%= f.check_box :visa_letter_type_selection, checked: @event.visa_letter_type_selection? %>
+            <div>
+              <%= f.label :visa_letter_type_selection, "Let applicants request a letter type", class: "cs-option-label" %>
+              <p class="cs-option-description">When there are multiple options, applicants can choose from the active template names or leave it to the reviewer. Staff still decide which letter to issue.</p>
+            </div>
+          </div>
+
           <%= cs_form_field f, :visa_letter_rejection_reasons, label: "Saved rejection reasons", optional: true,
                 description: "Offered when rejecting an application, so reviewers word common problems the same way.",
                 constraint: "One per line. For example: The name doesn't match your passport." do |aria| %>

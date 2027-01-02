@@ -82,13 +82,17 @@ class VisaLetterTemplate < ApplicationRecord
     active.find_by(is_default: true, event_id: nil)
   end
 
-  # Only offer the default when there is no event-specific wording.
+  # The same choices drive the application form and staff approval.
   def self.available_for(event)
-    active.where(event: event).order(:name, :id).to_a.presence || Array(default_template)
+    active.where(event: event).or(active.where(event_id: nil, is_default: true)).order(:name, :id)
   end
 
+  # Approvals from before template selection used the event's wording when
+  # available. Never guess between multiple event templates for an old job.
   def self.for_event(event)
-    choices = available_for(event)
+    choices = active.where(event: event).limit(2).to_a
+    return default_template if choices.empty?
+
     choices.first if choices.one?
   end
 
@@ -168,11 +172,12 @@ class VisaLetterTemplate < ApplicationRecord
     (keys - placeholders).each { |key| errors.add(:custom_fields, "must include {{#{key}}} in the letter body") }
     (placeholders - PLACEHOLDERS - keys).each { |key| errors.add(:body, "uses an unknown placeholder {{#{key}}}") }
 
-    return unless active? && event_id && keys.any?
+    return unless active? && keys.any? && (event_id || is_default?)
 
     # An event has one application form, even when it offers several letters.
     labels = field_labels
-    self.class.active.where(event_id: event_id).where.not(id: id).each do |other|
+    others = event_id ? self.class.available_for(event_id) : self.class.active.where.not(event_id: nil)
+    others.where.not(id: id).each do |other|
       other.field_labels.slice(*keys).each do |key, label|
         errors.add(:custom_fields, "must use the same label for {{#{key}}} as #{other.name} (#{label})") if labels[key] != label
       end
