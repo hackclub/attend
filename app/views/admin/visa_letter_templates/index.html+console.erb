@@ -5,7 +5,7 @@
   <div class="cs-header">
     <div class="cs-header-text">
       <h1 class="cs-h1">Visa letter templates <span class="cs-counter">(<%= @templates.size %>)</span></h1>
-      <p class="cs-description">Reviewers choose from an event’s active templates when approving a letter. Events without their own use the default.</p>
+      <p class="cs-description">Reviewers can choose the active global default or any active template for their event.</p>
     </div>
     <div class="cs-actions">
       <%= link_to "Add template", new_admin_visa_letter_template_path, class: "cs-btn cs-btn-primary" %>
@@ -42,7 +42,7 @@
                   <% if template.event %>
                     <%= template.event.name %>
                   <% elsif template.is_default? %>
-                    Every event without its own
+                    Every event (default)
                   <% else %>
                     <span class="cs-muted">Nothing (not the default)</span>
                   <% end %>

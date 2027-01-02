@@ -103,18 +103,30 @@
       <% end %>
     </div>
 
-    <% if @questions.any? %>
-      <h2 class="portal-heading text-lg">Visa letter details</h2>
-      <% @questions.each do |question| %>
-        <% field = "visa_letter_application[custom_answers][#{question.key}]" %>
-        <div>
-          <%= label_tag field, class: "portal-label" do %>
-            <%= question.label %><%= " (if applicable)" unless question.required %>
+    <% if @letter_types || @questions.any? %>
+      <section class="space-y-5" data-controller="<%= "visa-letter-type" if @letter_types %>">
+        <h2 class="portal-heading text-lg">Visa letter details</h2>
+        <% if @letter_types %>
+          <div>
+            <%= f.label :requested_template_id, "Letter type (optional)", class: "portal-label" %>
+            <%= f.collection_select :requested_template_id, @letter_types, :id, :name, { include_blank: "Let the team choose" },
+                  class: "portal-select", "aria-describedby": "letter_type_hint",
+                  data: { visa_letter_type_target: "choice", action: "change->visa-letter-type#update" } %>
+            <p class="portal-hint text-sm mt-1" id="letter_type_hint">The event team will review your request and confirm which letter they can issue.</p>
+          </div>
+        <% end %>
+        <% @questions.each do |question| %>
+          <% field = "visa_letter_application[custom_answers][#{question.key}]" %>
+          <% conditional = @letter_types && !question.required %>
+          <%= tag.div data: (conditional ? { visa_letter_type_target: "question", templates: question.template_ids.join(" ") } : {}) do %>
+            <%= label_tag field, class: "portal-label" do %>
+              <%= question.label %><% unless question.required %><span> (if applicable)</span><% end %>
+            <% end %>
+            <%= text_field_tag field, @application.custom_answers.dig(question.key, "value"), class: "portal-input",
+                  required: question.required, maxlength: VisaLetterApplication::ANSWER_LIMIT %>
           <% end %>
-          <%= text_field_tag field, @application.custom_answers.dig(question.key, "value"), class: "portal-input",
-                required: question.required, maxlength: VisaLetterApplication::ANSWER_LIMIT %>
-        </div>
-      <% end %>
+        <% end %>
+      </section>
     <% end %>
 
     <%= f.submit "Submit Application", class: "portal-btn portal-btn-primary w-full sm:w-auto" %>

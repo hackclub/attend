@@ -71,6 +71,66 @@ RSpec.describe Notes::Create do
     expect(Note.count).to eq(0)
   end
 
+  %w[ops safeguarding logistical].each do |note_type|
+    it "refuses a normal #{note_type} note from read-only event staff who are ops elsewhere" do
+      author = staff("read_only")
+      create(:event_role_assignment, user: author, event: create(:event), role: "ops")
+
+      expect {
+        described_class.call(context_for(author), participant_event: participant_event,
+          attributes: { body: "Not allowed.", note_type: note_type, sensitivity: "normal" })
+      }.to raise_error(Pundit::NotAuthorizedError)
+
+      expect(Note.count).to eq(0)
+      expect(AuditLog.count).to eq(0)
+    end
+  end
+
+  %w[event_admin ops limited safeguarding_lead].each do |role|
+    it "lets #{role} add a normal note" do
+      result = described_class.call(context_for(staff(role)), participant_event: participant_event,
+        attributes: { body: "Allowed." })
+
+      expect(result).to be_success
+      expect(result.value).to be_persisted
+    end
+  end
+
+  it "lets a global admin add a note without an event assignment" do
+    result = described_class.call(context_for(create(:user, global_role: "global_admin")),
+      participant_event: participant_event, attributes: { body: "Allowed.", sensitivity: "restricted" })
+
+    expect(result).to be_success
+  end
+
+  it "lets a series organizer add a note without an event assignment" do
+    series = create(:event_series)
+    event.update!(event_series: series)
+    author = create(:user)
+    series.series_role_assignments.create!(user: author, role: "organizer")
+
+    result = described_class.call(context_for(author), participant_event: participant_event,
+      attributes: { body: "Allowed.", sensitivity: "restricted" })
+
+    expect(result).to be_success
+  end
+
+  it "checks the registration's event rather than a writable current event" do
+    author = staff("read_only")
+    other_event = create(:event)
+    create(:event_role_assignment, user: author, event: other_event, role: "ops")
+
+    Current.set(event: other_event) do
+      expect {
+        described_class.call(context_for(author), participant_event: participant_event,
+          attributes: { body: "Not allowed." })
+      }.to raise_error(Pundit::NotAuthorizedError)
+    end
+
+    expect(Note.count).to eq(0)
+    expect(AuditLog.count).to eq(0)
+  end
+
   it "comes back invalid, with the note, when it can't be saved" do
     result = described_class.call(context_for(staff("ops")), participant_event: participant_event, attributes: { body: "" })
 

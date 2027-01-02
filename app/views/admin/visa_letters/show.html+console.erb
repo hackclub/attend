@@ -106,6 +106,12 @@
             <% end %>
           </dd>
         </div>
+        <% if @application.requested_template_id %>
+          <div>
+            <dt class="cs-kv-label">Requested letter type</dt>
+            <dd class="cs-kv-value"><%= @application.requested_letter_name || "No longer available" %></dd>
+          </div>
+        <% end %>
         <% if @application.approved_template %>
           <div>
             <dt class="cs-kv-label">Letter type</dt>
@@ -169,6 +175,9 @@
                     <div>
                       <%= label_tag "template_id_#{template.id}", template.name, class: "cs-option-label" %>
                       <p class="cs-option-description" id="template_info_<%= template.id %>">
+                        <% if template.id == @application.requested_template_id %>
+                          <strong>Requested by applicant.</strong>
+                        <% end %>
                         <% if missing.any? %>
                           Ask the applicant to resubmit with <%= missing.to_sentence %> before using this letter.
                         <% else %>

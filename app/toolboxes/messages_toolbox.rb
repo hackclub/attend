@@ -1,4 +1,6 @@
 class MessagesToolbox < ApplicationToolbox
+  include TypedText
+
   AUDIENCES = Message::AUDIENCES.keys.map(&:to_s).freeze
   CHANNELS = Message::CHANNELS.keys.map(&:to_s).freeze
   COMPOSITION_FIELDS = %w[audience audience_filters body channels scheduled_at screened_digest status subject].freeze
@@ -129,10 +131,10 @@ class MessagesToolbox < ApplicationToolbox
         channel_labels: @message.channel_labels,
         channels: channels,
         placeholders_filled_for: (recipient_name(person) if person && @message.uses_placeholders?),
-        slack_text: (@message.body_as_slack(recipient: person) if channels.include?("slack")),
-        email_subject: (@message.subject_for(person) || "You have a new message from #{Current.event.name}" if channels.include?("email")),
-        body_html: @message.body_as_html(recipient: person),
-        sms_text: (sms_text if channels.include?("sms")),
+        slack_text: (typed_text(@message.body_as_slack(recipient: person)) if channels.include?("slack")),
+        email_subject: (typed_text(@message.subject_for(person) || "You have a new message from #{Current.event.name}") if channels.include?("email")),
+        body_html: typed_text(@message.body_as_html(recipient: person)),
+        sms_text: (typed_text(sms_text) if channels.include?("sms")),
         sms_length: sms_text.length,
         sms_segments: (sms_text.length / 160.0).ceil,
         scheduled_at: @message.scheduled_at,
@@ -348,17 +350,18 @@ class MessagesToolbox < ApplicationToolbox
     base = { id: m.id, subject: m.subject, audience: m.audience_label, audience_key: m.audience,
              channels: m.channels, status: m.status, scheduled_at: m.scheduled_at, sent_at: m.sent_at,
              url: message_admin_url(m) }
-    return base unless full
+    return without_typed_text(Message, base) unless full
 
     sender = m.sent_by_user
     sender_name = m.event.worker_hidden_from?(sender, current_user) ? sender.email : sender.display_name_or_fallback if sender
-    base.merge(body: m.body, recipient_count: m.recipient_count,
-               sent_count: m.sent_count, failed_count: m.failed_count,
-               sent_by: person_name(sender_name),
-               participant_event_ids: (m.audience_filters["participant_event_ids"] || [] if view_recipients?),
-               group_ids: m.audience_filters["group_ids"] || [],
-               new_recipient_count: (m.new_recipients.count if m.can_send_to_new_recipients?),
-               held_for_review: m.pending_review?,
-               notice: (m.held_notice if m.pending_review?))
+    base.merge!(body: m.body, recipient_count: m.recipient_count,
+                sent_count: m.sent_count, failed_count: m.failed_count,
+                sent_by: person_name(sender_name),
+                participant_event_ids: (m.audience_filters["participant_event_ids"] || [] if view_recipients?),
+                group_ids: m.audience_filters["group_ids"] || [],
+                new_recipient_count: (m.new_recipients.count if m.can_send_to_new_recipients?),
+                held_for_review: m.pending_review?,
+                notice: (m.held_notice if m.pending_review?))
+    without_typed_text(Message, base)
   end
 end

@@ -67,6 +67,103 @@ RSpec.describe "Api::V1::RegistrationSessions", type: :request do
     expect(json.dig("registration", "id")).to eq(first)
   end
 
+  context "when a returning account's stored email is out of date" do
+    let!(:user) { create(:user, hack_club_account_id: identity["id"], email: "former@example.com") }
+
+    before { stub_hack_club_auth }
+
+    shared_examples "checking the current identity email" do
+      it "doesn't claim an imported registration for the former address" do
+        imported = create(:participant_event, event: event, status: :invited,
+          participant: create(:participant, email: user.email))
+
+        expect { exchange }.not_to change(RegistrationToken, :count)
+
+        expect(response).to have_http_status(:not_found)
+        expect(json["code"]).to eq("not_invited")
+        expect(imported.reload).to be_invited
+        expect(imported.participant.reload.user).to be_nil
+      end
+
+      it "claims an imported registration for the currently verified address" do
+        imported = create(:participant_event, event: event, status: :invited,
+          participant: create(:participant, email: "robin@example.com"))
+
+        expect { exchange }.not_to change(ParticipantEvent, :count)
+
+        expect(response).to have_http_status(:created)
+        expect(json.dig("registration", "id")).to eq(imported.id)
+        expect(imported.reload.participant.user).to eq(user)
+        expect(RegistrationToken.find_by_token(json["token"]).participant_event).to eq(imported)
+      end
+    end
+
+    include_examples "checking the current identity email"
+
+    context "with a participant record already linked to the account" do
+      let!(:participant) { create(:participant, user: user, email: user.email) }
+
+      include_examples "checking the current identity email"
+
+      it "still opens a registration already owned by the account" do
+        owned = create(:participant_event, event: event, participant: participant)
+
+        exchange
+
+        expect(response).to have_http_status(:created)
+        expect(json.dig("registration", "id")).to eq(owned.id)
+      end
+    end
+
+    it "doesn't move another account's registration even when its email matches" do
+      owner = create(:user)
+      imported = create(:participant_event, event: event, status: :invited,
+        participant: create(:participant, user: owner, email: "robin@example.com"))
+
+      expect { exchange }.not_to change(RegistrationToken, :count)
+
+      expect(response).to have_http_status(:not_found)
+      expect(json["code"]).to eq("not_invited")
+      expect(imported.reload.participant.user).to eq(owner)
+    end
+
+    it "doesn't use a sent invitation for the former address" do
+      create(:invitation, event: event, email: user.email, sent_at: Time.current)
+
+      expect { exchange }.not_to change(RegistrationToken, :count)
+
+      expect(response).to have_http_status(:not_found)
+      expect(json["code"]).to eq("not_invited")
+      expect(ParticipantEvent.count).to eq(0)
+    end
+
+    it "uses a sent invitation for the currently verified address" do
+      create(:invitation, event: event, email: "robin@example.com", sent_at: Time.current)
+
+      exchange
+
+      expect(response).to have_http_status(:created)
+      registration = ParticipantEvent.find(json.dig("registration", "id"))
+      expect(registration.participant.user).to eq(user)
+      expect(registration.participant.email).to eq("robin@example.com")
+    end
+
+    it "starts a separate registration instead of claiming one for the former address" do
+      imported = create(:participant_event, event: event, status: :invited,
+        participant: create(:participant, email: user.email))
+
+      expect { exchange({ register: true }) }.to change(ParticipantEvent, :count).by(1)
+
+      expect(response).to have_http_status(:created)
+      registration = ParticipantEvent.find(json.dig("registration", "id"))
+      expect(registration).not_to eq(imported)
+      expect(registration.participant.user).to eq(user)
+      expect(registration.participant.email).to eq("robin@example.com")
+      expect(imported.reload).to be_invited
+      expect(imported.participant.reload.user).to be_nil
+    end
+  end
+
   it "refuses an access token Hack Club Auth rejects" do
     stub_hack_club_auth(status: 401, body: { error: "invalid_token" })
 

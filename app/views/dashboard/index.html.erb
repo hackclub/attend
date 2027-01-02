@@ -209,7 +209,7 @@
     </section>
   <% end %>
 
-  <!-- Visa letters for events taking applications -->
+  <!-- Visa letter requests and open applications -->
   <% if @visa_letter_events.present? %>
     <%= render "visa_letters/apply_box", events: @visa_letter_events, applications: @visa_letter_applications %>
   <% end %>

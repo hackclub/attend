@@ -14,7 +14,13 @@ module TypedText
     return attributes unless anonymized?
 
     hidden = SensitiveFields.typed_text_names(model)
-    attributes.to_h { |name, value| [ name, hidden.include?(name.to_s) && value.present? ? Mcp::ResponseFilter::REDACTED : value ] }
+    attributes.to_h { |name, value| [ name, hidden.include?(name.to_s) ? typed_text(value) : value ] }
+  end
+
+  # Rendered variants of typed text (HTML, channel previews) need the same
+  # treatment as their source columns, even though their response keys differ.
+  def typed_text(value)
+    anonymized? && value.present? ? Mcp::ResponseFilter::REDACTED : value
   end
 
   # Saves a record and logs what changed, in one transaction. Keep the record out of

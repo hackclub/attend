@@ -183,7 +183,7 @@ RSpec.describe VisaLetterApplication do
       expect(application).to be_valid
     end
 
-    it "uses the event's own template over the global default" do
+    it "keeps the original event preference for legacy approvals without snapshots" do
       create(:visa_letter_template, event: event, name: "Event wording")
 
       expect(VisaLetterTemplate.for_event(event).name).to eq("Event wording")

@@ -31,6 +31,7 @@ export default class extends Controller {
       if (field.type === "select-one" && !Array.from(field.options).some((option) => option.value === value)) return
 
       field.value = value
+      if (field.type === "select-one") field.dispatchEvent(new Event("change", { bubbles: true }))
     })
   }
 

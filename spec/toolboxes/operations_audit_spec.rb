@@ -42,6 +42,24 @@ RSpec.describe "MCP tools that run operations", type: :toolbox do
     expect(log.to_json).not_to include("sibling")
   end
 
+  context "when staff are ops elsewhere but read-only on the registration's event" do
+    let(:user) { create(:user) }
+
+    before do
+      create(:event_role_assignment, user: user, event: event, role: "read_only")
+      create(:event_role_assignment, user: user, event: other_event, role: "ops")
+    end
+
+    it "refuses to create a participant note even with participants:write" do
+      call_tool("notes_create",
+        params: { "participant_event_id" => participant_event.id, "body" => "Not allowed." }, as: auth)
+
+      expect(tool_response).to be_error
+      expect(Note.count).to eq(0)
+      expect(AuditLog.count).to eq(0)
+    end
+  end
+
   it "audits a guardian correction once, with the email redacted" do
     call_tool("participant_events_update_guardian",
       params: { "participant_event_id" => participant_event.id, "guardian_participant_event_id" => link.id,

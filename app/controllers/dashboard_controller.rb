@@ -574,12 +574,12 @@ class DashboardController < ApplicationController
     discard_direct_upload(@direct_uploaded_photo)
   end
 
-  # Events taking visa letter applications, offered on the dashboard, with
-  # the participant's own application to each where they already have one.
+  # Existing requests stay accessible when the public form closes or the
+  # applicant came through a private invitation.
   def load_visa_letter_events
-    @visa_letter_events = Event.open_for_visa_letters
     @visa_letter_applications = current_user.visa_letter_applications
-      .where(event_id: @visa_letter_events.map(&:id)).index_by(&:event_id)
+      .includes(:event).order(submitted_at: :desc).index_by(&:event_id)
+    @visa_letter_events = @visa_letter_applications.values.map(&:event) | Event.open_for_visa_letters
   end
 
   # The uniqueness validation can't see a slug another request claims between

@@ -40,7 +40,9 @@ module Api
         return render json: { error: BANNED_MESSAGE, code: "banned" }, status: :forbidden if banned_from_app?(user)
 
         register = ActiveModel::Type::Boolean.new.cast(params[:register]) || false
-        outcome = RegistrationForm::Entry.new(user: user, event: @event, register: register).call
+        outcome = RegistrationForm::Entry.new(
+          user: user, event: @event, verified_email: identity.email, register: register
+        ).call
         unless outcome.ok?
           return render json: { error: outcome.message, code: outcome.refusal.to_s }, status: refusal_status(outcome.refusal)
         end

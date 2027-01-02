@@ -14,9 +14,12 @@ module RegistrationForm
       def ok? = refusal.nil?
     end
 
-    def initialize(user:, event:, register: false)
+    # Email-based claims require the address verified by this sign-in, not
+    # the account's cached email, which may now belong to someone else.
+    def initialize(user:, event:, verified_email:, register: false)
       @user = user
       @event = event
+      @verified_email = verified_email
       @register = register
     end
 
@@ -56,10 +59,10 @@ module RegistrationForm
 
       # An unclaimed record with this email (a CSV import, say). One that
       # belongs to another account never moves, whatever its email says.
-      participant = Participant.unclaimed_with_email(@user.email, event: @event)
+      participant = Participant.unclaimed_with_email(@verified_email, event: @event)
       return participant if participant&.claim!(@user)
 
-      participant = @user.build_participant(email: @user.email)
+      participant = @user.build_participant(email: @verified_email)
       participant.legal_first_name ||= Participant::NAME_PLACEHOLDER
       participant.legal_last_name ||= Participant::NAME_PLACEHOLDER
       participant.save(validate: false)
@@ -69,7 +72,7 @@ module RegistrationForm
     # The registration this event made when it invited or imported them, if
     # it's still on a record of its own.
     def take_over_invited_registration(participant)
-      registration = ParticipantEvent.unclaimed_with_email(@user.email).where(event: @event).order(:created_at).first
+      registration = ParticipantEvent.unclaimed_with_email(@verified_email).where(event: @event).order(:created_at).first
       return unless registration
 
       if registration.inactive?
@@ -84,7 +87,7 @@ module RegistrationForm
     end
 
     def start_registration(participant)
-      invitation = Invitation.where(event: @event).for_email(@user.email).sent
+      invitation = Invitation.where(event: @event).for_email(@verified_email).sent
         .where("expires_at > ? OR accepted_at IS NOT NULL", Time.current)
         .order(created_at: :desc).first
 

@@ -131,6 +131,7 @@ module SensitiveFields
   # connections and out of their audit rows (see TypedText). By column rather
   # than in RESPONSE_KEYS because `notes` is also a room's or an event's.
   TYPED_TEXT = {
+    "Message" => %w[subject body],
     "Medical" => %w[emergency_action_plan additional_notes],
     "Dietary" => %w[notes],
     "Accessibility" => %w[mobility_needs sensory_needs communication_needs religious_practices other_needs
