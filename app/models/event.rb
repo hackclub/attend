@@ -203,6 +203,7 @@ class Event < ApplicationRecord
   has_many :groups, dependent: :destroy
   has_many :export_templates, dependent: :destroy
   has_many :custom_documents, dependent: :destroy
+  has_many :event_resources, dependent: :destroy
   has_many :import_batches, dependent: :delete_all
   has_many :email_logs, dependent: :nullify
   has_many :incident_reports, dependent: :nullify

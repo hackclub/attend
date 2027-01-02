@@ -60,6 +60,9 @@
       <%= nav_link.call("Groups", admin_event_groups_path(current_event), request.path.include?("/groups"), :groups) %>
     <% end %>
     <%= nav_link.call("Messages", admin_event_messages_path(current_event), request.path.include?("/messages"), :messages) %>
+    <% if policy(current_event).manage_integrations? %>
+      <%= nav_link.call("Event files", admin_event_files_path(current_event), controller_path == "admin/event_resources", :files) %>
+    <% end %>
     <%# These two used to be reachable only from the dashboard's quick-actions grid. %>
     <%= nav_link.call("Exports", admin_event_exports_path(current_event), request.path.include?("/exports"), :exports) %>
     <%# Every settings tab (General, Features, Waivers & documents,

@@ -1,0 +1,85 @@
+<% content_for :title, "Event files – #{current_event.name} – Attend" %>
+<% content_for :breadcrumbs, cs_event_breadcrumbs([ "Event files", nil ]) %>
+
+<div class="cs-header">
+  <div class="cs-header-text">
+    <h1 class="cs-h1">Event files</h1>
+    <p class="cs-description">Shared items appear on confirmed participants’ dashboards. No message is sent.</p>
+  </div>
+</div>
+
+<div class="cs-stack">
+  <section class="cs-container">
+    <div class="cs-container-header">
+      <h2 class="cs-h2">Add a file or link</h2>
+    </div>
+    <%= form_with model: @record, url: admin_event_files_path(current_event),
+          class: "cs-container-body cs-stack", data: { controller: "resource-source" } do |f| %>
+      <% source = @record.external? ? "link" : "file" %>
+      <fieldset class="flex flex-wrap gap-5">
+        <legend class="sr-only">Source</legend>
+        <% { "file" => "Upload a file", "link" => "External link" }.each do |value, label| %>
+          <div>
+            <label class="cs-option">
+              <%= radio_button_tag :source, value, source == value, data: { action: "resource-source#toggle" } %>
+              <span class="cs-option-label"><%= label %></span>
+            </label>
+          </div>
+        <% end %>
+      </fieldset>
+      <div class="cs-field-grid">
+        <%= cs_form_field f, :title, label: "Title", input: { required: true, maxlength: 150, placeholder: "Event itinerary" } %>
+        <%= cs_form_field f, :file, label: "File", constraint: "PDF, JPEG or PNG up to 25 MB.",
+              class: ("hidden" unless source == "file"), data: { resource_source_target: "field", source: "file" } do |aria| %>
+          <%= f.file_field :file, class: "cs-file", disabled: source != "file", required: true, accept: EventResource::FILE_TYPES.join(","), **aria %>
+        <% end %>
+        <%= cs_form_field f, :external_url, label: "Link", as: :url_field,
+              input: { required: true, disabled: source != "link", maxlength: 2048, placeholder: "https://docs.google.com/…" },
+              constraint: "Check viewing permissions on the original document. Unsharing here only disables the Attend link.",
+              class: ("hidden" unless source == "link"), data: { resource_source_target: "field", source: "link" } %>
+      </div>
+      <div class="cs-actions">
+        <%= f.submit "Add to event files", class: "cs-btn cs-btn-primary" %>
+        <span class="cs-secondary">Only staff can see it until you choose Share.</span>
+      </div>
+    <% end %>
+  </section>
+
+  <section class="cs-container">
+    <div class="cs-container-header">
+      <h2 class="cs-h2">Files and links <span class="cs-counter">(<%= @resources.size %>)</span></h2>
+    </div>
+    <% if @resources.any? %>
+      <ul>
+        <% @resources.each do |resource| %>
+          <li class="cs-container-footer flex flex-wrap items-center justify-between gap-3">
+            <div class="min-w-0 flex-1 basis-56 wrap-anywhere">
+              <%= link_to resource.title, resource.external? ? resource.external_url : admin_event_file_path(current_event, resource),
+                    class: "cs-link cs-link-strong", target: "_blank", rel: "noopener noreferrer", data: { turbo: false } %>
+              <p class="cs-small cs-secondary mt-1">
+                <%= resource.external? ? resource.host : "#{resource.file.filename} · #{number_to_human_size(resource.file.byte_size)}" %>
+              </p>
+            </div>
+            <%= resource.shared_at? ? cs_status(:success, "Shared") : cs_status(:stopped, "Staff only") %>
+            <div class="cs-actions">
+              <% if resource.shared_at? %>
+                <%= button_tag "Copy participant link", type: "button", class: "cs-btn",
+                      data: { controller: "clipboard", action: "clipboard#copy", clipboard_content_value: dashboard_event_file_url(resource) } %>
+                <%= button_to "Unshare", unshare_admin_event_file_path(current_event, resource), method: :patch, class: "cs-btn" %>
+              <% else %>
+                <%= button_to "Share", share_admin_event_file_path(current_event, resource), method: :patch, class: "cs-btn" %>
+              <% end %>
+              <%= button_to "Remove", admin_event_file_path(current_event, resource), method: :delete,
+                    class: "cs-btn cs-btn-link", form: { data: { turbo_confirm: "Remove “#{resource.title}” from Attend? Its participant link will stop working." } } %>
+            </div>
+          </li>
+        <% end %>
+      </ul>
+    <% else %>
+      <div class="cs-empty">
+        <p class="cs-empty-title">No files or links yet</p>
+        <p>Add a file or link above to make it available for sharing.</p>
+      </div>
+    <% end %>
+  </section>
+</div>

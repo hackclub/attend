@@ -165,6 +165,8 @@
     <%= render "dashboard/entry_ticket", participant_event: @participant_event, participant: @participant, event: @event %>
   <% end %>
 
+  <%= render "dashboard/event_files", resources: @event_resources if @event_resources.present? %>
+
   <!-- Parent/Guardian -->
   <% gpe = @participant_event.guardian_participant_events.first if @participant_event.requires_guardian? %>
   <% if gpe %>

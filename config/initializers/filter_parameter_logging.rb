@@ -45,6 +45,9 @@ Rails.application.config.filter_parameters += [
   # ID documents (Api::V1::IdChecksController never accepts these; this is a backstop)
   :document_number, :mrz, /\Acan\z/, :photo,
 
+  # External event files can have access tokens in their URLs.
+  :external_url,
+
   # Legal
   :code_of_conduct_signature,
 

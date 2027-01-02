@@ -115,6 +115,7 @@ export default class extends Controller {
 
       const canManageIntegrations = document.querySelector('meta[name="can-manage-integrations"]')?.content === "true"
       if (canManageIntegrations) {
+        items.push({ type: "navigation", label: "Event files", url: `/admin/events/${currentEventSlug}/files`, icon: "log", category: "Current Event" })
         items.push({ type: "navigation", label: "Integrations", url: `/admin/${currentEventSlug}/integrations`, icon: "integration", category: "Current Event" })
       }
 
